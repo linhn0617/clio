@@ -1045,9 +1045,9 @@ func TestGetRecallExcerptIgnoresSince(t *testing.T) {
 	}
 }
 
-// Inside the window the excerpt is the digest's own first row, even when the
-// since-bounded and unbounded listings would nest subagents differently
-// (codex review: child C newer than top-level T, parent P outside the window).
+// Inside the window the excerpt is the digest's own first row. Recall never
+// promotes a subagent: child C is newer than top-level T and its parent P is
+// outside the window.
 func TestGetRecallExcerptMatchesDigestFirstRow(t *testing.T) {
 	d := testDB(t)
 	addSessionAt(t, d, "P", "/proj", 50, "")
@@ -1060,10 +1060,10 @@ func TestGetRecallExcerptMatchesDigestFirstRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Sessions) == 0 || r.Sessions[0].UUID != "C" {
-		t.Fatalf("since-bounded listing should promote C first: %+v", r.Sessions)
+	if len(r.Sessions) != 1 || r.Sessions[0].UUID != "T" {
+		t.Fatalf("only the top-level session belongs in recall: %+v", r.Sessions)
 	}
-	if r.LastAssistant == nil || r.LastAssistant.SessionUUID != "C" {
+	if r.LastAssistant == nil || r.LastAssistant.SessionUUID != "T" {
 		t.Fatalf("excerpt must come from the digest's first row: %+v", r.LastAssistant)
 	}
 }
@@ -1122,10 +1122,9 @@ func TestGetRecallNoAssistantTextIsNil(t *testing.T) {
 	}
 }
 
-// A subagent child newer than its present parent is hidden by ListSessions, so
-// the excerpt comes from the parent; an orphan child (parent absent) is promoted
-// and supplies the excerpt, matching what `clio list` shows first.
-func TestGetRecallNewestFollowsListSessions(t *testing.T) {
+// A subagent never supplies the excerpt: not the child of a present parent, and
+// not an orphan that `clio list` would promote.
+func TestGetRecallExcerptNeverFromSubagent(t *testing.T) {
 	d := testDB(t)
 	addSessionAt(t, d, "parent", "/proj", 1000, "")
 	addSessionAt(t, d, "child", "/proj", 2000, "parent")
@@ -1146,8 +1145,8 @@ func TestGetRecallNewestFollowsListSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r2.LastAssistant == nil || r2.LastAssistant.SessionUUID != "orphan" {
-		t.Fatalf("promoted orphan should supply the excerpt: %+v", r2.LastAssistant)
+	if r2.LastAssistant != nil || len(r2.Sessions) != 0 {
+		t.Fatalf("an orphan subagent must stay out of recall: %+v", r2)
 	}
 }
 
@@ -1259,7 +1258,7 @@ func TestGetRecallFilesUnderProjectOnly(t *testing.T) {
 	addTarget(t, d, "s1", "file", "/proj/a.go")
 	addTarget(t, d, "s1", "file", "/proj/b.go")
 	addTarget(t, d, "s1", "file", "/proj/b.go")
-	addTarget(t, d, "s1", "command", "ls /tmp")
+	addTarget(t, d, "s1", "command", "make -C /elsewhere")
 
 	r, err := GetRecall(context.Background(), d, "/proj", "", 0, 5, 2)
 	if err != nil {
@@ -1268,7 +1267,7 @@ func TestGetRecallFilesUnderProjectOnly(t *testing.T) {
 	if len(r.Files) != 2 || r.Files[0].Value != "/proj/b.go" || r.Files[1].Value != "/proj/a.go" {
 		t.Fatalf("want the 2 in-project files, got %+v", r.Files)
 	}
-	if len(r.Commands) != 1 || r.Commands[0].Value != "ls /tmp" {
+	if len(r.Commands) != 1 || r.Commands[0].Value != "make -C /elsewhere" {
 		t.Fatalf("commands are not path-filtered: %+v", r.Commands)
 	}
 }
