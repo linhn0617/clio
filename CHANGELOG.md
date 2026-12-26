@@ -18,12 +18,41 @@ No reindex is needed after upgrading, and there is no new migration.
   Default commands still show Claude Code only, but the history is indexed the next
   time clio indexes once that directory exists, whether or not `--source` is passed. Tested on macOS with `agy` 1.6.4;
   [known limits](docs/USAGE.md#antigravity-cli-agy).
+- `search` accepts an uppercase `OR` between terms to match any of them instead of
+  all (`clio search "lease OR flock"`). A lowercase or quoted `or` is still a word.
+- MCP `search` results carry `seq`, which `read_session` takes as `around_sequence`.
+- MCP `read_session` accepts `session_uuid` and `session_id` as aliases of `uuid`,
+  the names `search` and `ask` use for the same value.
 
 ### Changed
 
 - A `.jsonl` under `~/.codex/sessions` that is not a rollout is no longer indexed
   as an empty Claude Code session; `clio doctor` counts it, and any row an earlier
   version stored for it, as ignored.
+- When no message contains every term of a multi-word query, `clio search` and the
+  MCP `search` tool return partial matches, those matching more terms first, and
+  say so (`relaxed` and `note` in MCP; a line of output in the CLI, on stderr with
+  `--json`). A query that already had results is unchanged. The TUI does not fall
+  back yet.
+- `clio recall` no longer lists subagent sessions or quotes a subagent as "Last
+  session left off". Work a subagent did in the project is listed as the
+  conversation that sent it, at its latest time there, marked `started in <path>`
+  when that conversation was opened outside the project (`clio list` and
+  `list_sessions` are unchanged). "Recently run commands" drops `sleep`, lone
+  `cd`/`ls`/`pwd`/`cat`/`echo` calls and commands naming `/tmp/` or a scratchpad;
+  "Recently touched files" drops temp-directory paths.
+- A session that opened with a slash command is shown by its first real prompt in
+  `recall` and `file-history`; `recall` omits sessions that have none.
+- `file-history --hook` injects each file's history once per conversation (each
+  subagent counts separately), remembered in `hook-seen/` in clio's data directory
+  and expired after 7 days.
+
+### Fixed
+
+- `ask` cuts a long matching message around the matched terms instead of keeping
+  only its opening, so a hit excerpt shows why it matched, including when the
+  budget shrinks it to the 80-rune floor and in the text view of `clio ask`. A cut
+  side is marked with `…`; context excerpts are still taken from the start.
 
 ## [0.24.0] - 2026-11-07
 

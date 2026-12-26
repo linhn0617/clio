@@ -86,8 +86,8 @@ clio config raw-retention 14d   # 之後只保留最近 14 天內有活動的 se
 
 想讓 Claude 自動在 session 之間帶上下文？用 `clio install-hook` 啟用（`clio uninstall-hook` 移除）。它會在 `~/.claude/settings.json` 註冊兩個 Claude Code hook：
 
-- **SessionStart → `clio recall`**：每個新 session 開場給專案的近期 session、檔案與指令，最前面是*上一個 session 的收尾訊息*（Claude 自己的最後一段話，原文照登、不是摘要，可能引述那個 session 當時在讀的東西；`--tail-runes 0` 可關掉這一節）。
-- **PreToolUse(Read|Bash) → `clio file-history --hook`**：Claude 讀某個檔之前，先看到哪些過去的 session 動過它、什麼時候、用什麼工具。Bash 分支只在指令裡含有工作目錄底下既存的一般檔案時才觸發（最多 3 個檔，帶引號且含空白的路徑也認得；相對路徑以指令開始時的工作目錄解析，所以指令本身含 `cd` 時只認絕對路徑）；其餘 Bash 呼叫立刻退出、不開索引，除了行程啟動外零成本。檔案沒有索引紀錄、或檔案在最後一次索引紀錄之後又被改過就不注入；永遠不會擋住呼叫；索引暖的時候約 10 ms。重跑 `clio install-hook` 會把舊的只掛 `Read` 的安裝升級。
+- **SessionStart → `clio recall`**：每個新 session 開場給專案的近期 session、檔案與指令，最前面是*上一個 session 的收尾訊息*（Claude 自己的最後一段話，原文照登、不是摘要，可能引述那個 session 當時在讀的東西；`--tail-runes 0` 可關掉這一節）。子代理做的事列在派它的主對話底下（主對話開在專案外時標「started in <路徑>」）；雜訊指令不列；以 slash command 開頭的 session 用第一句實際提問當標題。
+- **PreToolUse(Read|Bash) → `clio file-history --hook`**：Claude 讀某個檔之前，先看到哪些過去的 session 動過它、什麼時候、用什麼工具。Bash 分支只在指令裡含有工作目錄底下既存的一般檔案時才觸發（最多 3 個檔，帶引號且含空白的路徑也認得；相對路徑以指令開始時的工作目錄解析，所以指令本身含 `cd` 時只認絕對路徑）；其餘 Bash 呼叫立刻退出、不開索引，除了行程啟動外零成本。檔案沒有索引紀錄、或檔案在最後一次索引紀錄之後又被改過就不注入；同一對話同一檔只注入一次；永遠不會擋住呼叫；索引暖的時候約 10 ms。重跑 `clio install-hook` 會把舊的只掛 `Read` 的安裝升級。
 
 `clio install-hook --no-file-context` 只裝 recall hook。舊版 clio 裝過 `install-hook` 的話，再跑一次就會補上 file-history hook。
 
@@ -108,7 +108,7 @@ Claude Code 會把超過 `cleanupPeriodDays`（預設 **30** 天）的 session �
 
 | Tool | 用途 |
 |------|------|
-| `search` | 全文搜尋、**依相關性與近期排序**（短查詢會退回子字串掃描；預設排除 tool output） |
+| `search` | 全文搜尋、**依相關性與近期排序**；多個詞需在同一則訊息，找不到時改回部分符合並標明；大寫 `OR` 表示任一詞；每筆結果帶 `seq` 可接 `read_session`（短查詢會退回子字串掃描；預設排除 tool output） |
 | `ask` | 從歷史回答問題：回傳最相關片段的帶引用證據包（依 session 分組、含前後 turn），交給 Claude 合成；`max_tokens` 限制證據包的估計大小（預設 2000，最小 200，最大 8000） |
 | `list_sessions` | 依日期/專案/turn 數，或依動過的檔／用過的工具／跑過的指令列出 session；子代理子項預設隱藏（母體帶 `subagent_count`），`include_subagents` 會以帶 `parent_session` / `agent_type` 的列補上 |
 | `activity_summary` | 依天或專案、你最常動的檔／指令／工具／pattern／URL，或各 session 的 token 用量統計（「我的 token 燒去哪了？」） |

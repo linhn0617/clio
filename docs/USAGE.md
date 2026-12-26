@@ -75,7 +75,7 @@ The MCP server exposes five tools / MCP server 提供五個工具：
 
 | Tool | English | 中文 |
 |------|---------|------|
-| `search` | Full-text search across all conversations (tool output excluded by default) | 跨所有對話全文搜尋（預設排除 tool output） |
+| `search` | Full-text search across all conversations (tool output excluded by default); falls back to marked partial matches when no message has every term; uppercase `OR` matches any term; hits carry `seq` | 跨所有對話全文搜尋（預設排除 tool output）；沒有訊息同時包含所有詞時回標明的部分符合；大寫 `OR` 表示任一詞；結果帶 `seq` |
 | `ask` | Cited evidence bundle answering a question (windowed excerpts grouped by session) for Claude to synthesize from | 回答問題的帶引用證據包（依 session 分組的加窗片段），交給 Claude 合成 |
 | `list_sessions` | List sessions by date/project/turn, or file touched / tool used / command run (subagent children excluded by default; `include_subagents` includes them) | 依日期/專案/turn，或動過的檔／用過的工具／跑過的指令列出 session（子代理子項預設不列入；`include_subagents` 會列入） |
 | `activity_summary` | Counts by day/project, or most-used files/commands/tools/patterns/URLs | 依天/專案，或最常動的檔/指令/工具/pattern/URL 統計 |
@@ -108,6 +108,7 @@ clio search "auth bug" --since 7d
 clio search "panic" --project myapp
 clio search "TODO" --role user --limit 50
 clio search "race" --include-tool-output
+clio search "lease OR flock"                # any term / 任一詞
 clio search "lease" --since 7d --json       # machine-readable / 機器可讀
 ```
 
@@ -438,6 +439,10 @@ clio uninstall-hook   # remove both clio hooks / 移除 clio 的兩個 hook
 clio doctor           # diagnose paths, DB integrity, ingest health / 健康檢查
 clio mcp              # run the stdio MCP server (Claude Code launches this) / 跑 MCP server（通常由 Claude Code 啟動）
 ```
+
+In hook mode `file-history` answers each file once per conversation (each subagent counts separately); the markers live in `hook-seen/` beside the database and expire after 7 days.
+
+hook 模式下 `file-history` 同一對話同一檔只回答一次（子代理各自計算）；標記放在資料庫旁的 `hook-seen/`，7 天後過期。
 
 `clio doctor` example / 範例:
 
