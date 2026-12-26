@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,6 +67,9 @@ type ListFilter struct {
 	// ExcludeSession drops this session and its subagent children: the recall
 	// hook fires for the session being opened, which must not recall itself.
 	ExcludeSession string
+	// TopLevelOnly drops every subagent session, where the default listing
+	// promotes one whose parent the filters exclude.
+	TopLevelOnly bool
 }
 
 // ListSessions returns sessions matching filter, most recent first.
@@ -85,6 +90,9 @@ func ListSessions(ctx context.Context, database *db.DB, f ListFilter) ([]Session
 	// whenever its parent merely fell below LIMIT. A child whose parent is filtered
 	// out (e.g. older than --since) or not indexed is promoted, not lost.
 	// ParentSession instead lists exactly one parent's children.
+	if f.TopLevelOnly {
+		q += " AND COALESCE(parent_session,'') = ''"
+	}
 	if f.ParentSession != "" {
 		q += " AND parent_session = ?"
 		args = append(args, f.ParentSession)
@@ -604,7 +612,9 @@ type activityQuery struct {
 	source         string
 	excludeSession string // drop this session and its subagents
 	valueUnder     string // keep only values that are this path or beneath it
-	limit          int
+	// keep, when set, rejects values before they count against limit.
+	keep  func(string) bool
+	limit int
 }
 
 func activityByKind(ctx context.Context, database *db.DB, a activityQuery) ([]ActivityCount, error) {
@@ -642,8 +652,11 @@ func activityByKind(ctx context.Context, database *db.DB, a activityQuery) ([]Ac
 		q += srcClause
 		args = append(args, srcArgs...)
 	}
-	q += ` GROUP BY tt.value ORDER BY COUNT(*) DESC, tt.value LIMIT ?`
-	args = append(args, limit)
+	q += ` GROUP BY tt.value ORDER BY COUNT(*) DESC, tt.value`
+	if a.keep == nil {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
 
 	rows, err := database.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -651,12 +664,14 @@ func activityByKind(ctx context.Context, database *db.DB, a activityQuery) ([]Ac
 	}
 	defer rows.Close()
 	var out []ActivityCount
-	for rows.Next() {
-		var a ActivityCount
-		if err := rows.Scan(&a.Value, &a.Count); err != nil {
+	for len(out) < limit && rows.Next() {
+		var c ActivityCount
+		if err := rows.Scan(&c.Value, &c.Count); err != nil {
 			return nil, err
 		}
-		out = append(out, a)
+		if a.keep == nil || a.keep(c.Value) {
+			out = append(out, c)
+		}
 	}
 	return out, rows.Err()
 }
@@ -683,9 +698,10 @@ type Recall struct {
 // GetRecall gathers a project's recent sessions plus its most-touched files and
 // most-run commands since the given time. excludeSession ("" = none) drops the
 // session being opened, and its subagents, from every section; touched files
-// are limited to paths under the project.
+// are limited to paths under the project. Sessions and the excerpt never come
+// from a subagent; temp-directory files and noise commands are left out.
 func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSession string, since int64, limitSessions, limitActivity int) (Recall, error) {
-	sess, err := ListSessions(ctx, database, ListFilter{ProjectPrefix: projectPrefix, Since: since, Limit: limitSessions, ExcludeSession: excludeSession})
+	sess, err := recallSessions(ctx, database, ListFilter{ProjectPrefix: projectPrefix, Since: since, ExcludeSession: excludeSession}, limitSessions)
 	if err != nil {
 		return Recall{}, err
 	}
@@ -693,12 +709,16 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 	// Files outside the project (scratchpads, other repos a session peeked at)
 	// say nothing about where this project left off.
 	files, err := activityByKind(ctx, database, activityQuery{kind: "file", since: since, project: projectPrefix,
-		excludeSession: excludeSession, valueUnder: projectPrefix, limit: limitActivity})
+		excludeSession: excludeSession, valueUnder: projectPrefix, limit: limitActivity,
+		// Judged below the project, so a project that itself lives in a temp
+		// directory keeps its files.
+		keep: func(v string) bool { return !inTempDir(strings.TrimPrefix(v, strings.TrimRight(projectPrefix, "/"))) }})
 	if err != nil {
 		return Recall{}, err
 	}
 	commands, err := activityByKind(ctx, database, activityQuery{kind: "command", since: since, project: projectPrefix,
-		excludeSession: excludeSession, limit: limitActivity})
+		excludeSession: excludeSession, limit: limitActivity,
+		keep: func(v string) bool { return !noiseCommand(v, projectPrefix) }})
 	if err != nil {
 		return Recall{}, err
 	}
@@ -710,7 +730,7 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 	// size so both paths read the same number of rows.
 	newest := sess
 	if len(newest) == 0 {
-		newest, err = ListSessions(ctx, database, ListFilter{ProjectPrefix: projectPrefix, Limit: limitSessions, ExcludeSession: excludeSession})
+		newest, err = recallSessions(ctx, database, ListFilter{ProjectPrefix: projectPrefix, ExcludeSession: excludeSession}, limitSessions)
 		if err != nil {
 			return Recall{}, err
 		}
@@ -734,6 +754,67 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 		}
 	}
 	return r, nil
+}
+
+// recallSessions is the newest limit top-level sessions that have something to
+// be titled by.
+// debt: only limit*10 rows are examined; widen if command-only sessions ever
+// crowd real ones out of the digest.
+func recallSessions(ctx context.Context, database *db.DB, f ListFilter, limit int) ([]Session, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	f.TopLevelOnly, f.Limit = true, limit*10
+	all, err := ListSessions(ctx, database, f)
+	if err != nil {
+		return nil, err
+	}
+	var out []Session
+	for _, s := range all {
+		title, ok, err := displayTitle(ctx, database, s.UUID, s.Title)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		s.Title = title
+		if out = append(out, s); len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// envPrefix is the NAME=value assignments that may precede a command.
+var envPrefix = regexp.MustCompile(`^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"';|&]*)\s+)*`)
+
+// noiseCommand reports a command that says nothing about where work stands: a
+// wait, a lone look around, or work on temp files. project's own path is not
+// counted as temp.
+func noiseCommand(cmd, project string) bool {
+	if p := strings.TrimRight(project, "/"); p != "" {
+		cmd = strings.ReplaceAll(cmd, p, ".")
+	}
+	if inTempDir(cmd) {
+		return true
+	}
+	rest := cmd[len(envPrefix.FindString(cmd)):]
+	words := strings.Fields(rest)
+	if len(words) == 0 {
+		return false
+	}
+	switch path.Base(words[0]) {
+	case "sleep":
+		return true
+	case "cd", "ls", "pwd", "cat", "echo":
+		return !strings.ContainsAny(rest, ";|\n") && !strings.Contains(rest, "&&")
+	}
+	return false
+}
+
+func inTempDir(s string) bool {
+	return strings.Contains(s, "/tmp/") || strings.Contains(s, "scratchpad")
 }
 
 // Bucket is one row of an activity summary.

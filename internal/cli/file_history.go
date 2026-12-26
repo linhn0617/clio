@@ -2,12 +2,18 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -29,8 +35,9 @@ func newFileHistoryCmd() *cobra.Command {
 		Use:   "file-history <path>",
 		Short: "Print the past sessions that touched one file (newest first)",
 		Long: "Lists the Claude Code sessions whose tool calls read or edited the given file, " +
-			"newest first, with the tools each used. Read-only; prints nothing and exits 0 when " +
-			"the file has no indexed history or the index is unavailable.",
+			"newest first, with the tools each used. Never writes to the index; prints nothing and " +
+			"exits 0 when the file has no indexed history or the index is unavailable. In --hook mode " +
+			"each file is answered once per conversation, remembered by marker files beside the index.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if hook {
 				return nil // hook mode takes the path from stdin; never a usage error
@@ -75,6 +82,7 @@ const hookMaxChars = 8000
 type hookPayload struct {
 	ToolName  string `json:"tool_name"`
 	SessionID string `json:"session_id"`
+	AgentID   string `json:"agent_id"` // set only when a subagent made the call
 	Cwd       string `json:"cwd"`
 	ToolInput struct {
 		FilePath string `json:"file_path"` // Read
@@ -97,6 +105,75 @@ type candidateFile struct {
 	info os.FileInfo
 }
 
+// seenTTL is how long a quiet conversation's markers are kept.
+const seenTTL = 7 * 24 * time.Hour
+
+// seenMarks remembers which files' history one conversation was already given:
+// an empty file per path under <data dir>/hook-seen/<conversation>/. Every
+// failure reads as "not seen", so the worst case is a repeated digest.
+// debt: a compacted conversation loses the digest but keeps its markers; clear
+// them from the SessionStart hook if Claude is seen missing history after that.
+type seenMarks struct{ dir string } // zero value remembers nothing
+
+// newSeenMarks keys by agent too: a subagent shares its parent's session id but
+// not its context.
+func newSeenMarks(dataDir, sessionID, agentID string) seenMarks {
+	if sessionID == "" {
+		return seenMarks{}
+	}
+	return seenMarks{filepath.Join(dataDir, "hook-seen", hashName(sessionID+"\x00"+agentID))}
+}
+
+func hashName(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:16])
+}
+
+func (m seenMarks) has(path string) bool {
+	if m.dir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(m.dir, hashName(path)))
+	return err == nil
+}
+
+// claim marks path, returning false only when another call already had: the
+// exclusive create settles parallel tool calls.
+func (m seenMarks) claim(path string) bool {
+	if m.dir == "" {
+		return true
+	}
+	root := filepath.Dir(m.dir)
+	_ = os.MkdirAll(root, 0o700)
+	if os.Mkdir(m.dir, 0o700) == nil {
+		sweepSeen(root) // once per conversation, not once per call
+	}
+	f, err := os.OpenFile(filepath.Join(m.dir, hashName(path)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return !errors.Is(err, fs.ErrExist)
+	}
+	_ = f.Close()
+	return true
+}
+
+func (m seenMarks) release(path string) {
+	if m.dir != "" {
+		_ = os.Remove(filepath.Join(m.dir, hashName(path)))
+	}
+}
+
+func sweepSeen(root string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if fi, err := e.Info(); err == nil && e.IsDir() && time.Since(fi.ModTime()) > seenTTL {
+			_ = os.RemoveAll(filepath.Join(root, e.Name()))
+		}
+	}
+}
+
 // historyPointer closes every digest; with several files it is emitted once.
 const historyPointer = "(Details: clio show <id>, or the clio MCP read_session tool.)\n"
 
@@ -109,7 +186,7 @@ type hookSegment struct {
 // fileHistoryHook answers a PreToolUse payload: the touched files' past-session
 // timeline as additional context, or "" (nothing to say, or any failure). It
 // never emits a permission decision, so the tool call proceeds through the
-// normal flow. Read looks up its file_path; Bash looks up the (at most
+// normal flow. Each file is answered once per conversation. Read looks up its file_path; Bash looks up the (at most
 // bashMaxFiles) existing files under cwd that the command names.
 func fileHistoryHook(payload []byte, dbPath string, limit int) string {
 	return fileHistoryHookWith(payload, dbPath, limit, db.OpenReadOnly)
@@ -133,6 +210,8 @@ func fileHistoryHookWith(payload []byte, dbPath string, limit int, open func(str
 	case "Bash":
 		files = bashFileCandidates(p.ToolInput.Command, p.Cwd, bashMaxFiles)
 	}
+	marks := newSeenMarks(filepath.Dir(dbPath), p.SessionID, p.AgentID)
+	files = slices.DeleteFunc(files, func(f candidateFile) bool { return marks.has(f.path) })
 	// Zero candidates return before any DB access: most Bash calls end here.
 	if len(files) == 0 {
 		return ""
@@ -146,6 +225,15 @@ func fileHistoryHookWith(payload []byte, dbPath string, limit int, open func(str
 	}
 	defer database.Close()
 	var segs []hookSegment
+	// Claimed files whose digest does not go out are given back.
+	sent := map[string]bool{}
+	defer func() {
+		for _, s := range segs {
+			if !sent[s.path] {
+				marks.release(s.path)
+			}
+		}
+	}()
 	for _, f := range files {
 		rows, newest, err := sessions.FileHistory(context.Background(), database, fileHistoryKey(f.path), p.SessionID, 0, limit)
 		if err != nil || len(rows) == 0 {
@@ -154,6 +242,9 @@ func fileHistoryHookWith(payload []byte, dbPath string, limit int, open func(str
 		// Staleness gate: a file edited after its newest indexed touch would get a
 		// misleading timeline.
 		if f.info != nil && f.info.ModTime().Unix() > newest {
+			continue
+		}
+		if !marks.claim(f.path) {
 			continue
 		}
 		segs = append(segs, hookSegment{f.path, rows})
@@ -171,6 +262,7 @@ func fileHistoryHookWith(payload []byte, dbPath string, limit int, open func(str
 		// dropped. So one file with a huge history cannot starve the others.
 		remaining := budget - len([]rune(historyPointer))
 		var b strings.Builder
+		var fit []string
 		for i, s := range segs {
 			share := remaining / (len(segs) - i)
 			d := strings.TrimSuffix(formatFileHistoryCapped(s.path, s.rows, share+len([]rune(historyPointer))), historyPointer)
@@ -178,6 +270,7 @@ func fileHistoryHookWith(payload []byte, dbPath string, limit int, open func(str
 				continue
 			}
 			b.WriteString(d)
+			fit = append(fit, s.path)
 			remaining -= len([]rune(d))
 		}
 		if b.Len() == 0 {
@@ -188,6 +281,9 @@ func fileHistoryHookWith(payload []byte, dbPath string, limit int, open func(str
 			return ""
 		}
 		if len([]rune(out)) <= hookMaxChars {
+			for _, path := range fit {
+				sent[path] = true
+			}
 			return out
 		}
 	}
