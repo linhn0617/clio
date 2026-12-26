@@ -62,6 +62,13 @@ func newAskCmd() *cobra.Command {
 					return err
 				}
 				defer database.Close()
+				// The text view prints one short line per excerpt. Asking for that
+				// length up front lets ask cut around the matched terms; cutting a
+				// longer excerpt here would keep its opening and could lose them.
+				excerptLen := 0
+				if !asJSON {
+					excerptLen = textExcerptLen
+				}
 				ans, err = ask.Ask(cmd.Context(), database, ask.Options{
 					Question:      question,
 					ProjectPrefix: project,
@@ -70,6 +77,7 @@ func newAskCmd() *cobra.Command {
 					Window:        window,
 					MaxTokens:     maxTokens,
 					Source:        source,
+					MaxExcerptLen: excerptLen,
 				})
 				if err != nil {
 					return err
@@ -96,6 +104,10 @@ func newAskCmd() *cobra.Command {
 	return cmd
 }
 
+// textExcerptLen is the excerpt length of the text view; writeAnswer allows two
+// more runes for the ellipses ask adds on cut sides.
+const textExcerptLen = 200
+
 // writeAnswer renders the evidence bundle as a readable, grouped digest: a
 // citation header per session, then its windowed excerpts with matched lines
 // marked. No prose answer is produced — that is the caller's to synthesize.
@@ -121,7 +133,7 @@ func writeAnswer(w io.Writer, ans ask.Answer, source string) {
 			if e.IsHit {
 				marker = "  » "
 			}
-			fmt.Fprintf(w, "%s[%s] %s\n", marker, e.Role, oneLine(e.Text, 200))
+			fmt.Fprintf(w, "%s[%s] %s\n", marker, e.Role, oneLine(e.Text, textExcerptLen+2))
 		}
 	}
 	fmt.Fprintln(w, "\nNo answer is generated; synthesize from the excerpts above, or open one with `clio show <id>`.")
