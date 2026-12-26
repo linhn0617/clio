@@ -224,7 +224,7 @@ func TestRecallFiltersNoise(t *testing.T) {
 	noise := []string{
 		"sleep 30", "  sleep 5; cat /tmp/out", "FOO=1 sleep 2", "/bin/sleep 9",
 		"cd /p", "ls -la", "  pwd", "cat go.mod", `echo "hi"`, "/bin/ls x", `A="b c" B=2 cat x`,
-		"go run /tmp/x.go", "python3 /private/tmp/claude/s.py", "bash scratchpad/run.sh", "D=/tmp/x; make",
+		"go run /tmp/x.go", "python3 /private/tmp/claude/s.py", "bash scratchpad/run.sh", "D=/tmp/x; python3 $D/a.py",
 	}
 	keep := []string{"cd x && go test ./...", "cat a | wc -l", "ls; make build", "FOO=1 go vet ./...", "catalog sync"}
 	for _, c := range noise {

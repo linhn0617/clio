@@ -18,8 +18,9 @@ const titleScanRows = 50
 
 // displayTitle swaps a slash-command title for the start of the session's first
 // prompt. Done at display time so already-indexed sessions benefit. ok is false
-// when the title is a command and no prompt exists; shown is then the command
-// followed by the arguments it opened the session with, if any.
+// when the title is a command and no prompt exists; shown is then the first
+// command given arguments, followed by them (a bare /clear says nothing about
+// the work after it), or else the title.
 func displayTitle(ctx context.Context, q Querier, uuid, title string) (shown string, ok bool, err error) {
 	if !slashCommand.MatchString(strings.TrimSpace(title)) {
 		return title, true, nil
@@ -34,18 +35,15 @@ func displayTitle(ctx context.Context, q Querier, uuid, title string) (shown str
 		return title, false, err
 	}
 	defer rows.Close()
-	shown, opened := title, false
+	shown, argued := title, false
 	for rows.Next() {
 		var content string
 		if err := rows.Scan(&content); err != nil {
 			return title, false, err
 		}
-		if !opened {
-			if name, args, found := commandCall(content); found {
-				opened = true
-				if name == strings.TrimSpace(title) && args != "" {
-					shown = name + " " + args
-				}
+		if !argued {
+			if name, args, found := commandCall(content); found && name != "" && args != "" {
+				shown, argued = name+" "+args, true
 			}
 		}
 		if isPrompt(content) {

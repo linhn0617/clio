@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -14,9 +15,25 @@ var tempRoots = []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/f
 
 var envAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
-// noiseCommand reports a command that says nothing about where work stands: a
-// wait, a lone look around, or work on temp files. Where output was sent does
-// not count as working on temp files, and neither does project's own path.
+// lookArounds only move around or print what is already there; idleCommands
+// only wait, succeed or read a clock. A command joins either list only if its
+// output can never say where work stands.
+var (
+	lookArounds  = []string{"cd", "ls", "pwd", "cat", "echo"}
+	idleCommands = []string{"sleep", "uptime", "date", "true", ":", "wait"}
+)
+
+// simpleCommand is one command of a line: its words, output targets left out.
+type simpleCommand struct {
+	words []string
+	wrote bool // output redirected to a file outside the temp locations
+	temp  bool // touches temp files only
+}
+
+// noiseCommand reports a command that says nothing about where work stands:
+// every part of it is a wait, a look around, or work on temp files. One part
+// that is none of these keeps the whole line. Where output was sent does not
+// count as working on temp files, and neither does project's own path.
 // Anything it cannot read is kept: a stray line costs less than a lost command.
 // debt: 引號內含空白的字串（bash -c "…"、python -c "…"）裡的暫存路徑不辨識，
 // 截斷到儲存上限的指令也一律保留；這類雜訊常擠掉有用指令時再補。
@@ -26,16 +43,55 @@ func noiseCommand(cmd, project string) bool {
 		return false
 	}
 	project = strings.TrimRight(project, "/")
-	var segments [][]string // words of each simple command, output targets left out
-	var words []string
+	// Scripts name their scratch directory once and then use the variable.
+	vars := map[string]string{}
+	expand := func(w string) string {
+		return os.Expand(w, func(name string) string {
+			if v, ok := vars[name]; ok {
+				return v
+			}
+			return "$" + name
+		})
+	}
+	var commands []simpleCommand
+	var cur simpleCommand
+	inTemp := false // a cd into a temp directory is in effect
 	end := func() {
-		if len(words) > 0 {
-			segments = append(segments, words)
-			words = nil
+		words := cur.words
+		if len(words) == 0 {
+			cur = simpleCommand{}
+			return
 		}
+		name := commandName(words)
+		refers := slices.ContainsFunc(words, func(w string) bool { return refersToTemp(expand(w), project) })
+		switch {
+		case name == "tee": // its arguments are where output went
+			cur.temp = !slices.ContainsFunc(words[1:], func(w string) bool {
+				w = expand(w)
+				return !strings.HasPrefix(w, "-") && w != "/dev/null" && !refersToTemp(w, project)
+			})
+		case name == "cd":
+			inTemp = refers
+			cur.temp = refers
+		default:
+			// Relative names are temp files too once inside a temp directory.
+			cur.temp = refers || inTemp && !slices.ContainsFunc(words, func(w string) bool {
+				w = expand(w)
+				return path.IsAbs(w) && !refersToTemp(w, project)
+			})
+		}
+		if name == "" || name == "export" {
+			for _, w := range words {
+				if envAssignment.MatchString(w) {
+					k, v, _ := strings.Cut(w, "=")
+					vars[k] = expand(v)
+				}
+			}
+		}
+		commands = append(commands, cur)
+		cur = simpleCommand{}
 	}
 	var redirect string // the redirect operator whose target comes next
-	heredoc, wrote := false, false
 	for _, t := range toks {
 		if t.Op {
 			redirect = ""
@@ -43,10 +99,12 @@ func noiseCommand(cmd, project string) bool {
 			if strings.ContainsAny(t.Text, ";()\n") || (!isRedirect && strings.ContainsAny(t.Text, "|&")) {
 				end()
 			}
+			if strings.Contains(t.Text, ")") {
+				inTemp = false // the subshell's cd ends with it
+			}
 			// `<(` and `>(` open a command, not a target.
 			if isRedirect && !strings.Contains(t.Text, "(") {
 				redirect = t.Text
-				heredoc = heredoc || strings.Contains(t.Text, "<<")
 			}
 			continue
 		}
@@ -55,37 +113,29 @@ func noiseCommand(cmd, project string) bool {
 		switch {
 		case strings.Contains(op, "<<"): // a delimiter or here-string: data
 		case strings.Contains(op, ">"):
-			if strings.Trim(t.Text, "0123456789-") != "" && t.Text != "/dev/null" && !isTempPath(t.Text, project) {
-				wrote = true
+			target := expand(t.Text)
+			if strings.Trim(target, "0123456789-") != "" && target != "/dev/null" && !isTempPath(target, project) {
+				cur.wrote = true
 			}
 		default:
-			words = append(words, t.Text)
+			cur.words = append(cur.words, t.Text)
 		}
 	}
 	end()
 
-	// What follows a wait says what the wait was for.
-	for len(segments) > 1 && commandName(segments[0]) == "sleep" {
-		segments = segments[1:]
-	}
-	for _, seg := range segments {
-		if commandName(seg) == "tee" {
-			continue // its arguments are where output went
-		}
-		if slices.ContainsFunc(seg, func(w string) bool { return refersToTemp(w, project) }) {
-			return true
-		}
-	}
-	if len(segments) != 1 {
+	return len(commands) > 0 && !slices.ContainsFunc(commands, substantive)
+}
+
+// substantive reports a command that says something about the work.
+func substantive(c simpleCommand) bool {
+	name := commandName(c.words)
+	switch {
+	case c.temp || name == "": // a bare assignment does nothing by itself
 		return false
+	case slices.Contains(lookArounds, name) || slices.Contains(idleCommands, name):
+		return c.wrote // writing a file is work
 	}
-	switch commandName(segments[0]) {
-	case "sleep":
-		return true
-	case "cd", "ls", "pwd", "cat", "echo":
-		return !(heredoc && wrote) // writing a file is not a look around
-	}
-	return false
+	return true
 }
 
 // commandName is the base name of a simple command, past its assignments.
