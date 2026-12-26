@@ -94,11 +94,12 @@ func TestWatcherReadsADeferredFileAfterItGoesQuiet(t *testing.T) {
 	path := filepath.Join(root, "s.jsonl")
 	s := &runIngester{fakeIngester: fakeIngester{root: t.TempDir()}}
 	w := &Watcher{ing: s, projectsDir: root, log: quietLog()}
+	watched := watchSignal(t, w)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = w.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
-	time.Sleep(150 * time.Millisecond)
+	watched(root)
 
 	write := func() {
 		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {

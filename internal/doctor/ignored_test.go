@@ -33,8 +33,9 @@ func TestStrayFileUnderCodexRootIsIgnored(t *testing.T) {
 	rollout := write(filepath.Join(codex, "2026", "rollout-1.jsonl"), "{}\n")
 	old := write(filepath.Join(codex, "old-stray.jsonl"), "{}\n{}\n")
 	write(filepath.Join(codex, "new-stray.jsonl"), "{}\n")
-	// Indexed one hour ago and grown since, as far as ingest_state knows.
-	then := time.Now().Add(-time.Hour)
+	// Indexed and grown since, as far as ingest_state knows. Two days ago: past
+	// what index freshness tolerates, were the stray's change to count.
+	then := time.Now().Add(-2 * staleIndexAge)
 	for path, size := range map[string]int{rollout: 3, old: 3} {
 		fi, err := os.Stat(path)
 		if err != nil {
@@ -53,7 +54,7 @@ func TestStrayFileUnderCodexRootIsIgnored(t *testing.T) {
 	for name, want := range map[string]string{
 		"ingest coverage":       "sessions: 1 on disk, 1 tracked, 2 ignored",
 		"source reconciliation": "1 ignored",
-		"index freshness":       "",
+		"index freshness":       "no unindexed changes",
 	} {
 		r, ok := hasResult(results, name)
 		if !ok {

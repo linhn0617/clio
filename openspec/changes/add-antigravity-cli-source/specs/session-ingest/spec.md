@@ -182,9 +182,21 @@ starts any other way SHALL be kept whole. The system SHALL NOT read the
 
 #### Scenario: A clio call that runs in the background
 
-- **WHEN** a dropped result reports `task id: <conversation_id>/task-<n>` and a task report from
-  that task follows
+- **WHEN** a dropped result opens, after its time lines, with `Tool is running as a background
+  task with task id: <conversation_id>/task-<n>` and a task report from that task follows
 - **THEN** the report SHALL NOT be indexed
+
+#### Scenario: A clio result quotes a task notice
+
+- **WHEN** a dropped result holds that sentence anywhere but at its opening
+- **THEN** reports of the quoted task SHALL be indexed
+
+#### Scenario: The line after a clio call cannot be read
+
+- **WHEN** a clio call is followed by a line that cannot be read or is not understood, before the
+  next `PLANNER_RESPONSE` or `USER_INPUT`
+- **THEN** a later report whose task was not seen starting in an indexed result SHALL NOT be
+  indexed
 
 ### Requirement: Antigravity project path and title come from the summaries database
 
@@ -192,14 +204,18 @@ The system SHALL read a conversation's `workspace_uris` and `title` from the
 `conversation_summaries` table of `~/.gemini/antigravity-cli/conversation_summaries.db`. The
 project path SHALL be the first `file://` URI that decodes to an absolute path on the running
 platform. The session title SHALL be the database `title` when it is non-empty and no user
-step of the transcript contains a `<private>` element; otherwise it SHALL be derived from the
-first user message. A database title SHALL be redacted before it is stored.
+step of the transcript contains a `<private>` element and no line of the transcript was
+skipped or not understood; otherwise it SHALL be derived from the first user message. When the
+database cannot be read and neither of those two conditions applies, a title already stored for
+the session SHALL be kept. A database title SHALL be redacted before it is stored.
 
 A session SHALL be indexed even when the database is missing, unreadable, has an unexpected
 schema, or has no row for it. In that case a project path already stored for the session SHALL
 be kept, and otherwise it SHALL be left empty; it SHALL NOT be guessed from tool arguments. An
 ingest pass over all sources SHALL retry the lookup for indexed Antigravity sessions that have
-no project path, even when their transcripts are unchanged.
+no project path, even when their transcripts are unchanged; it need not copy the database
+again while the database and its `-wal` file are unchanged since it last answered for those
+sessions.
 
 #### Scenario: Project path is resolved
 
@@ -215,6 +231,23 @@ no project path, even when their transcripts are unchanged.
 
 - **WHEN** a session with a stored project path is replayed while the database cannot be read
 - **THEN** the stored project path SHALL be unchanged
+
+#### Scenario: A later failure does not rename a session
+
+- **WHEN** a session titled from the database is replayed while the database cannot be read
+- **THEN** its title SHALL be unchanged
+
+#### Scenario: A skipped line rules out the database title
+
+- **WHEN** a line of the transcript cannot be parsed and the database title is non-empty, or
+  an earlier database title is stored
+- **THEN** the title SHALL be derived from the private-stripped transcript text
+
+#### Scenario: A session that never gets a path
+
+- **WHEN** a session has no project path and the database has not changed since it last
+  answered for it
+- **THEN** a full pass SHALL NOT copy the database
 
 #### Scenario: The summary row arrives after the transcript
 
@@ -237,7 +270,11 @@ both source files before and after copying; when either changed it SHALL discard
 copy once more, and when either changed again the lookup SHALL be unavailable for that pass. At
 most one copy SHALL be made per ingest pass, and only when a session of that pass needs a
 lookup. The copy directory SHALL be removed when the pass ends, whether it succeeded or failed,
-and a copy directory left by an earlier run SHALL be removed at the start of a pass. When the
+and a copy directory left by an earlier run SHALL be removed at the start of a full pass, and
+before any copy is made. A copy directory in use by a running process SHALL NOT be removed,
+and one that is not in use SHALL be removed even if its owner's process id has been reused
+(on platforms without file locks, once it is 24 hours old). Indexing a single file of another
+source SHALL NOT touch the copy directories. When the
 two source files together exceed 64 MiB the system SHALL NOT copy them and the lookup SHALL be
 unavailable.
 
@@ -262,7 +299,7 @@ unavailable.
 
 #### Scenario: A crashed run left a copy behind
 
-- **WHEN** a copy directory from an earlier run exists as a pass starts
+- **WHEN** a copy directory from an earlier run exists as a full pass starts
 - **THEN** it SHALL be removed before a new copy is made
 
 ### Requirement: Antigravity tool calls produce activity targets

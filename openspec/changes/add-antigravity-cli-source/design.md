@@ -135,7 +135,9 @@ they were under 100 KiB.
   yet, it indexes what is there and logs a warning, and the conversation keeps being indexed as
   it grows. The starting step is kept as `step:N` in `ingest_state.head_fingerprint`, which only
   incremental resume reads and a whole-file-replay source never does, so no migration is
-  needed. A row without the mark counts as starting at step 0.
+  needed. A row without the mark counts as starting at step 0. Known limit: the guard looks only
+  at where a file starts, so one that starts at the same step but holds less is accepted and
+  replaces what was indexed.
 
 ## 3. Step mapping
 
@@ -238,15 +240,23 @@ bloat` check exists to catch. On a synthetic 5,000-step transcript one replay to
 the watcher, only for sources whose `WholeFileReplay` is true, and its state is in memory:
 
 - A replay under **250 ms** (half the batch window) is not limited.
-- After a slower one, the next read of that file waits **5 times** as long as it took, so the
-  watcher spends at most about a sixth of the time replaying it.
-- The wait is at most **30 s**, which bounds how far the index lags, and keeps it below the
-  60 s backstop. Beyond a 6 s replay this cap wins and the share rises.
+- After a slower one, the next read of that file waits **5 times** as long as it took, which
+  aims at about a sixth of the time spent replaying it. Measured: 17.1 to 18.0% with appends
+  every 2 s on a simulated clock, not counting full passes.
+- The wait is at most **30 s**, below the 60 s backstop. Beyond a 6 s replay this cap wins and
+  the share rises. The cap bounds how far the index lags only while replays commit (below).
+- A replay is given up, indexing nothing, when the file changed while it was read. The watcher
+  keeps the file and tries again after 500 ms, up to **3** times in a row; after that each such
+  read is followed by the usual wait. A file appended to more often than reading and parsing it
+  takes is not indexed until the writer pauses, whatever the schedule: at one append per 200 ms
+  for 3 minutes the longest wait was 1 m 55 s (`measurements.md`).
 - A deferred file is read when due, whether or not it changed again, so the index ends up
   complete. Full passes (`IngestAll`: the backstop, `clio index`, catch-up) are not limited. At
   shutdown nothing is flushed; the next start's catch-up reads what was waiting.
 
-Claude Code and Codex read only new bytes and are unaffected.
+Claude Code and Codex read only new bytes and are unaffected. Known limit: what the watcher
+remembers about a file's pace is not removed when the transcript is deleted; it stays in memory
+until the watcher stops.
 
 **When to switch.** All of the following, as a separate change:
 
@@ -277,13 +287,16 @@ wrong project is worse than none for `--project` filtering.
 **A failed lookup must not erase a known path.** A replay commits as `changeFull`, and
 `upsertSession` then overwrites `project_path`, with NULL if the parse found none. So when the
 database cannot be read or has no row, `ParseFile` reads the stored `project_path` from clio's
-own `sessions` row and returns that.
+own `sessions` row and returns that. The title is kept the same way (below).
 
 **A late summary row must still be picked up.** clio may ingest within 500 ms of the last step.
 If the row appears after that, the transcript never changes again and the session is skipped
 forever. This is most likely for one-shot `agy -p` runs. `IngestAll` therefore ends with one
 query for Antigravity sessions without a project path and, only if there are any, one database
-lookup for them. It fills `project_path` only when empty and touches nothing else. This goes
+lookup for them. Some sessions never get a path, so the process remembers the size and
+modification time of the database and `-wal` it last answered from, with the sessions it asked
+about; while both are unchanged and no other session lacks a path, nothing is copied. A lookup
+that could not be answered is not remembered. It fills `project_path` only when empty and touches nothing else. This goes
 behind a small optional interface that only this adapter implements, so `Source` stays as is.
 
 **Title:** the database `title` if non-empty, else `titleFrom` on the first user message.
@@ -294,7 +307,16 @@ behind a small optional interface that only this adapter implements, so `Source`
 > which would put private text in the title.
 
 For the same reason the database `title` is ignored when any user step contains a `<private>`
-element: a generated title may paraphrase the private text, and no filter can detect that. A
+element: a generated title may paraphrase the private text, and no filter can detect that. It
+is ignored for the same reason when any line of the transcript was skipped or not understood
+(the lines counted as unparsed), since that line may have held one. In both cases a stored title
+is not kept either, because it may be an earlier database title.
+
+Otherwise, when the database cannot be asked, the stored title is kept, so that a failed copy
+does not rename sessions and a later pass rename them back. "No row" is an answer: the title is
+then derived from the first user message. One consequence: while the database is unavailable,
+rewriting the first message does not retitle the session, and a replay no longer equals a
+from-scratch ingest in that one column. A
 title that changes without a transcript change is picked up on the next change or by
 `clio index --full`.
 
@@ -308,14 +330,20 @@ it indexes; this is the only way to keep that promise in every race.
 
 How a pass uses it:
 
-1. On the first lookup of an ingest pass, stat both files, copy them to a new `0700` directory
-   under clio's own data directory (files `0600`), and stat them again. `-shm` is not copied;
+1. On the first lookup of an ingest pass, stat both files, lock a file in a new `0700`
+   directory under clio's own data directory, copy them into that
+   directory (files `0600`), and stat them again. `-shm` is not copied;
    SQLite rebuilds it from the copied `-wal`.
 2. If size or modification time of either file changed between the two stats, discard the copy
    and try once more. If it changed again, the lookup is "unavailable" for this pass.
 3. Open the copy, run primary-key queries for the sessions of this pass, close it, and remove
    the directory when the pass ends, on success or failure.
-4. At the start of a pass, remove any leftover copy directory from a crashed run.
+4. At the start of a full pass, and before the first copy of any pass, remove leftover copy
+   directories from crashed runs. Indexing a file of another source does not look. A directory
+   is in use while its owner holds the `flock` on its `lock` file, whatever its pid now names.
+   Where there is no lock file to ask (Windows), it is removed when its pid is not running, or
+   when it is more than 24 hours old. Only directories named like a copy, directly inside an
+   absolute clio data directory, are removed.
 5. If the two files together exceed 64 MiB, do not copy; the lookup is "unavailable". The
    sample database is 45 KiB for two conversations.
 
@@ -385,13 +413,19 @@ Calls whose `ServerName` is `clio` are dropped. Results have no call id, so ever
 up to the next `PLANNER_RESPONSE` or `USER_INPUT` is dropped with them. In a mixed step this
 loses an unrelated result, which is better than clio indexing its own output. The same applies
 after a line that cannot be read, since it may have been the call. A dropped result that reports
-a background task (`task id: <conversation_id>/task-<n>`) also drops that task's later report.
+a background task also drops that task's later report. Only the sentence the result opens with,
+after its time lines, counts (`Tool is running as a background task with task id:
+<conversation_id>/task-<n>`): clio's own search results can quote it. If a line that cannot be
+read or is not understood follows a clio call, before the next `PLANNER_RESPONSE` or
+`USER_INPUT`, it may have been that sentence, so for the rest of the file a report is kept only
+when its task was seen starting in a kept result.
 No clio call running in the background has been observed. Two limits: the
 server name is whatever the user chose in `agy mcp add`, so clio registered under another name
 is not recognised; and before its first MCP call `agy` reads
 `~/.gemini/antigravity-cli/mcp/<server>/instructions.md` and `<tool>.json` with `read_file`,
 which are indexed like any other file read. They hold clio's tool descriptions, not search
-results.
+results. Known limit: what is dropped for clio's sake is not counted anywhere, so `doctor` does
+not show how far the dropping reached.
 
 ## 9. Other platforms
 

@@ -56,6 +56,31 @@ func mkdir(t *testing.T, dir string) string {
 	return dir
 }
 
+// watchSignal returns a wait for w to have watched a directory. Call it before Run.
+func watchSignal(t *testing.T, w *Watcher) func(dir string) {
+	t.Helper()
+	dirs := make(chan string, 1024)
+	w.onWatch = func(dir string) {
+		select {
+		case dirs <- dir:
+		default: // the backstop repeats them; nothing waits on a repeat
+		}
+	}
+	seen := map[string]bool{}
+	return func(dir string) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for !seen[dir] {
+			select {
+			case d := <-dirs:
+				seen[d] = true
+			case <-timeout:
+				t.Fatalf("never watched %s", dir)
+			}
+		}
+	}
+}
+
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // steps and chunks are never added: not at startup, and not from a Create event.
@@ -114,22 +139,21 @@ func TestWatcherQueuesNewConversationWithLateLogsDir(t *testing.T) {
 	root := t.TempDir()
 	ing := &fakeIngester{root: root}
 	w := &Watcher{ing: ing, projectsDir: t.TempDir(), log: quietLog()}
+	watched := watchSignal(t, w)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = w.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
-	pause := func() { time.Sleep(150 * time.Millisecond) }
-	pause()
+	watched(root)
 
 	sg := filepath.Join(root, "conv", ".system_generated")
 	mkdir(t, filepath.Dir(sg))
-	pause()
+	watched(filepath.Dir(sg))
 	mkdir(t, sg)
-	pause()
+	watched(sg)
 	logs := mkdir(t, filepath.Join(sg, "logs"))
-	pause()
-	step := mkdir(t, filepath.Join(sg, "steps", "2"))
-	pause()
+	watched(logs)
+	step := mkdir(t, filepath.Join(sg, "steps", "2")) // never watched
 	ignored := filepath.Join(step, "x.jsonl")
 	full := filepath.Join(logs, "transcript_full.jsonl")
 	for _, p := range []string{ignored, full} {

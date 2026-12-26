@@ -290,7 +290,7 @@ func TestAntigravitySummariesSweep(t *testing.T) {
 		t.Fatal("lookup failed")
 	}
 	liveDir := live.dir
-	newAgySummaries(root, agyQuiet).close() // another pass starting
+	newAgySummaries(root, agyQuiet).sweep() // another pass starting
 
 	for dir, want := range map[string]bool{crashed: false, ownStale: false, otherRunning: true, unrelated: true, liveDir: true} {
 		if _, err := os.Stat(dir); (err == nil) != want {
@@ -402,6 +402,8 @@ func TestAntigravityProjectPath(t *testing.T) {
 		`[]`:                                                "",
 		`not json`:                                          "",
 		``:                                                  "",
+		// A drive letter is not special-cased until Windows has real samples.
+		`["file:///C:/Users/dev/p"]`: agyDriveURIWant(),
 	} {
 		if got := agyProjectPath(in); got != want {
 			t.Errorf("agyProjectPath(%s) = %q, want %q", in, got, want)
@@ -418,12 +420,12 @@ func agySessionMeta(t *testing.T, e *agyEnv) string {
 func TestAntigravityStoredProjectPathSurvivesALostDatabase(t *testing.T) {
 	agyDataDir(t)
 	e := newAgyEnv(t)
-	path := agySummariesFor(t, e.root, agyTestConv, "", `["file:///Users/dev/p"]`)
+	path := agySummariesFor(t, e.root, agyTestConv, "p title", `["file:///Users/dev/p"]`)
 	first := agyContent(0, agyUserInput, "hello")
 	if err := e.ingest(t, first, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := agySessionMeta(t, e); got != "/Users/dev/p|hello" {
+	if got := agySessionMeta(t, e); got != "/Users/dev/p|p title" {
 		t.Fatalf("session = %q", got)
 	}
 	if err := os.Remove(path); err != nil {
@@ -435,8 +437,8 @@ func TestAntigravityStoredProjectPathSurvivesALostDatabase(t *testing.T) {
 	if n := len(e.messages(t)); n != 2 {
 		t.Fatalf("messages = %d: the replay did not happen", n)
 	}
-	if got := agySessionMeta(t, e); got != "/Users/dev/p|hello" {
-		t.Errorf("session = %q, want the stored path kept", got)
+	if got := agySessionMeta(t, e); got != "/Users/dev/p|p title" {
+		t.Errorf("session = %q, want the stored path and title kept", got)
 	}
 	// A row without a usable workspace does not erase it either.
 	agySummariesFor(t, e.root, agyTestConv, "", `[]`)
@@ -538,4 +540,13 @@ func TestAntigravityProjectPathBackfill(t *testing.T) {
 	if got := agyCopies(t); len(got) != 0 {
 		t.Errorf("copies left: %v", got)
 	}
+}
+
+// agyDriveURIWant is what a drive-letter URI yields: the URI's path where that is
+// absolute, nothing on Windows.
+func agyDriveURIWant() string {
+	if filepath.IsAbs("/C:/Users/dev/p") {
+		return "/C:/Users/dev/p"
+	}
+	return ""
 }

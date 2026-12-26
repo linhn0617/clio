@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/linhn0617/clio/internal/model"
@@ -75,6 +76,9 @@ func (s antigravitySource) startPass(ing *Ingester) (Source, func()) {
 	return s, s.summaries.close
 }
 
+// sweepLeftovers implements passSweeper.
+func (s antigravitySource) sweepLeftovers() { s.summaries.sweep() }
+
 // backfillProjects implements projectBackfiller. agy may write a conversation's
 // summary row after its last step, and an unchanged transcript is not read again.
 func (s antigravitySource) backfillProjects(ing *Ingester) error {
@@ -95,9 +99,25 @@ func (s antigravitySource) backfillProjects(ing *Ingester) error {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
+	if len(ids) == 0 {
+		return nil
+	}
+	// A session may never get a path. Asking again is pointless until the database
+	// changes or another session needs one.
+	now, err := statAgySummaries(s.summaries.src)
+	if err != nil {
+		return nil // nothing to ask; nothing remembered, so the next pass tries again
+	}
+	if ing.agyBackfill.covers(s.summaries.src, now, ids) {
+		return nil
+	}
+	answered := true
 	for _, id := range ids {
-		row, ok := s.summaries.lookup(id)
-		if !ok || row.projectPath == "" {
+		row, err := s.summaries.find(id)
+		if errors.Is(err, errAgyUnavailable) {
+			answered = false
+		}
+		if row.projectPath == "" {
 			continue
 		}
 		if _, err := ing.db.Exec(`UPDATE sessions SET project_path = ?
@@ -106,37 +126,82 @@ func (s antigravitySource) backfillProjects(ing *Ingester) error {
 			return err
 		}
 	}
+	if answered {
+		ing.agyBackfill.remember(s.summaries.src, s.summaries.copied, ids)
+	}
 	return nil
 }
 
+// agyBackfillMemory is what the last answered backfill looked at.
+type agyBackfillMemory struct {
+	mu    sync.Mutex
+	src   string
+	state agyFiles
+	ids   map[string]bool
+}
+
+func (m *agyBackfillMemory) covers(src string, state agyFiles, ids []string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.src != src || m.state != state {
+		return false
+	}
+	for _, id := range ids {
+		if !m.ids[id] {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *agyBackfillMemory) remember(src string, state agyFiles, ids []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.src, m.state, m.ids = src, state, make(map[string]bool, len(ids))
+	for _, id := range ids {
+		m.ids[id] = true
+	}
+}
+
 // describeSession fills the session's project path and title from the summaries
-// database. The database title is not used when a user step carried a <private>
-// element: a generated title may paraphrase it. Without a path, the stored one is
-// kept, because a replay overwrites the row.
-func (s antigravitySource) describeSession(ing *Ingester, sess *model.Session, private bool) error {
+// database. sess.Title arrives derived from the private-stripped first message.
+//
+// The database title is not used when a user step carried a <private> element, or
+// when a line was skipped and so may have carried one: a generated title may
+// paraphrase it. Nor is a stored title then, as it may be an earlier database one.
+// Otherwise a database that cannot be asked leaves the stored title as it is.
+//
+// Without a path, the stored one is kept, because a replay overwrites the row.
+func (s antigravitySource) describeSession(ing *Ingester, sess *model.Session, noDBTitle bool) error {
 	summaries := s.summaries
 	if summaries == nil { // ParseFile outside a pass
 		summaries = newAgySummaries(s.root, ing.log)
 		summaries.afterCopy = s.afterCopy
 		defer summaries.close()
 	}
-	if row, ok := summaries.lookup(sess.UUID); ok {
-		sess.ProjectPath = row.projectPath
-		if !private {
-			if title := titleFrom(strings.TrimSpace(redactString(row.title))); title != "" {
-				sess.Title = title
-			}
+	var storedPath, storedTitle string
+	err := ing.db.QueryRow(`SELECT COALESCE(project_path, ''), COALESCE(title, '') FROM sessions
+		WHERE uuid = ? AND source = ?`, sess.UUID, model.SourceAntigravity).Scan(&storedPath, &storedTitle)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	row, err := summaries.find(sess.UUID)
+	sess.ProjectPath = row.projectPath
+	if sess.ProjectPath == "" {
+		sess.ProjectPath = storedPath
+	}
+	if noDBTitle {
+		return nil
+	}
+	switch {
+	case err == nil:
+		if title := titleFrom(strings.TrimSpace(redactString(row.title))); title != "" {
+			sess.Title = title
 		}
+	case errors.Is(err, errAgyUnavailable) && storedTitle != "":
+		sess.Title = storedTitle
 	}
-	if sess.ProjectPath != "" {
-		return nil
-	}
-	err := ing.db.QueryRow(`SELECT COALESCE(project_path, '') FROM sessions WHERE uuid = ? AND source = ?`,
-		sess.UUID, model.SourceAntigravity).Scan(&sess.ProjectPath)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	return err
+	return nil
 }
 
 // Step types of a transcript line.
@@ -198,11 +263,23 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 	var msgs []model.Message
 	var consumed, unparsed int64
 	seq := startSeq
-	var firstStep *int                 // inferred step_index of the file's first line
-	var firstSeen int                  // the first step_index read
-	var above int                      // lines before the first one carrying a step_index
-	dropResults := false               // the results that follow may be clio's own
-	clioTasks := map[string]bool{}     // background tasks started by dropped results
+	var firstStep *int             // inferred step_index of the file's first line
+	var firstSeen int              // the first step_index read
+	var above int                  // lines before the first one carrying a step_index
+	dropResults := false           // the results that follow may be clio's own
+	clioTasks := map[string]bool{} // background tasks started by dropped results
+	ownTasks := map[string]bool{}  // background tasks seen starting in kept results
+	clioDrop := false              // the dropped results are those of a clio call
+	lostClioTask := false          // such a result could not be read
+	// unreadable is called for a line that is skipped: it may have been a call to
+	// clio, or the line telling which background task a clio call became.
+	unreadable := func() {
+		unparsed++
+		if clioDrop {
+			lostClioTask = true
+		}
+		dropResults = true
+	}
 	seenSteps := map[int]bool{}        // step_index values, to report repeats
 	usageByID := map[string]agyUsage{} // by response_id, later wins
 	var usageOrder []string
@@ -241,8 +318,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 		consumed += int64(n)
 		if overCap {
 			ing.log.Warn("skip over-cap line", "file", path, "bytes", n)
-			unparsed++
-			dropResults = true // it may have been a call to clio
+			unreadable()
 			if firstStep == nil {
 				above++
 			}
@@ -255,8 +331,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 		var step agyStep
 		if err := json.Unmarshal(line, &step); err != nil {
 			ing.log.Warn("skip malformed antigravity line", "file", path, "err", err)
-			unparsed++
-			dropResults = true // it may have been a call to clio
+			unreadable()
 			if firstStep == nil {
 				above++
 			}
@@ -295,7 +370,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 
 		switch {
 		case step.Type == agyUserInput && step.Source == agyUserExplicit:
-			dropResults = false
+			dropResults, clioDrop = false, false
 			// <private> goes first so nothing inside it shapes the unwrapping, and
 			// redaction last: after a trailing "token:" it would eat the closing tag
 			// and pull agy's metadata into the request.
@@ -306,7 +381,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 			}
 
 		case step.Type == agyPlannerResponse:
-			dropResults = false
+			dropResults, clioDrop = false, false
 			add(model.RoleThinking, agyText(step.Thinking), nil, nil)
 			add(model.RoleAssistant, agyText(step.Content), nil, nil)
 			for _, call := range step.ToolCalls {
@@ -316,7 +391,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 				var args map[string]json.RawMessage
 				_ = json.Unmarshal(call.Args, &args) // not an object: name only
 				if call.Name == agyMCPTool && agyArg(args, "ServerName") == agyClioServer {
-					dropResults = true
+					dropResults, clioDrop = true, true
 					continue
 				}
 				summary, targets := agyCall(call.Name, args)
@@ -335,13 +410,15 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 
 		case step.Type == agyGeneric:
 			// Results name no call, so every result of a step that called clio goes.
+			task, started := agyStartedTask(step.Content, sess.UUID)
 			if dropResults {
-				for _, m := range agyBackgroundTaskRe.FindAllStringSubmatch(step.Content, -1) {
-					if m[1] == sess.UUID {
-						clioTasks[m[2]] = true
-					}
+				if started {
+					clioTasks[task] = true
 				}
 				continue
+			}
+			if started {
+				ownTasks[task] = true
 			}
 			text := step.Content
 			if text == "" {
@@ -350,16 +427,19 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 			add(model.RoleToolResult, strings.TrimSpace(stripAgyTimeLines(agyText(text))), nil, nil)
 
 		case step.Type == agySystemMessage:
-			if report, task, ok := agyTaskReport(step.Content, sess.UUID); ok && !clioTasks[task] {
+			if report, task, ok := agyTaskReport(step.Content, sess.UUID); ok && !clioTasks[task] && (!lostClioTask || ownTasks[task]) {
 				add(model.RoleToolResult, agyText(report), nil, nil)
 			}
 
 		default:
 			// Includes USER_INPUT from another source.
 			if step.Type == agyUserInput {
-				dropResults = false
+				dropResults, clioDrop = false, false
 			}
 			unparsed++
+			if clioDrop {
+				lostClioTask = true
+			}
 		}
 	}
 
@@ -379,7 +459,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 	if len(usage.Rows) == 0 {
 		usage.Outcome = usageDelete
 	}
-	if err := s.describeSession(ing, &sess, private); err != nil {
+	if err := s.describeSession(ing, &sess, private || unparsed > 0); err != nil {
 		return parseResult{}, err
 	}
 	res := parseResult{Session: sess, Messages: msgs, Consumed: consumed, Unparsed: unparsed, Usage: usage}
@@ -506,9 +586,25 @@ func agyTimeLine(line, prefix string) bool {
 	return err == nil
 }
 
-// agyBackgroundTaskRe matches the result of a call agy moved to the background,
-// capturing the conversation and the task number.
-var agyBackgroundTaskRe = regexp.MustCompile(`background task with task id: ([^/\s]+)/task-([0-9]+)`)
+// agyBackgroundTaskRe is the sentence agy's result opens with when a command moves
+// to the background.
+var agyBackgroundTaskRe = regexp.MustCompile(`^Tool is running as a background task with task id: ([^/\s]+)/task-([0-9]+)(?:\s|$)`)
+
+// agyStartedTask returns the task a result says its call became. Only the opening
+// sentence, after the time lines, counts: a result may quote one.
+func agyStartedTask(content, conversation string) (string, bool) {
+	rest := strings.TrimSpace(content)
+	for _, prefix := range []string{"Created At: ", "Completed At: "} {
+		if line, after, found := strings.Cut(rest, "\n"); found && agyTimeLine(line, prefix) {
+			rest = after
+		}
+	}
+	m := agyBackgroundTaskRe.FindStringSubmatch(rest)
+	if m == nil || m[1] != conversation {
+		return "", false
+	}
+	return m[2], true
+}
 
 // agyTaskReport returns the output in the report of a finished background command,
 // the only SYSTEM_MESSAGE that is indexed. This is not a documented format: when it

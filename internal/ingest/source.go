@@ -162,6 +162,12 @@ type passSource interface {
 	startPass(ing *Ingester) (Source, func())
 }
 
+// passSweeper is implemented by a pass-scoped source that may have left files behind
+// in an earlier run. IngestAll calls it as the pass starts.
+type passSweeper interface {
+	sweepLeftovers()
+}
+
 // projectBackfiller is implemented by a source whose project paths can appear after
 // a session was indexed. IngestAll calls it once, after the files.
 type projectBackfiller interface {
@@ -173,6 +179,20 @@ type projectBackfiller interface {
 func (ing *Ingester) WholeFileReplay(path string) bool {
 	s := ing.sourceFor(path)
 	return s != nil && s.WholeFileReplay()
+}
+
+// Pending reports whether path is a transcript a source owns that is not indexed
+// yet or has changed since, which is what an ingest of it would read.
+func (ing *Ingester) Pending(path string) bool {
+	if ing.sourceFor(path) == nil {
+		return false
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	prior, err := ing.loadState(path)
+	return err != nil || classifyChange(prior, fi.Size(), fi.ModTime().UnixNano()) != changeSkip
 }
 
 // ingestPass holds the pass-scoped sources by name.

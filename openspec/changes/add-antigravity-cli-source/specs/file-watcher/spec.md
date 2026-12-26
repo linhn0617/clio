@@ -25,12 +25,39 @@ directory SHALL NOT be watched. The periodic full walk SHALL be unaffected.
 - **WHEN** a new directory appears under the Claude Code or Codex root
 - **THEN** it and its subdirectories SHALL be watched
 
+### Requirement: Files that arrive before the watches are queued at startup
+
+When the watcher starts it SHALL, after watching a directory, queue the transcripts in it that
+are not indexed yet or have changed since they were, within the directories it watches. Later
+periodic walks SHALL NOT queue files this way.
+
+#### Scenario: A transcript appears during startup
+
+- **WHEN** a transcript is written after the startup catch-up and before its directory is
+  watched
+- **THEN** the watcher SHALL ingest it without waiting for the periodic walk
+
+#### Scenario: Nothing changed
+
+- **WHEN** the watcher starts and every transcript is indexed and unchanged
+- **THEN** it SHALL queue none
+
 ### Requirement: Slow whole-file replays are spaced out
 
 For a source whose adapter replays the whole file on every change, the watcher SHALL, after a
 read that took 250 ms or more, wait at least five times that long, at most 30 seconds, before
 reading that file again. A file deferred this way SHALL be read once the wait ends whether or
 not it changed again. Faster reads, other sources and full ingest passes SHALL NOT be delayed.
+
+When such a read is given up because the file changed while it was read, so that nothing was
+indexed, the watcher SHALL keep the file and read it again after a short pause, at most three
+times in a row, after which the usual wait applies until a read succeeds. Sources that read
+only new bytes SHALL NOT be affected.
+
+#### Scenario: The file is appended to during a replay
+
+- **WHEN** a replay is given up because the file grew while it was read
+- **THEN** the watcher SHALL try again shortly, without waiting five times as long
 
 #### Scenario: Continuous appends to a long conversation
 

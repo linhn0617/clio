@@ -11,10 +11,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
+	"regexp"
 	"strconv"
-	"strings"
 	"sync"
+	"time"
 
 	"github.com/linhn0617/clio/internal/config"
 	"github.com/linhn0617/clio/internal/lock"
@@ -49,27 +49,59 @@ type agySummaries struct {
 	log       *slog.Logger
 	afterCopy func() // test hook, run between copying and the second stat
 
-	mu    sync.Mutex
-	tried bool
-	dir   string
-	db    *sql.DB
+	mu      sync.Mutex
+	swept   bool
+	tried   bool
+	dir     string
+	db      *sql.DB
+	copied  agyFiles // the source files' state the copy was made from
+	release func()   // releases the copy's lock
 }
 
-// newAgySummaries starts a pass over the database beside the brain root, removing
-// copies left behind by runs that did not finish.
+// newAgySummaries starts a pass over the database beside the brain root. It does not
+// touch the disk until the pass needs it.
 func newAgySummaries(root string, log *slog.Logger) *agySummaries {
 	s := &agySummaries{log: log}
 	if root != "" {
 		s.src = filepath.Join(filepath.Dir(root), agySummariesName)
-		sweepAgyCopies(log)
 	}
 	return s
 }
 
-// sweepAgyCopies removes copy directories that no running pass owns.
-func sweepAgyCopies(log *slog.Logger) {
+// sweep removes copies left behind by runs that did not finish, once per pass.
+func (s *agySummaries) sweep() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked()
+}
+
+func (s *agySummaries) sweepLocked() {
+	if s.swept || s.src == "" {
+		return
+	}
+	s.swept = true
 	data, err := config.DataDir()
 	if err != nil {
+		return
+	}
+	sweepAgyCopiesIn(data, s.log)
+}
+
+// agyCopyDirName is what MkdirTemp makes of a copy's prefix and pid.
+var agyCopyDirName = regexp.MustCompile(`^` + agyCopyPrefix + `([0-9]+)-[0-9]+$`)
+
+const (
+	// agyLockName is the file in a copy directory that its owner keeps locked.
+	agyLockName = "lock"
+	// agyCopyMaxAge is far longer than any pass. It clears a copy whose lock cannot
+	// be asked (none was made, or the platform has none) and whose pid is in use.
+	agyCopyMaxAge = 24 * time.Hour
+)
+
+// sweepAgyCopiesIn removes the copy directories in data that no running pass owns.
+// Only directories named like a copy, directly inside an absolute data, are removed.
+func sweepAgyCopiesIn(data string, log *slog.Logger) {
+	if !filepath.IsAbs(data) {
 		return
 	}
 	entries, err := os.ReadDir(data)
@@ -79,17 +111,16 @@ func sweepAgyCopies(log *slog.Logger) {
 	agyCopyMu.Lock()
 	defer agyCopyMu.Unlock()
 	for _, e := range entries {
-		rest, ok := strings.CutPrefix(e.Name(), agyCopyPrefix)
-		if !ok {
+		m := agyCopyDirName.FindStringSubmatch(e.Name())
+		if m == nil || !e.IsDir() {
 			continue
 		}
-		pidText, _, _ := strings.Cut(rest, "-")
-		pid, err := strconv.Atoi(pidText)
+		pid, err := strconv.Atoi(m[1])
 		if err != nil {
 			continue
 		}
 		dir := filepath.Join(data, e.Name())
-		if agyLiveCopies[dir] || (pid != os.Getpid() && lock.PidAlive(pid)) {
+		if agyLiveCopies[dir] || !agyCopyAbandoned(dir, pid) {
 			continue
 		}
 		if err := os.RemoveAll(dir); err != nil {
@@ -98,13 +129,43 @@ func sweepAgyCopies(log *slog.Logger) {
 	}
 }
 
+// agyCopyAbandoned reports whether the run that made dir has let it go. The lock
+// answers that when there is one; a pid may have been given to another program.
+func agyCopyAbandoned(dir string, pid int) bool {
+	switch lock.ProbeHold(filepath.Join(dir, agyLockName)) {
+	case lock.HoldTaken:
+		return false
+	case lock.HoldFree:
+		return true
+	}
+	if pid == os.Getpid() || !lock.PidAlive(pid) {
+		return true
+	}
+	fi, err := os.Stat(dir)
+	return err == nil && time.Since(fi.ModTime()) > agyCopyMaxAge
+}
+
+// errAgyNoRow and errAgyUnavailable separate "the database has no row for the
+// conversation" from "the database could not be asked".
+var (
+	errAgyNoRow       = errors.New("no summary row")
+	errAgyUnavailable = errors.New("summaries database unavailable")
+)
+
 // lookup returns the conversation's row, if the database can be read and has one.
 func (s *agySummaries) lookup(id string) (agySummary, bool) {
+	row, err := s.find(id)
+	return row, err == nil
+}
+
+// find returns the conversation's row, errAgyNoRow or errAgyUnavailable.
+func (s *agySummaries) find(id string) (agySummary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.tried {
 		s.tried = true
 		if s.src != "" {
+			s.sweepLocked()
 			if err := s.open(); err != nil {
 				s.log.Debug("antigravity summaries unavailable", "path", s.src, "err", err)
 				s.remove()
@@ -112,22 +173,23 @@ func (s *agySummaries) lookup(id string) (agySummary, bool) {
 		}
 	}
 	if s.db == nil {
-		return agySummary{}, false
+		return agySummary{}, errAgyUnavailable
 	}
 	var got string
 	var title, uris sql.NullString
 	err := s.db.QueryRow(`SELECT conversation_id, title, workspace_uris
 		FROM conversation_summaries WHERE conversation_id = ?`, id).Scan(&got, &title, &uris)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			s.log.Debug("antigravity summaries query failed", "path", s.src, "err", err)
+		if errors.Is(err, sql.ErrNoRows) {
+			return agySummary{}, errAgyNoRow
 		}
-		return agySummary{}, false
+		s.log.Debug("antigravity summaries query failed", "path", s.src, "err", err)
+		return agySummary{}, errAgyUnavailable
 	}
 	if got != id {
-		return agySummary{}, false
+		return agySummary{}, errAgyUnavailable
 	}
-	return agySummary{title: title.String, projectPath: agyProjectPath(uris.String)}, true
+	return agySummary{title: title.String, projectPath: agyProjectPath(uris.String)}, nil
 }
 
 // close ends the pass and removes the copy.
@@ -152,6 +214,10 @@ func (s *agySummaries) remove() {
 	delete(agyLiveCopies, s.dir)
 	agyCopyMu.Unlock()
 	s.dir = ""
+	if s.release != nil {
+		s.release() // after the removal, so no other run sees the directory unlocked
+		s.release = nil
+	}
 }
 
 var errAgyChanged = errors.New("summaries database changed while it was copied")
@@ -178,6 +244,9 @@ func (s *agySummaries) open() error {
 	if err != nil {
 		return err
 	}
+	if s.release, err = lock.Hold(filepath.Join(s.dir, agyLockName)); err != nil {
+		s.log.Debug("antigravity summaries copy is not locked", "dir", s.dir, "err", err)
+	}
 	dst := filepath.Join(s.dir, agySummariesName)
 	for attempt := 0; ; attempt++ {
 		err := s.copyOnce(dst, before)
@@ -189,6 +258,7 @@ func (s *agySummaries) open() error {
 			if err != nil {
 				return err
 			}
+			s.copied = after
 			break
 		}
 		if attempt == 1 {
@@ -286,11 +356,7 @@ func agyProjectPath(workspaceURIs string) string {
 		if err != nil || u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") {
 			continue
 		}
-		p := u.Path
-		if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
-			p = p[1:] // file:///C:/dir
-		}
-		if p = filepath.FromSlash(p); filepath.IsAbs(p) {
+		if p := filepath.FromSlash(u.Path); filepath.IsAbs(p) {
 			return p
 		}
 	}

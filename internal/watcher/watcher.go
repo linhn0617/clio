@@ -28,9 +28,10 @@ const debounceWindow = 500 * time.Millisecond
 // replayFactor times as long as that read took, at most replayMaxWait (design.md
 // §4). Vars so tests can shorten them.
 var (
-	replaySlow    = 250 * time.Millisecond
-	replayFactor  = time.Duration(5)
-	replayMaxWait = 30 * time.Second
+	replaySlow         = 250 * time.Millisecond
+	replayFactor       = time.Duration(5)
+	replayMaxWait      = 30 * time.Second
+	replayStaleRetries = 3
 )
 
 // backstopPeriod is a var so tests can shorten the reconcile/purge interval.
@@ -66,6 +67,25 @@ type Watcher struct {
 	Now func() time.Time
 	// notBefore holds when each slowly replayed file may be read again.
 	notBefore map[string]time.Time
+	// staleReads counts each file's replays in a row that indexed nothing.
+	staleReads map[string]int
+	// onWatch, if set, is told of each directory once it is watched. Tests wait on it.
+	onWatch func(dir string)
+}
+
+// staleReporter is implemented by an ingester that says when a read was given up
+// because the file changed under it.
+type staleReporter interface {
+	IngestFileStale(ctx context.Context, path string) (stale bool, err error)
+}
+
+// staleReadMsg is logged for a replay that indexed nothing; the measurements count it.
+const staleReadMsg = "replay given up: the file changed while it was read"
+
+// pendingChecker is implemented by an ingester that can tell whether a file is new
+// or changed, so that Run can queue what arrived before its watches existed.
+type pendingChecker interface {
+	Pending(path string) bool
 }
 
 // New creates a Watcher.
@@ -81,10 +101,22 @@ func (w *Watcher) Run(ctx context.Context) error {
 	}
 	defer fsw.Close()
 
-	w.watchAllRoots(fsw)
-
 	dirty := map[string]struct{}{}
 	var debounce, deferred <-chan time.Time
+	// Only the first walk queues files: what changes later raises an event, and the
+	// backstop reads whatever those miss.
+	var queue func(string)
+	if pc, ok := w.ing.(pendingChecker); ok {
+		queue = func(path string) {
+			if strings.HasSuffix(path, ".jsonl") && pc.Pending(path) {
+				dirty[path] = struct{}{}
+			}
+		}
+	}
+	w.walkRoots(fsw, queue)
+	if len(dirty) > 0 {
+		debounce = time.After(debounceWindow)
+	}
 	flush := func() {
 		deferred = nil
 		if wait := w.Flush(ctx, dirty); wait > 0 {
@@ -140,6 +172,7 @@ func (w *Watcher) Flush(ctx context.Context, dirty map[string]struct{}) time.Dur
 		now = w.Now
 	}
 	rp, _ := w.ing.(replayer)
+	sr, _ := w.ing.(staleReporter)
 	for path := range dirty {
 		if ctx.Err() != nil {
 			return 0
@@ -148,19 +181,47 @@ func (w *Watcher) Flush(ctx context.Context, dirty map[string]struct{}) time.Dur
 		if start.Before(w.notBefore[path]) {
 			continue
 		}
-		if _, _, err := w.ing.IngestFile(ctx, path, false); err != nil {
+		replays := rp != nil && rp.WholeFileReplay(path)
+		var stale bool
+		var err error
+		if replays && sr != nil {
+			stale, err = sr.IngestFileStale(ctx, path)
+		} else {
+			_, _, err = w.ing.IngestFile(ctx, path, false)
+		}
+		if err != nil {
 			w.log.Warn("watch ingest failed", "file", path, "err", err)
 		}
-		delete(dirty, path)
-		if rp == nil || !rp.WholeFileReplay(path) {
+		if !stale {
+			delete(dirty, path)
+			delete(w.staleReads, path)
+		}
+		if !replays {
 			continue
 		}
 		end := now()
+		var pause time.Duration
 		if took := end.Sub(start); took >= replaySlow {
+			pause = min(replayFactor*took, replayMaxWait)
+		}
+		if stale {
+			// Nothing was indexed, so the file stays and is tried again soon. A file
+			// written all the time would keep this up, so after a few tries it is
+			// paced like any other.
+			if w.staleReads == nil {
+				w.staleReads = map[string]int{}
+			}
+			w.staleReads[path]++
+			w.log.Debug(staleReadMsg, "file", path, "in_a_row", w.staleReads[path])
+			if w.staleReads[path] <= replayStaleRetries || pause == 0 {
+				pause = debounceWindow
+			}
+		}
+		if pause > 0 {
 			if w.notBefore == nil {
 				w.notBefore = map[string]time.Time{}
 			}
-			w.notBefore[path] = end.Add(min(replayFactor*took, replayMaxWait))
+			w.notBefore[path] = end.Add(pause)
 		} else {
 			delete(w.notBefore, path)
 		}
@@ -217,14 +278,23 @@ func (w *Watcher) handleEvent(fsw *fsnotify.Watcher, ev fsnotify.Event, dirty ma
 
 // watchAllRoots watches the Claude Code projects dir plus every registered source's
 // extra root (e.g. ~/.codex/sessions), so new sessions in any source are live-ingested.
-func (w *Watcher) watchAllRoots(fsw *fsnotify.Watcher) {
-	w.addDirsRecursive(fsw, w.projectsDir)
+func (w *Watcher) watchAllRoots(fsw *fsnotify.Watcher) { w.walkRoots(fsw, nil) }
+
+// walkRoots is watchAllRoots that also offers each file in a watched directory to
+// file, if set. A directory is watched before it is listed, so a file is either
+// offered or raises an event.
+func (w *Watcher) walkRoots(fsw *fsnotify.Watcher, file func(string)) {
+	w.walkDirs(fsw, w.projectsDir, file)
 	for _, r := range w.ing.ExtraRoots() {
-		w.addDirsRecursive(fsw, r)
+		w.walkDirs(fsw, r, file)
 	}
 }
 
 func (w *Watcher) addDirsRecursive(fsw *fsnotify.Watcher, root string) {
+	w.walkDirs(fsw, root, nil)
+}
+
+func (w *Watcher) walkDirs(fsw *fsnotify.Watcher, root string, file func(string)) {
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -236,7 +306,11 @@ func (w *Watcher) addDirsRecursive(fsw *fsnotify.Watcher, root string) {
 			// fsnotify dedupes repeated Add calls, so re-adding is safe.
 			if addErr := fsw.Add(path); addErr != nil {
 				w.log.Warn("watch add failed", "dir", path, "err", addErr)
+			} else if w.onWatch != nil {
+				w.onWatch(path)
 			}
+		} else if file != nil {
+			file(path)
 		}
 		return nil
 	})

@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,6 +46,7 @@ func TestMeasureAntigravityAppend(t *testing.T) {
 	}
 	defer f.Close()
 	var times []time.Duration
+	var ratios bloatTrace
 	for i := steps; i < steps+appends; i++ {
 		if _, err := f.Write(line(i)); err != nil {
 			t.Fatal(err)
@@ -53,7 +56,9 @@ func TestMeasureAntigravityAppend(t *testing.T) {
 			t.Fatal(ok, err)
 		}
 		times = append(times, time.Since(start))
+		ratios.sample(t, database)
 	}
+	t.Logf("fts bloat ratio after each append: %s", ratios)
 	slices.Sort(times)
 	t.Logf("%d one-step appends: median %v, min %v, p95 %v, max %v", appends,
 		(times[appends/2-1]+times[appends/2])/2, times[0], times[appends*95/100-1], times[appends-1])
@@ -78,7 +83,7 @@ func TestMeasureAntigravityThrottled(t *testing.T) {
 		t.Skip("set CLIO_MEASURE=1 to measure")
 	}
 	const appends, interval, backstop = measureAppends, 2 * time.Second, 60 * time.Second
-	database, dbPath, ing, _, projects, path, line, _ := measureSetup(t)
+	database, dbPath, ing, root, projects, path, line, _ := measureSetup(t)
 	ctx := context.Background()
 	if _, ok, err := ing.IngestFile(ctx, path, false); err != nil || !ok {
 		t.Fatal(ok, err)
@@ -107,6 +112,7 @@ func TestMeasureAntigravityThrottled(t *testing.T) {
 	var pending []unread
 	var limitedBusy, fullBusy, maxLag time.Duration
 	var limited, full int
+	var ratios bloatTrace
 	// read runs one ingest call and accounts for it if it replayed the file.
 	read := func(counter *int, busy *time.Duration, call func()) {
 		before, start := indexedSize(), now()
@@ -117,6 +123,9 @@ func TestMeasureAntigravityThrottled(t *testing.T) {
 		}
 		*counter++
 		*busy += end.Sub(start)
+		sampling := time.Now()
+		ratios.sample(t, database)
+		skipped -= time.Since(sampling) // not part of the session
 		for len(pending) > 0 && pending[0].size <= after {
 			maxLag = max(maxLag, end.Sub(pending[0].at))
 			pending = pending[1:]
@@ -171,6 +180,8 @@ func TestMeasureAntigravityThrottled(t *testing.T) {
 		appends, interval, session.Round(time.Second), limited, limitedBusy.Round(time.Second), share(limitedBusy),
 		full, fullBusy.Round(time.Second), share(fullBusy), maxLag.Round(time.Second), bloat(database, projects, dbPath))
 
+	t.Logf("fts bloat ratio after each replay: %s", ratios)
+
 	fresh, _, freshIng, freshRoot, _ := agyExternalSetup(t)
 	copyPath := filepath.Join(freshRoot, "conv", ".system_generated", "logs", "transcript_full.jsonl")
 	data, err := os.ReadFile(path)
@@ -183,13 +194,165 @@ func TestMeasureAntigravityThrottled(t *testing.T) {
 	if err := os.WriteFile(copyPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	summaries, err := os.ReadFile(filepath.Join(filepath.Dir(root), "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(freshRoot), "conversation_summaries.db"), summaries, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok, err := freshIng.IngestFile(ctx, copyPath, false); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	got, want := measureRows(t, database), measureRows(t, fresh)
-	t.Logf("final index equals a from-scratch ingest: %v (%d messages)", slices.Equal(got, want), len(got))
+	t.Logf("final index equals a from-scratch ingest: %v (%d rows: session, messages, tool calls, targets, usage)", slices.Equal(got, want), len(got))
 	if !slices.Equal(got, want) {
 		t.Errorf("final index differs: %d rows, want %d", len(got), len(want))
+	}
+}
+
+// bloatTrace follows the ratio doctor's "fts bloat" check reports.
+type bloatTrace struct {
+	min, max, last float64
+	n, falls       int
+}
+
+func (b *bloatTrace) sample(t *testing.T, database *db.DB) {
+	t.Helper()
+	var r float64
+	if err := database.QueryRow(`SELECT 1.0 * (SELECT SUM(pgsize) FROM dbstat WHERE name = 'messages_fts_data')
+		/ (SELECT SUM(pgsize) FROM dbstat WHERE name = 'messages')`).Scan(&r); err != nil {
+		t.Fatal(err)
+	}
+	if b.n == 0 || r < b.min {
+		b.min = r
+	}
+	b.max = max(b.max, r)
+	if b.n > 0 && r < b.last-0.2 {
+		b.falls++ // FTS5 merged tombstoned segments away
+	}
+	b.last, b.n = r, b.n+1
+}
+
+func (b bloatTrace) String() string {
+	return fmt.Sprintf("%d samples, min %.2f, max %.2f, last %.2f, %d falls of more than 0.2", b.n, b.min, b.max, b.last, b.falls)
+}
+
+// staleCounter counts the watcher's given-up replays from its log.
+type staleCounter struct {
+	slog.Handler
+	mu          sync.Mutex
+	total, most int64
+}
+
+func (c *staleCounter) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *staleCounter) Handle(_ context.Context, r slog.Record) error {
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "in_a_row" {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.total++
+			c.most = max(c.most, a.Value.Int64())
+		}
+		return true
+	})
+	return nil
+}
+
+// Another writer appends while the running watcher replays: real time, real events.
+//
+//	CLIO_MEASURE=1 go test -count=1 -timeout 60m -run TestMeasureAntigravityConcurrentWriter -v ./internal/ingest/
+func TestMeasureAntigravityConcurrentWriter(t *testing.T) {
+	if os.Getenv("CLIO_MEASURE") == "" {
+		t.Skip("set CLIO_MEASURE=1 to measure")
+	}
+	const writing = 3 * time.Minute
+	for _, interval := range []time.Duration{200 * time.Millisecond, 2 * time.Second, 10 * time.Second} {
+		t.Run(interval.String(), func(t *testing.T) {
+			database, _, ing, _, projects, path, line, _ := measureSetup(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			if _, ok, err := ing.IngestFile(ctx, path, false); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			stales := &staleCounter{Handler: slog.DiscardHandler}
+			w := watcher.New(ing, projects, slog.New(stales))
+			done := make(chan error, 1)
+			go func() { done <- w.Run(ctx) }()
+			defer func() { cancel(); <-done }()
+			time.Sleep(3 * time.Second) // let it watch
+
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			type unread struct {
+				size int64
+				at   time.Time
+			}
+			// The writer has its own goroutine and never touches the index, so a replay
+			// holding the database cannot hold back an append.
+			appends := make(chan unread, int(writing/interval)+1)
+			begin := time.Now()
+			go func() {
+				defer close(appends)
+				for i := 0; time.Duration(i)*interval < writing; i++ {
+					time.Sleep(time.Until(begin.Add(time.Duration(i) * interval)))
+					if _, err := f.Write(line(measureSteps + i)); err != nil {
+						t.Error(err)
+						return
+					}
+					fi, err := f.Stat()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					appends <- unread{fi.Size(), time.Now()}
+				}
+			}()
+			var pending []unread
+			var maxLag time.Duration
+			var appended, reads int
+			var indexed int64
+			for open := true; open || len(pending) > 0; {
+				var size int64
+				if err := database.QueryRow(`SELECT last_size FROM ingest_state WHERE source_file = ?`, path).Scan(&size); err != nil {
+					t.Fatal(err)
+				}
+				seen := time.Now()
+				if size != indexed {
+					indexed = size
+					reads++
+				}
+			drain:
+				for open {
+					select {
+					case a, ok := <-appends:
+						if !ok {
+							open = false
+							break drain
+						}
+						pending = append(pending, a)
+						appended++
+					default:
+						break drain
+					}
+				}
+				for len(pending) > 0 && pending[0].size <= size {
+					maxLag = max(maxLag, seen.Sub(pending[0].at))
+					pending = pending[1:]
+				}
+				if time.Since(begin) > writing+3*time.Minute {
+					t.Fatalf("%d appends still unindexed", len(pending))
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			stales.mu.Lock()
+			defer stales.mu.Unlock()
+			t.Logf("%d appends every %v for %v: %d states indexed, %d replays given up (at most %d in a row), max lag %v, all indexed after %v",
+				appended, interval, writing, reads-1, stales.total, stales.most, maxLag.Round(time.Second), time.Since(begin).Round(time.Second))
+		})
 	}
 }
 
@@ -206,21 +369,28 @@ func bloat(database *db.DB, projects, dbPath string) string {
 
 func measureRows(t *testing.T, database *db.DB) []string {
 	t.Helper()
-	rows, err := database.Query(`SELECT seq || '|' || role || '|' || content FROM messages ORDER BY seq`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
 	var out []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
+	for _, q := range []string{
+		`SELECT concat_ws('|', 's', uuid, COALESCE(project_path,''), started_at, ended_at, turn_count, COALESCE(title,''), source) FROM sessions ORDER BY uuid`,
+		`SELECT concat_ws('|', 'm', seq, ts, role, content, raw_json) FROM messages ORDER BY seq`,
+		`SELECT concat_ws('|', 'c', m.seq, c.tool_name, c.params_summary) FROM tool_calls c JOIN messages m ON m.id = c.message_id ORDER BY m.seq, c.rowid`,
+		`SELECT concat_ws('|', 't', m.seq, x.kind, x.value) FROM tool_targets x JOIN messages m ON m.id = x.message_id ORDER BY m.seq, x.rowid`,
+		`SELECT concat_ws('|', 'u', model, input_tokens, output_tokens, cache_read_tokens) FROM session_usage ORDER BY model`,
+	} {
+		rows, err := database.Query(q)
+		if err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, s)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, s)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return out
 }
@@ -285,4 +455,44 @@ func measureSetup(t *testing.T) (database *db.DB, dbPath string, ing *ingest.Ing
 		t.Fatal(err)
 	}
 	return database, dbPath, ing, root, projects, path, line, len(transcript)
+}
+
+// The comparison behind "equals a from-scratch ingest" must see every table a
+// transcript feeds.
+func TestMeasureRowsCoverEverythingATranscriptFeeds(t *testing.T) {
+	database, _, ing, root, _ := agyExternalSetup(t)
+	path := filepath.Join(root, "conv", ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	step := strings.Replace(agyExternalStep, "%STEP%", "0", 1) +
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-26T09:00:01Z","content":"ok","model":"m","response_id":"r","input_tokens":5,"output_tokens":1,"tool_calls":[{"name":"run_command","args":{"CommandLine":"pwd"}}]}` + "\n"
+	if err := os.WriteFile(path, []byte(step), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := ing.IngestFile(context.Background(), path, false); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	for _, change := range []string{
+		`UPDATE session_usage SET input_tokens = input_tokens + 1`,
+		`UPDATE tool_targets SET value = 'other'`,
+		`UPDATE tool_calls SET params_summary = 'other'`,
+		`UPDATE sessions SET title = 'other'`,
+		`UPDATE sessions SET project_path = '/other'`,
+		`UPDATE sessions SET turn_count = turn_count + 1`,
+		`UPDATE sessions SET ended_at = ended_at + 1`,
+		`UPDATE messages SET ts = ts + 1`,
+	} {
+		before := measureRows(t, database)
+		res, err := database.Exec(change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			t.Fatalf("%s changed nothing", change)
+		}
+		if slices.Equal(before, measureRows(t, database)) {
+			t.Errorf("the comparison does not see: %s", change)
+		}
+	}
 }
