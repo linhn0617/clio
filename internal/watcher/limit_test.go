@@ -17,9 +17,8 @@ import (
 	"github.com/linhn0617/clio/internal/registry"
 )
 
-// fakeIngester stands in for an Ingester holding a source that limits its watched
-// directories (the Antigravity adapter does not exist yet). It records the files
-// the watcher hands over.
+// fakeIngester stands in for an Ingester holding the Antigravity source. It records
+// the files the watcher hands over.
 type fakeIngester struct {
 	root string
 	mu   sync.Mutex

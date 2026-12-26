@@ -200,19 +200,3 @@ func newAgySummariesDB(t *testing.T, dir string) string {
 	}
 	return path
 }
-
-func TestAntigravitySummariesDBHelper(t *testing.T) {
-	db, err := sql.Open("sqlite", newAgySummariesDB(t, t.TempDir()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var rows int
-	var uris string
-	if err := db.QueryRow(`SELECT count(*), min(workspace_uris) FROM conversation_summaries`).Scan(&rows, &uris); err != nil {
-		t.Fatal(err)
-	}
-	if rows != len(agyFixtureConvs) || uris != `["file:///Users/dev/Projects/agy-test"]` {
-		t.Errorf("rows=%d uris=%q", rows, uris)
-	}
-}

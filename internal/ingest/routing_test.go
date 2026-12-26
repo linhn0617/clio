@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/linhn0617/clio/internal/registry"
 )
 
 // A .jsonl below another source's root that no adapter owns must not fall through
@@ -48,25 +46,11 @@ func TestFallbackNeverClaimsAnotherSourcesRoot(t *testing.T) {
 	}
 }
 
-// limitedSource is a source that limits its watched directories the way the
-// Antigravity adapter will. It only needs the methods routing and watching use.
-type limitedSource struct {
-	Source
-	root string
-}
-
-func (limitedSource) Name() string               { return "limited" }
-func (s limitedSource) Roots() ([]string, error) { return []string{s.root}, nil }
-func (s limitedSource) Owns(path string) bool    { return registry.IsAntigravityTranscript(s.root, path) }
-func (s limitedSource) WatchDir(root, dir string) bool {
-	return registry.AntigravityWatchDir(root, dir)
-}
-
 func TestWatchDirAsksTheSourceOwningTheRoot(t *testing.T) {
 	root, codexRoot := t.TempDir(), t.TempDir()
 	ing := New(openTestDB(t), nil)
 	ing.AddSource(codexSource{root: codexRoot})
-	ing.AddSource(limitedSource{root: root})
+	ing.AddSource(antigravitySource{root: root})
 	sg := filepath.Join(root, "conv", ".system_generated")
 	for dir, want := range map[string]bool{
 		root:                                true,

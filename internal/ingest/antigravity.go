@@ -1,0 +1,460 @@
+package ingest
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/linhn0617/clio/internal/model"
+	"github.com/linhn0617/clio/internal/registry"
+)
+
+// antigravitySource ingests Google Antigravity CLI (agy) transcripts:
+// <brain>/<conversation_id>/.system_generated/logs/transcript_full.jsonl. It is a
+// whole-file-replay source, because that agy only ever appends has been seen but not
+// established. Not yet registered by NewWithBuiltinSources.
+type antigravitySource struct {
+	root string
+}
+
+var (
+	_ Source       = antigravitySource{}
+	_ watchLimiter = antigravitySource{}
+)
+
+func (antigravitySource) Name() string { return model.SourceAntigravity }
+
+// Owns matches exactly a conversation's main transcript below the brain root.
+func (s antigravitySource) Owns(path string) bool {
+	return registry.IsAntigravityTranscript(s.root, path)
+}
+
+// SessionIDFromPath returns the conversation directory name.
+func (s antigravitySource) SessionIDFromPath(path string) string {
+	rel, err := filepath.Rel(s.root, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return ""
+	}
+	id, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	return id
+}
+
+func (s antigravitySource) Roots() ([]string, error) {
+	if s.root == "" {
+		return nil, nil
+	}
+	return []string{s.root}, nil
+}
+
+func (antigravitySource) WholeFileReplay() bool { return true }
+
+// WatchDir implements watchLimiter: agy's per-step directories are not watched.
+func (antigravitySource) WatchDir(root, dir string) bool {
+	return registry.AntigravityWatchDir(root, dir)
+}
+
+// Step types of a transcript line.
+const (
+	agyUserInput       = "USER_INPUT"
+	agyUserExplicit    = "USER_EXPLICIT"
+	agyPlannerResponse = "PLANNER_RESPONSE"
+	agyGeneric         = "GENERIC"
+	agySystemMessage   = "SYSTEM_MESSAGE"
+)
+
+const (
+	agyMCPTool = "call_mcp_tool"
+	// agyClioServer is the name clio's README registers its MCP server under; agy
+	// records only the name the user chose.
+	agyClioServer = "clio"
+)
+
+// agyStep is one transcript line. Token counts are read separately (agyUsage).
+type agyStep struct {
+	StepIndex  int             `json:"step_index"`
+	Source     string          `json:"source"`
+	Type       string          `json:"type"`
+	CreatedAt  string          `json:"created_at"`
+	Content    string          `json:"content"`
+	Thinking   string          `json:"thinking"`
+	Error      json.RawMessage `json:"error"`
+	Model      string          `json:"model"`
+	ResponseID string          `json:"response_id"`
+	ToolCalls  []agyToolCall   `json:"tool_calls"`
+}
+
+type agyToolCall struct {
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args"`
+}
+
+// agyUsage is one model response's token counts; a nil map means it carried none.
+type agyUsage struct {
+	model  string
+	tokens map[string]json.RawMessage
+}
+
+// antigravityUsageCanon maps agy's token keys to canonical columns. input_tokens
+// does not include cache reads.
+var antigravityUsageCanon = map[string]func(*model.SessionUsage, int64){
+	"input_tokens":      func(r *model.SessionUsage, n int64) { r.InputTokens += n },
+	"output_tokens":     func(r *model.SessionUsage, n int64) { r.OutputTokens += n },
+	"cache_read_tokens": func(r *model.SessionUsage, n int64) { r.CacheRead += n },
+}
+
+// ParseFile replays a whole transcript. startOffset and startSeq are zero, as for
+// every whole-file-replay source.
+func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int64, startSeq int, path string) (parseResult, error) {
+	if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+		return parseResult{}, err
+	}
+	sess := model.Session{UUID: s.SessionIDFromPath(path), SourceFile: path, Source: model.SourceAntigravity}
+	var msgs []model.Message
+	var consumed, unparsed int64
+	seq := startSeq
+	first := true                      // no step decoded yet
+	dropResults := false               // the current model step called clio itself
+	seenSteps := map[int]bool{}        // step_index values, to report repeats
+	usageByID := map[string]agyUsage{} // by response_id, later wins
+	var usageOrder []string
+	var usageSkipped int64
+
+	// Every message of one line shares its timestamp and redacted raw_json.
+	var ts int64
+	var raw string
+	add := func(role, content string, tcs []model.ToolCall, targets []model.ToolTarget) {
+		if content == "" {
+			return
+		}
+		msgs = append(msgs, model.Message{
+			SessionUUID: sess.UUID,
+			Seq:         seq,
+			TS:          ts,
+			Role:        role,
+			Content:     truncateForFTS(content),
+			RawJSON:     raw,
+			ToolCalls:   tcs,
+			Targets:     targets,
+		})
+		seq++
+	}
+
+	r := bufio.NewReaderSize(f, readBufBytes)
+	for {
+		data, n, terminated, overCap, err := readCappedLine(r, maxLineBytes)
+		if err != nil && err != io.EOF {
+			return parseResult{}, err
+		}
+		if !terminated {
+			break
+		}
+		consumed += int64(n)
+		if overCap {
+			ing.log.Warn("skip over-cap line", "file", path, "bytes", n)
+			unparsed++
+			continue
+		}
+		line := bytes.TrimSuffix(data, []byte("\n"))
+		if len(line) == 0 {
+			continue
+		}
+		var step agyStep
+		if err := json.Unmarshal(line, &step); err != nil {
+			ing.log.Warn("skip malformed antigravity line", "file", path, "err", err)
+			unparsed++
+			continue
+		}
+		if first {
+			first = false
+			// Each unreadable line above could account for one step_index; anything
+			// beyond that means the file lost its beginning.
+			if int64(step.StepIndex) > unparsed {
+				if err := ing.refuseLostBeginning(sess.UUID, path, step.StepIndex); err != nil {
+					return parseResult{}, err
+				}
+			}
+		}
+		if seenSteps[step.StepIndex] {
+			ing.log.Warn("repeated step_index; keeping both", "file", path, "step_index", step.StepIndex)
+		}
+		seenSteps[step.StepIndex] = true
+
+		ts = parseTS(step.CreatedAt)
+		if ts != 0 {
+			if sess.StartedAt == 0 || ts < sess.StartedAt {
+				sess.StartedAt = ts
+			}
+			if ts > sess.EndedAt {
+				sess.EndedAt = ts
+			}
+		}
+		raw = string(redactJSON(line))
+
+		switch {
+		case step.Type == agyUserInput && step.Source == agyUserExplicit:
+			dropResults = false
+			// Redact (and strip <private>) before unwrapping, as Parser.ParseLine does.
+			text := strings.TrimSpace(agyUserText(redactString(step.Content)))
+			add(model.RoleUser, text, nil, nil)
+			if sess.Title == "" && text != "" {
+				sess.Title = titleFrom(text)
+			}
+
+		case step.Type == agyPlannerResponse:
+			dropResults = false
+			add(model.RoleThinking, agyText(step.Thinking), nil, nil)
+			add(model.RoleAssistant, agyText(step.Content), nil, nil)
+			for _, call := range step.ToolCalls {
+				if call.Name == "" {
+					continue
+				}
+				var args map[string]json.RawMessage
+				_ = json.Unmarshal(call.Args, &args) // not an object: name only
+				if call.Name == agyMCPTool && agyArg(args, "ServerName") == agyClioServer {
+					dropResults = true
+					continue
+				}
+				summary, targets := agyCall(call.Name, args)
+				add(model.RoleToolUse, agyText(call.Name+" "+summary),
+					[]model.ToolCall{{ToolName: call.Name, ParamsSummary: summary}}, targets)
+			}
+			if step.ResponseID == "" {
+				usageSkipped++
+				continue
+			}
+			if _, seen := usageByID[step.ResponseID]; !seen {
+				usageOrder = append(usageOrder, step.ResponseID)
+			}
+			usageByID[step.ResponseID] = agyUsage{model: step.Model, tokens: agyTokens(line)}
+
+		case step.Type == agyGeneric:
+			// Results name no call, so every result of a step that called clio goes.
+			if dropResults {
+				continue
+			}
+			text := step.Content
+			if text == "" {
+				text = toolResultText(step.Error)
+			}
+			add(model.RoleToolResult, strings.TrimSpace(stripAgyTimeLines(agyText(text))), nil, nil)
+
+		case step.Type == agySystemMessage:
+			if report, ok := agyTaskReport(step.Content, sess.UUID); ok {
+				add(model.RoleToolResult, agyText(report), nil, nil)
+			}
+
+		default:
+			// Includes USER_INPUT from another source.
+			if step.Type == agyUserInput {
+				dropResults = false
+			}
+			unparsed++
+		}
+	}
+
+	acc := newUsageAcc(model.SourceAntigravity)
+	usage := &usageResult{}
+	for _, id := range usageOrder {
+		u := usageByID[id]
+		if u.tokens == nil {
+			usageSkipped++
+			continue
+		}
+		usage.Unmapped += acc.addCategories(u.model, u.tokens, antigravityUsageCanon, "")
+	}
+	usage.Skipped = usageSkipped
+	usage.Rows = acc.finish(sess.UUID, true)
+	usage.Outcome = usageReplace
+	if len(usage.Rows) == 0 {
+		usage.Outcome = usageDelete
+	}
+	return parseResult{Session: sess, Messages: msgs, Consumed: consumed, Unparsed: unparsed, Usage: usage}, nil
+}
+
+// refuseLostBeginning handles a transcript that does not start at step 0. Replacing
+// the indexed rows with what is left would erase history, so the pass fails when there
+// is any; otherwise what is there gets indexed.
+func (ing *Ingester) refuseLostBeginning(uuid, path string, stepIndex int) error {
+	var indexed bool
+	if err := ing.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE session_uuid = ?)`, uuid).Scan(&indexed); err != nil {
+		return err
+	}
+	if indexed {
+		return fmt.Errorf("transcript starts at step_index %d, not 0: keeping the indexed messages", stepIndex)
+	}
+	ing.log.Warn("antigravity transcript does not start at step 0", "file", path, "step_index", stepIndex)
+	return nil
+}
+
+// agyText redacts and trims text bound for the index.
+func agyText(s string) string {
+	return strings.TrimSpace(redactString(strings.TrimSpace(s)))
+}
+
+const (
+	agyRequestOpen  = "<USER_REQUEST>"
+	agyRequestClose = "</USER_REQUEST>"
+)
+
+// agyWrapperless are the elements agy appends around a request, removed one by one
+// when the request wrapper is missing.
+var agyWrapperless = []string{"ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE"}
+
+// agyUserText returns what the user typed. With the wrapper it is everything up to the
+// last closing tag, so a request that mentions the tags survives and unknown trailing
+// elements go. Without it only complete known elements are removed: indexing some
+// metadata is a smaller error than losing what the user wrote.
+func agyUserText(s string) string {
+	if _, rest, found := strings.Cut(s, agyRequestOpen); found {
+		if i := strings.LastIndex(rest, agyRequestClose); i >= 0 {
+			return rest[:i]
+		}
+		return rest
+	}
+	for _, tag := range agyWrapperless {
+		s = agyRemoveElements(s, "<"+tag+">", "</"+tag+">")
+	}
+	return s
+}
+
+// agyRemoveElements drops every complete open…close span, in linear time.
+func agyRemoveElements(s, open, closing string) string {
+	var out strings.Builder
+	for {
+		before, rest, found := strings.Cut(s, open)
+		if !found {
+			break
+		}
+		_, after, closed := strings.Cut(rest, closing)
+		if !closed {
+			break
+		}
+		out.WriteString(before)
+		s = after
+	}
+	out.WriteString(s)
+	return out.String()
+}
+
+// stripAgyTimeLines removes the "Created At" and "Completed At" lines that open a tool
+// result. They repeat the step's timestamp and would fill search snippets. Anything
+// else is returned unchanged.
+func stripAgyTimeLines(s string) string {
+	created, rest, found := strings.Cut(s, "\n")
+	if !found || !agyTimeLine(created, "Created At: ") {
+		return s
+	}
+	completed, rest, _ := strings.Cut(rest, "\n")
+	if !agyTimeLine(completed, "Completed At: ") {
+		return s
+	}
+	return rest
+}
+
+func agyTimeLine(line, prefix string) bool {
+	value, found := strings.CutPrefix(strings.TrimSuffix(line, "\r"), prefix)
+	if !found {
+		return false
+	}
+	_, err := time.Parse(time.RFC3339, value)
+	return err == nil
+}
+
+// agyTaskReport returns the output in the report of a finished background command,
+// the only SYSTEM_MESSAGE that is indexed. This is not a documented format: when it
+// stops matching, the output goes missing rather than noise being indexed.
+func agyTaskReport(content, conversation string) (string, bool) {
+	if conversation == "" {
+		return "", false
+	}
+	// The element opens on its own line; the preamble above also names the tag.
+	_, body, found := strings.Cut(content, "\n<SYSTEM_MESSAGE>\n")
+	if !found {
+		return "", false
+	}
+	end := strings.LastIndex(body, "</SYSTEM_MESSAGE>")
+	if end < 0 {
+		return "", false
+	}
+	body = body[:end]
+	line, _, _ := strings.Cut(body, "\n")
+	const marker = " content="
+	header, result, found := strings.Cut(line, marker)
+	if !found || !strings.HasPrefix(header, "[Message] ") || !strings.Contains(result, "finished with result:") {
+		return "", false
+	}
+	for _, field := range strings.Fields(header) {
+		task, found := strings.CutPrefix(field, "sender="+conversation+"/task-")
+		if found && task != "" && strings.Trim(task, "0123456789") == "" {
+			return body[len(header)+len(marker):], true
+		}
+	}
+	return "", false
+}
+
+// agyArg returns a string argument, or "" when it is missing or not a string.
+func agyArg(args map[string]json.RawMessage, key string) string {
+	var v string
+	if json.Unmarshal(args[key], &v) != nil {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+// agyTargetArg maps a tool to the argument naming what it acted on.
+var agyTargetArg = map[string]struct{ arg, kind string }{
+	"write_file":  {"Path", model.TargetFile},
+	"edit_file":   {"Path", model.TargetFile},
+	"read_file":   {"Path", model.TargetFile},
+	"run_command": {"CommandLine", model.TargetCommand},
+}
+
+// agyCall returns a tool call's short summary and its activity facts. File contents,
+// replacement text and MCP arguments are never part of either. Values are redacted
+// in full before they are cut.
+func agyCall(name string, args map[string]json.RawMessage) (string, []model.ToolTarget) {
+	targets := []model.ToolTarget{{Kind: model.TargetTool, Value: name}}
+	var value string
+	if name == agyMCPTool {
+		value = strings.TrimSpace(agyArg(args, "ServerName") + " " + agyArg(args, "ToolName"))
+	}
+	spec, known := agyTargetArg[name]
+	if known {
+		value = agyArg(args, spec.arg)
+	}
+	if value == "" {
+		return "", targets
+	}
+	redacted := redactString(value)
+	if known && strings.TrimSpace(redacted) != "" {
+		targets = append(targets, model.ToolTarget{Kind: spec.kind, Value: capValue(redacted)})
+	}
+	return trimToValidUTF8(firstLine(redacted, 200)), targets
+}
+
+// agyTokens returns a line's numeric *_tokens fields, or nil when it has none. Other
+// numbers on the line (step_index, …) are not usage.
+func agyTokens(line []byte) map[string]json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(line, &fields) != nil {
+		return nil
+	}
+	var out map[string]json.RawMessage
+	for k, v := range fields {
+		var n *int64
+		if !strings.HasSuffix(k, "_tokens") || json.Unmarshal(v, &n) != nil || n == nil {
+			continue
+		}
+		if out == nil {
+			out = map[string]json.RawMessage{}
+		}
+		out[k] = v
+	}
+	return out
+}

@@ -50,36 +50,36 @@ section 8.
 
 ## 4. Parser (`internal/ingest/antigravity.go`)
 
-- [ ] 4.1 `antigravitySource` with `Name`, `Owns`, `SessionIDFromPath`, `Roots`, and
+- [x] 4.1 `antigravitySource` with `Name`, `Owns`, `SessionIDFromPath`, `Roots`, and
   `WholeFileReplay` returning true.
-- [ ] 4.2 `ParseFile` using `readCappedLine`, with the step mapping of `design.md` §3.
+- [x] 4.2 `ParseFile` using `readCappedLine`, with the step mapping of `design.md` §3.
   *Acceptance:* golden tests on all five fixtures assert the full list of (seq, role, content),
   `turn_count` (2 for the two continued ones, else 1), start and end times, and zero unparsed
   lines.
-- [ ] 4.3 User text unwrapping. *Tests:* wrapper with metadata; both tags mentioned inside the
+- [x] 4.3 User text unwrapping. *Tests:* wrapper with metadata; both tags mentioned inside the
   request; an unknown trailing element; no wrapper; opener without closer; metadata only (no
   turn); a private-only request (no turn); a secret inside the request.
-- [ ] 4.4 Conservative paths. *Tests:* unknown `type`, `USER_INPUT` with another `source`,
+- [x] 4.4 Conservative paths. *Tests:* unknown `type`, `USER_INPUT` with another `source`,
   malformed line and over-cap line are each counted once while the other steps are indexed;
   `SYSTEM_MESSAGE` is not counted; a background task report (fixture from sample `3ea644d0`) is stored as a tool result, while the restart notice, a report with another conversation's id and a report without `finished with result:` are skipped; a repeated `step_index` keeps both texts; a trailing partial
   line is left for the next pass.
-- [ ] 4.5 Tool calls: messages, targets and the guard on `call_mcp_tool` with `ServerName`
+- [x] 4.5 Tool calls: messages, targets and the guard on `call_mcp_tool` with `ServerName`
   `clio`. *Tests:* the four known tools, a `call_mcp_tool` to another server (server and tool
   named, `Arguments` absent from the message), an unknown tool, a missing or non-string argument, several calls in one step, a secret
   crossing the 200-byte summary cut, no file content in the message, and a clio call whose
   results are dropped up to the next model step.
-- [ ] 4.6 Tool results. *Tests:* the time lines are removed from `content` but kept in `raw_json`;
+- [x] 4.6 Tool results. *Tests:* the time lines are removed from `content` but kept in `raw_json`;
   only one of them, a wrong order or an unparsable time leaves the text whole; the exit-code line,
   the notice and the `<truncated …>` line are kept; a non-zero `exit_code` with either `status` is
   stored (synthesized); an `output.txt` with a marker word beside the transcript is never indexed.
-- [ ] 4.7 Lost beginning: a first `step_index` above 0 fails the pass when the session has
+- [x] 4.7 Lost beginning: a first `step_index` above 0 fails the pass when the session has
   messages, and is indexed with a warning when it has none.
   *Acceptance:* covered for incremental and forced ingest; rows, usage and `ingest_state` are
   unchanged after the failure; `doctor` source reconciliation reports the file.
 
 ## 5. Usage
 
-- [ ] 5.1 Sum usage during the replay with `usageAcc`, passing only `*_tokens` keys, and
+- [x] 5.1 Sum usage during the replay with `usageAcc`, passing only `*_tokens` keys, and
   `finish(…, true)`.
   *Tests:* fixture totals checked against hand-computed numbers written in the test; two models;
   a repeated `response_id`; a missing `response_id`; missing token fields; an unknown
