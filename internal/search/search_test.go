@@ -11,7 +11,7 @@ import (
 	"github.com/linhn0617/clio/internal/db"
 )
 
-func testDB(t *testing.T) *db.DB {
+func testDB(t testing.TB) *db.DB {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "s.sqlite"))
 	if err != nil {

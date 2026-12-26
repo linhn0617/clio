@@ -1,0 +1,340 @@
+package search
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/linhn0617/clio/internal/db"
+)
+
+// Any-term queries keep at most this many terms per tier, in order of
+// appearance, so a long paste can't over-deepen the FTS OR (SQLite's limit is
+// 1000) or over-widen the per-row LIKE. ask shares these caps.
+const (
+	MaxLongTerms  = 48 // >=3 runes, matched through the FTS index
+	MaxShortTerms = 16 // <3 runes, matched by LIKE
+)
+
+// The any-term path reads message text only for bounded candidate sets: reading
+// every message holding a common word takes many seconds on a multi-gigabyte
+// index.
+const (
+	// anyCandidates is how many index hits are fetched and scored, chosen by
+	// number of long terms matched (exact, from the index alone), then bm25.
+	// debt: short terms are counted only within these, so among more than
+	// anyCandidates hits with equal long-term coverage, one that also holds a
+	// short term can be missed.
+	anyCandidates = 1000
+	// recentShortScan is how many of the newest messages passing the filters are
+	// scanned for short terms, which the trigram index cannot look up.
+	// debt: an older message matching only short terms is not found by the
+	// any-term path (strict search still scans everything).
+	recentShortScan = 5000
+)
+
+// fallbackSearch is SearchRelaxed's retry; tests replace it to make it fail.
+var fallbackSearch = searchAny
+
+// capTerms applies the per-tier caps.
+func capTerms(ts []string) (long, short []string) {
+	long, short = partitionTerms(ts)
+	return long[:min(len(long), MaxLongTerms)], short[:min(len(short), MaxShortTerms)]
+}
+
+// searchAny returns messages containing any of ts, those matching more distinct
+// terms first. Among equals, full-term index hits precede short-term-only hits
+// (their scores are not comparable, as in Retrieve), then the usual score.
+func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) ([]Result, error) {
+	long, short := capTerms(distinctTerms(ts))
+	ts = append(append([]string(nil), long...), short...)
+
+	bm25s := map[int64]float64{} // index hits
+	var ids []any
+	if len(long) > 0 {
+		cands, err := anyFTSCandidates(ctx, database, opt, long)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cands {
+			bm25s[c.id] = c.bm25
+			ids = append(ids, c.id)
+		}
+	}
+	if len(short) > 0 {
+		q, args := anyShortCandidates(opt, short, ts)
+		err := eachRow(ctx, database, q, args, func(rows *sql.Rows) error {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			// A message found both ways keeps its bm25 score and snippet.
+			if _, ok := bm25s[id]; !ok {
+				ids = append(ids, id)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	type hit struct {
+		Result
+		matched int
+		fts     bool
+	}
+	var hits []hit
+	// debt: the count uses LIKE, which folds ASCII case only, so an accented or
+	// Greek term in another case ranks as unmatched; revisit if such queries matter.
+	conds, args := likeConds(ts)
+	args = append(args, ids...)
+	filt, fargs := commonFilters(opt)
+	args = append(args, fargs...)
+	q := `SELECT m.id, m.seq, m.session_uuid, COALESCE(s.project_path,''), COALESCE(s.parent_session,''), COALESCE(s.agent_type,''), COALESCE(s.source,'claude-code'), m.role, COALESCE(m.ts,0),
+		(` + strings.Join(conds, " + ") + `)
+		FROM messages m
+		LEFT JOIN sessions s ON s.uuid = m.session_uuid
+		WHERE m.id IN (` + placeholders(len(ids)) + `)` + filt
+	err := eachRow(ctx, database, q, args, func(rows *sql.Rows) error {
+		var h hit
+		r := &h.Result
+		if err := rows.Scan(&r.MessageID, &r.Seq, &r.SessionUUID, &r.ProjectPath, &r.ParentSession, &r.AgentType, &r.Source, &r.Role, &r.TS, &h.matched); err != nil {
+			return err
+		}
+		var bm float64
+		bm, h.fts = bm25s[r.MessageID]
+		r.Score = adjustedScore(bm, r.Role, r.TS)
+		hits = append(hits, h)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	sort.Slice(hits, func(i, j int) bool {
+		a, b := hits[i], hits[j]
+		if a.matched != b.matched {
+			return a.matched > b.matched
+		}
+		if a.fts != b.fts {
+			return a.fts
+		}
+		if a.Score != b.Score {
+			return a.Score > b.Score
+		}
+		return a.MessageID > b.MessageID
+	})
+	hits = hits[:min(len(hits), opt.Limit)]
+
+	// Snippets are built only for the hits that are returned.
+	var results []Result
+	var ftsIDs, likeIDs []any
+	for _, h := range hits {
+		results = append(results, h.Result)
+		if h.fts {
+			ftsIDs = append(ftsIDs, h.MessageID)
+		} else {
+			likeIDs = append(likeIDs, h.MessageID)
+		}
+	}
+	snippets := map[int64]string{}
+	addSnippets := func(q string, args []any, window bool) error {
+		return eachRow(ctx, database, q, args, func(rows *sql.Rows) error {
+			var id int64
+			var text string
+			if err := rows.Scan(&id, &text); err != nil {
+				return err
+			}
+			if window {
+				text = windowSnippet(text, ts)
+			}
+			snippets[id] = text
+			return nil
+		})
+	}
+	if len(ftsIDs) > 0 {
+		// The + keeps FTS5 from re-running the MATCH once per id.
+		q := `SELECT rowid, snippet(messages_fts,0,'[',']','…',64) FROM messages_fts
+			WHERE messages_fts MATCH ? AND +rowid IN (` + placeholders(len(ftsIDs)) + `)`
+		if err := addSnippets(q, slices.Concat([]any{buildAnyMatchQuery(long)}, ftsIDs), false); err != nil {
+			return nil, err
+		}
+	}
+	if len(likeIDs) > 0 {
+		q := `SELECT id, content FROM messages WHERE id IN (` + placeholders(len(likeIDs)) + `)`
+		if err := addSnippets(q, likeIDs, true); err != nil {
+			return nil, err
+		}
+	}
+	for i := range results {
+		results[i].Snippet = snippets[results[i].MessageID]
+	}
+	return results, nil
+}
+
+type ftsCandidate struct {
+	id      int64
+	bm25    float64
+	covered int // distinct long terms matched
+}
+
+// anyFTSCandidates returns the index hits that pass the filters, keeping those
+// matching the most terms, then the best bm25.
+func anyFTSCandidates(ctx context.Context, database *db.DB, opt Options, long []string) ([]ftsCandidate, error) {
+	// Which messages hold two or more of the terms; the rest hold one. bm25 alone
+	// won't do: it ranks a long message with every term below short ones with one
+	// common term. Unfiltered, since it is only looked up for filtered hits.
+	covered := map[int64]int{}
+	if len(long) > 1 {
+		parts := make([]string, len(long))
+		args := make([]any, len(long))
+		for i, phrase := range quotedTerms(long) {
+			parts[i] = `SELECT rowid AS id FROM messages_fts WHERE messages_fts MATCH ?`
+			args[i] = phrase
+		}
+		q := `SELECT id, count(*) FROM (` + strings.Join(parts, " UNION ALL ") + `) GROUP BY id HAVING count(*) > 1`
+		err := eachRow(ctx, database, q, args, func(rows *sql.Rows) error {
+			var id int64
+			var n int
+			if err := rows.Scan(&id, &n); err != nil {
+				return err
+			}
+			covered[id] = n
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	include, iargs, exclude, eargs := filterIDSets(opt)
+	q := `SELECT rowid, bm25(messages_fts) FROM messages_fts WHERE messages_fts MATCH ?`
+	args := []any{buildAnyMatchQuery(long)}
+	// The + makes these plain membership tests; without it FTS5 would be driven
+	// by the id list, one MATCH per id.
+	if include != "" {
+		q += ` AND +rowid IN (` + include + `)`
+		args = append(args, iargs...)
+	}
+	if exclude != "" {
+		q += ` AND +rowid NOT IN (` + exclude + `)`
+		args = append(args, eargs...)
+	}
+	var out []ftsCandidate
+	err := eachRow(ctx, database, q, args, func(rows *sql.Rows) error {
+		c := ftsCandidate{covered: 1}
+		if err := rows.Scan(&c.id, &c.bm25); err != nil {
+			return err
+		}
+		if n, ok := covered[c.id]; ok {
+			c.covered = n
+		}
+		out = append(out, c)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b ftsCandidate) int {
+		return cmp.Or(cmp.Compare(b.covered, a.covered), cmp.Compare(a.bm25, b.bm25), cmp.Compare(b.id, a.id))
+	})
+	return out[:min(len(out), max(anyCandidates, opt.Limit*overscan))], nil
+}
+
+// anyShortCandidates selects, among the newest messages passing the filters,
+// those containing any short term, best covered first.
+func anyShortCandidates(opt Options, short, all []string) (string, []any) {
+	include, iargs, exclude, eargs := filterIDSets(opt)
+	if include == "" {
+		include = `SELECT id FROM messages`
+	}
+	recent := `SELECT id FROM (` + include + `)`
+	args := append([]any(nil), iargs...)
+	if exclude != "" {
+		recent += ` WHERE id NOT IN (` + exclude + `)`
+		args = append(args, eargs...)
+	}
+	recent += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, recentShortScan)
+
+	shortConds, shortArgs := likeConds(short)
+	conds, cargs := likeConds(all)
+	q := `SELECT m.id FROM messages m
+		WHERE m.id IN (` + recent + `) AND (` + strings.Join(shortConds, " OR ") + `)
+		ORDER BY (` + strings.Join(conds, " + ") + `) DESC, m.ts DESC LIMIT ?`
+	args = append(args, shortArgs...)
+	args = append(args, cargs...)
+	return q, append(args, opt.Limit*overscan)
+}
+
+// filterIDSets expresses opt's filters as subqueries of message ids, each
+// answerable from a covering index, so rows that fail a filter are never read
+// from the messages table. include is the ids that pass ("" = no restriction),
+// exclude those the source filter rejects. commonFilters remains the
+// authoritative check on whatever is then fetched.
+func filterIDSets(opt Options) (include string, iargs []any, exclude string, eargs []any) {
+	var sets []string
+	add := func(where string, args ...any) {
+		sets = append(sets, `SELECT id FROM messages WHERE `+where)
+		iargs = append(iargs, args...)
+	}
+	if opt.Role != "" {
+		add(`role = ?`, opt.Role)
+	} else if !opt.IncludeToolOutput {
+		add(`role IN ('user','assistant')`)
+	}
+	if opt.Since > 0 {
+		add(`ts >= ?`, opt.Since)
+	}
+	if opt.ProjectPrefix != "" {
+		add(`session_uuid IN (SELECT uuid FROM sessions WHERE project_path LIKE ? ESCAPE '\')`, db.EscapeLike(opt.ProjectPrefix)+"%")
+	}
+	if opt.Touched != "" {
+		add(`session_uuid IN (SELECT session_uuid FROM tool_targets WHERE kind='file' AND value LIKE ? ESCAPE '\')`, db.EscapeLike(opt.Touched)+"%")
+	}
+	if opt.Tool != "" {
+		add(`session_uuid IN (SELECT session_uuid FROM tool_targets WHERE kind='tool' AND value = ?)`, opt.Tool)
+	}
+	if opt.Ran != "" {
+		add(`session_uuid IN (SELECT session_uuid FROM tool_targets WHERE kind='command' AND value LIKE ? ESCAPE '\')`, "%"+db.EscapeLike(opt.Ran)+"%")
+	}
+	if clause, args := db.SourceFilter("source", opt.Source); clause != "" {
+		exclude = `SELECT id FROM messages WHERE session_uuid IN (SELECT uuid FROM sessions WHERE NOT (1` + clause + `))`
+		eargs = args
+	}
+	return strings.Join(sets, " INTERSECT "), iargs, exclude, eargs
+}
+
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+func eachRow(ctx context.Context, database *db.DB, q string, args []any, f func(*sql.Rows) error) error {
+	rows, err := database.QueryContext(ctx, q, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := f(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// likeConds builds one substring predicate per term, with its bound patterns.
+func likeConds(ts []string) (conds []string, args []any) {
+	for _, t := range ts {
+		conds = append(conds, `(m.content LIKE ? ESCAPE '\')`)
+		args = append(args, "%"+db.EscapeLike(t)+"%")
+	}
+	return conds, args
+}
