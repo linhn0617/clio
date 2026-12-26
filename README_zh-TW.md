@@ -36,7 +36,7 @@ clio 主要缺的是語意搜尋，cass、claude-history 和 claude-mem 都有�
 | [claude-mem](https://github.com/thedotmack/claude-mem) | 由另一個 LLM agent 撰寫的觀察紀錄與 session 摘要，加上你的 prompt；開啟設定後可搜工具原始資料 | 關鍵字與語意 | Claude Code、Codex、Cursor、OpenCode 等 | MCP、CLI、網頁檢視器、HTTP API |
 | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | 多種 agent 的 session 歷史 | 關鍵字；安裝模型後可用語意 | 很多種，包含 Claude Code、Codex、Gemini CLI、Cursor | CLI、TUI、MCP |
 | [engram](https://github.com/Gentleman-Programming/engram) | agent 存下的記憶，加上從 subagent 回報擷取的學習重點；存下的 prompt 用另一個搜尋查 | 關鍵字 | Claude Code、Codex、OpenCode、Gemini CLI 與其他 MCP client | MCP、CLI、TUI、HTTP API |
-| [claude-history](https://github.com/raine/claude-history) | 使用者與 assistant 的訊息，以及工具結果；給 agent 用的搜尋還包含工具呼叫與 thinking | 關鍵字與語意 | Claude Code、Codex、Pi、Oh My Pi | CLI、TUI |
+| [claude-history](https://github.com/raine/claude-history) | 使用者與 assistant 的訊息，以及工具結果；agent 在單一對話內搜尋時，還能比對工具呼叫與 thinking | 關鍵字與語意 | Claude Code、Codex、Pi、Oh My Pi | CLI、TUI |
 
 其他工具還有一些 clio 沒有的功能，例如：
 

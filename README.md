@@ -36,7 +36,7 @@ The main thing clio lacks is semantic search, which cass, claude-history and cla
 | [claude-mem](https://github.com/thedotmack/claude-mem) | Observations and session summaries written by a second LLM agent, plus your prompts; raw tool data if enabled | Keywords and semantic | Claude Code, Codex, Cursor, OpenCode and others | MCP, CLI, web viewer, HTTP API |
 | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | Session history from many agents | Keywords; semantic once a model is installed | Many, including Claude Code, Codex, Gemini CLI and Cursor | CLI, TUI, MCP |
 | [engram](https://github.com/Gentleman-Programming/engram) | Memories your agent saves, plus learnings captured from subagent reports; saved prompts through a separate search | Keywords | Claude Code, Codex, OpenCode, Gemini CLI and other MCP clients | MCP, CLI, TUI, HTTP API |
-| [claude-history](https://github.com/raine/claude-history) | User and assistant messages and tool results; its agent search also covers tool calls and thinking | Keywords and semantic | Claude Code, Codex, Pi, Oh My Pi | CLI, TUI |
+| [claude-history](https://github.com/raine/claude-history) | User and assistant messages and tool results; an agent searching within one conversation can also match tool calls and thinking | Keywords and semantic | Claude Code, Codex, Pi, Oh My Pi | CLI, TUI |
 
 The others also offer things clio does not, for example:
 
