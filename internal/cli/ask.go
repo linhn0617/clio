@@ -62,13 +62,6 @@ func newAskCmd() *cobra.Command {
 					return err
 				}
 				defer database.Close()
-				// The text view prints one short line per excerpt. Asking for that
-				// length up front lets ask cut around the matched terms; cutting a
-				// longer excerpt here would keep its opening and could lose them.
-				excerptLen := 0
-				if !asJSON {
-					excerptLen = textExcerptLen
-				}
 				ans, err = ask.Ask(cmd.Context(), database, ask.Options{
 					Question:      question,
 					ProjectPrefix: project,
@@ -77,7 +70,6 @@ func newAskCmd() *cobra.Command {
 					Window:        window,
 					MaxTokens:     maxTokens,
 					Source:        source,
-					MaxExcerptLen: excerptLen,
 				})
 				if err != nil {
 					return err
@@ -104,8 +96,8 @@ func newAskCmd() *cobra.Command {
 	return cmd
 }
 
-// textExcerptLen is the excerpt length of the text view; writeAnswer allows two
-// more runes for the ellipses ask adds on cut sides.
+// textExcerptLen is the line length of the text view. Display only: the bundle
+// itself, and so the token budget, is the same as under --json.
 const textExcerptLen = 200
 
 // writeAnswer renders the evidence bundle as a readable, grouped digest: a
@@ -133,7 +125,7 @@ func writeAnswer(w io.Writer, ans ask.Answer, source string) {
 			if e.IsHit {
 				marker = "  » "
 			}
-			fmt.Fprintf(w, "%s[%s] %s\n", marker, e.Role, oneLine(e.Text, textExcerptLen+2))
+			fmt.Fprintf(w, "%s[%s] %s\n", marker, e.Role, oneLine(e.Around(textExcerptLen), textExcerptLen+2))
 		}
 	}
 	fmt.Fprintln(w, "\nNo answer is generated; synthesize from the excerpts above, or open one with `clio show <id>`.")

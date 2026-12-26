@@ -38,6 +38,18 @@ func addAskMsg(t *testing.T, d *db.DB, sess string, seq int, role, content strin
 // must be redirected to capture it.
 func runAskJSONCapturingStdout(t *testing.T, seed func(d *db.DB), question string, extraArgs ...string) ask.Answer {
 	t.Helper()
+	raw := runAskCapturingStdout(t, seed, append([]string{question, "--json"}, extraArgs...)...)
+	var a ask.Answer
+	if err := json.Unmarshal(raw, &a); err != nil {
+		t.Fatalf("decode --json output: %v\n%s", err, raw)
+	}
+	return a
+}
+
+// runAskCapturingStdout runs `clio ask <args...>` over a freshly seeded index
+// and returns what it wrote to stdout.
+func runAskCapturingStdout(t *testing.T, seed func(d *db.DB), args ...string) []byte {
+	t.Helper()
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	if _, err := config.EnsureDataDir(); err != nil {
 		t.Fatal(err)
@@ -79,7 +91,6 @@ func runAskJSONCapturingStdout(t *testing.T, seed func(d *db.DB), question strin
 	cmd := newAskCmd()
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
-	args := append([]string{question, "--json"}, extraArgs...)
 	cmd.SetArgs(args)
 	execErr := cmd.Execute()
 	w.Close()
@@ -87,16 +98,55 @@ func runAskJSONCapturingStdout(t *testing.T, seed func(d *db.DB), question strin
 
 	raw, readErr := io.ReadAll(r)
 	if execErr != nil {
-		t.Fatalf("ask --json: %v", execErr)
+		t.Fatalf("ask: %v", execErr)
 	}
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	var a ask.Answer
-	if err := json.Unmarshal(raw, &a); err != nil {
-		t.Fatalf("decode --json output: %v\n%s", err, raw)
+	return raw
+}
+
+// The text view prints one short line per excerpt; that line must still show
+// the words that matched, however far into the message they are.
+func TestAskTextViewShowsMatchedWords(t *testing.T) {
+	content := strings.Repeat("lorem ipsum ", 100) + "zanzibar outage" + strings.Repeat(" dolor sit", 100)
+	out := string(runAskCapturingStdout(t, func(d *db.DB) {
+		addAskSession(t, d, "s1", "/p")
+		addAskMsg(t, d, "s1", 0, "user", content)
+	}, "zanzibar outage"))
+	var hit string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "»") {
+			hit = line
+		}
 	}
-	return a
+	if !strings.Contains(hit, "zanzibar outage") {
+		t.Fatalf("hit line lost the matched words: %q", out)
+	}
+}
+
+// The display length must not change what the token budget admits.
+func TestAskTextAndJSONReturnSameSessions(t *testing.T) {
+	content := "資料庫遷移" + strings.Repeat("填充內容測試文字說明範例持續資料流程細節描述完整", 30)
+	seed := func(d *db.DB) {
+		for _, uuid := range []string{"s1", "s2", "s3", "s4"} {
+			addAskSession(t, d, uuid, "/p")
+			addAskMsg(t, d, uuid, 0, "user", content)
+		}
+	}
+	var want []string
+	for _, g := range runAskJSONCapturingStdout(t, seed, "資料庫遷移").Groups {
+		want = append(want, g.SessionUUID)
+	}
+	var got []string
+	for _, line := range strings.Split(string(runAskCapturingStdout(t, seed, "資料庫遷移")), "\n") {
+		if id, _, ok := strings.Cut(line, "]"); ok && strings.HasPrefix(id, "[") {
+			got = append(got, id[1:])
+		}
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("text view sessions %v, --json %v", got, want)
+	}
 }
 
 // TestAskMaxTokensFlagThreadsThroughToGroupCount is the CLI wiring guard,
