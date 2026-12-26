@@ -11,7 +11,7 @@ clio 把 Claude Code 的 session 檔（`~/.claude/projects/*.jsonl`）索引進�
 
 本機優先（local-first）、對 `.claude` 資料唯讀，絕不寫入你原始的 session 檔。
 
-clio 也能索引 OpenAI Codex CLI（`~/.codex/sessions/`）與 Google Antigravity CLI（`agy`）的歷史。兩者在顯示上是 opt-in：帶 `--source` 才會出現在結果裡。索引則是自動的：只要目錄存在，clio 下一次執行指令時就會索引它，不論有沒有帶 `--source`。針對 `agy`，clio 讀取 `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` 與 `~/.gemini/antigravity-cli/conversation_summaries.db`（含其 `-wal` 檔），兩者都不寫入；資料庫是先暫時複製到 clio 自己的資料目錄再讀副本。涵蓋與不涵蓋的範圍見[使用教學](./docs/USAGE.md#antigravity-cli-agy)。
+clio 也能索引 OpenAI Codex CLI（`~/.codex/sessions/`）與 Google Antigravity CLI（`agy`）的歷史。兩者在顯示上是 opt-in：帶 `--source` 才會出現在結果裡。索引則是自動的：只要目錄存在，clio 下一次做索引時（`clio index`、搜尋、或執行中的 `clio mcp`）就會索引它，不論有沒有帶 `--source`。針對 `agy`，clio 讀取 `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` 與 `~/.gemini/antigravity-cli/conversation_summaries.db`（含其 `-wal` 檔），兩者都不寫入；資料庫是先暫時複製到 clio 自己的資料目錄再讀副本。涵蓋與不涵蓋的範圍見[使用教學](./docs/USAGE.md#antigravity-cli-agy)。
 
 📖 **完整使用教學（中英對照）：** [docs/USAGE.md](./docs/USAGE.md)
 

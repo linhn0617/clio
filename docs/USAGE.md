@@ -457,7 +457,8 @@ EN:
 opt-in for display: without `--source`, searches and listings return no Antigravity
 session (`clio show` and the MCP `read_session` still open one when given its full
 id). Indexing is automatic: when `~/.gemini/antigravity-cli/brain` exists, clio
-indexes it on the next command, with or without `--source`. The source is looked for
+indexes it the next time it indexes (`clio index`, a search, or a running
+`clio mcp`), with or without `--source`. The source is looked for
 once when a clio process starts, so after installing `agy` restart Claude Code (or
 any running `clio mcp`) before expecting its history. clio reads each conversation's
 `.system_generated/logs/transcript_full.jsonl` there, plus a temporary copy of
@@ -504,8 +505,8 @@ Known limits:
 `--source antigravity` 用來搜尋、瀏覽 Google Antigravity CLI 的歷史。它在顯示上是
 opt-in：不帶 `--source` 時，搜尋與列表不會回傳 Antigravity session（`clio show` 與
 MCP 的 `read_session` 拿到完整 id 時仍會打開它）。索引則是自動的：只要
-`~/.gemini/antigravity-cli/brain` 存在，clio 下一次執行指令時就會索引它，不論有沒有帶
-`--source`。clio 只在行程啟動時找一次這個來源，所以裝好 `agy` 之後，要先重開 Claude
+`~/.gemini/antigravity-cli/brain` 存在，clio 下一次做索引時（`clio index`、搜尋、或執行中的 `clio mcp`）就會索引它，
+不論有沒有帶 `--source`。clio 只在行程啟動時找一次這個來源，所以裝好 `agy` 之後，要先重開 Claude
 Code（或任何執行中的 `clio mcp`）才會看到它的歷史。clio 讀取其中每段對話的
 `.system_generated/logs/transcript_full.jsonl`，專案路徑與標題則來自
 `~/.gemini/antigravity-cli/conversation_summaries.db`（含 `-wal`）的暫時副本；兩者

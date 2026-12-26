@@ -11,7 +11,7 @@ clio indexes Claude Code's session files (`~/.claude/projects/*.jsonl`) into a l
 
 It is local-first, read-only against your `.claude` data, and never writes to your original session files.
 
-It can also index OpenAI Codex CLI (`~/.codex/sessions/`) and Google Antigravity CLI (`agy`) history. Both are opt-in for display: they appear in results only when you pass `--source`. Indexing is automatic: when the directory exists, clio indexes it on the next command, with or without `--source`. For `agy`, clio reads `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` and `~/.gemini/antigravity-cli/conversation_summaries.db` (with its `-wal` file), and writes to neither; it reads a temporary copy of the database that it keeps in its own data directory. See [what is and is not covered](./docs/USAGE.md#antigravity-cli-agy).
+It can also index OpenAI Codex CLI (`~/.codex/sessions/`) and Google Antigravity CLI (`agy`) history. Both are opt-in for display: they appear in results only when you pass `--source`. Indexing is automatic: when the directory exists, clio indexes it the next time it indexes (`clio index`, a search, or a running `clio mcp`), with or without `--source`. For `agy`, clio reads `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` and `~/.gemini/antigravity-cli/conversation_summaries.db` (with its `-wal` file), and writes to neither; it reads a temporary copy of the database that it keeps in its own data directory. See [what is and is not covered](./docs/USAGE.md#antigravity-cli-agy).
 
 📖 **Full usage guide (bilingual):** [docs/USAGE.md](./docs/USAGE.md)
 

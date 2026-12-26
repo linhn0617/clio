@@ -15,8 +15,8 @@ No reindex is needed after upgrading, and there is no new migration.
   and the MCP `source` enum). clio reads the transcripts under
   `~/.gemini/antigravity-cli/brain/` and a temporary copy of
   `conversation_summaries.db` for project path and title, and writes to neither.
-  Default commands still show Claude Code only, but the history is indexed as soon
-  as that directory exists, whether or not `--source` is passed. Tested on macOS with `agy` 1.6.4;
+  Default commands still show Claude Code only, but the history is indexed the next
+  time clio indexes once that directory exists, whether or not `--source` is passed. Tested on macOS with `agy` 1.6.4;
   [known limits](docs/USAGE.md#antigravity-cli-agy).
 
 ### Changed
