@@ -28,3 +28,16 @@ func TestDataDirHonorsAbsoluteXDG(t *testing.T) {
 		t.Fatalf("absolute XDG_DATA_HOME not honored: got %q want %q", dir, filepath.Join(abs, "clio"))
 	}
 }
+
+func TestAntigravityBrainDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
+	dir, err := AntigravityBrainDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, ".gemini", "antigravity-cli", "brain"); dir != want {
+		t.Fatalf("AntigravityBrainDir() = %q, want %q", dir, want)
+	}
+}

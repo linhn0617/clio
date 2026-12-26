@@ -40,6 +40,10 @@ type Entry struct {
 	// RootDir resolves this source's root directory. It errors the same way
 	// its underlying config resolver does (e.g. no home directory).
 	RootDir func() (string, error)
+	// IsTranscript reports whether a .jsonl file below root is one this source
+	// indexes. nil means every .jsonl is. It lives here, not on the ingest adapter,
+	// so that doctor and ingest can share it.
+	IsTranscript func(root, path string) bool
 }
 
 // Seed is the compile-time-static source list, seeded from the model
@@ -147,6 +151,8 @@ type RootStatus struct {
 	IsDir     bool
 	IsDefault bool
 	Err       error // non-nil if the root resolver itself failed
+	// IsTranscript is the entry's Entry.IsTranscript.
+	IsTranscript func(root, path string) bool
 }
 
 // Roots resolves and stats every registered source's root directory, in
@@ -155,7 +161,7 @@ func Roots() []RootStatus {
 	def := DefaultSource()
 	out := make([]RootStatus, 0, len(Seed))
 	for _, e := range Seed {
-		rs := RootStatus{Name: e.Name, Label: e.RootLabel, IsDefault: e.Name == def}
+		rs := RootStatus{Name: e.Name, Label: e.RootLabel, IsDefault: e.Name == def, IsTranscript: e.IsTranscript}
 		dir, err := e.RootDir()
 		if err != nil {
 			rs.Err = err

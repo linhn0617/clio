@@ -26,9 +26,19 @@ const debounceWindow = 500 * time.Millisecond
 // backstopPeriod is a var so tests can shorten the reconcile/purge interval.
 var backstopPeriod = 60 * time.Second
 
+// ingester is the part of *ingest.Ingester the watcher uses; an interface so tests
+// can observe what gets queued for a source that limits its watched directories.
+type ingester interface {
+	IngestFile(ctx context.Context, path string, force bool) (int, bool, error)
+	IngestAll(ctx context.Context, projectsDir string, force bool) (ingest.Stats, error)
+	PurgeMissing(ctx context.Context, projectsDir string) error
+	ExtraRoots() []string
+	WatchDir(dir string) bool
+}
+
 // Watcher watches projectsDir and incrementally ingests changes.
 type Watcher struct {
-	ing         *ingest.Ingester
+	ing         ingester
 	projectsDir string
 	log         *slog.Logger
 	// BackstopGuard, if set, is consulted before each backstop walk. It returns a
@@ -119,6 +129,9 @@ func (w *Watcher) handleEvent(fsw *fsnotify.Watcher, ev fsnotify.Event, dirty ma
 		fi, err := os.Stat(ev.Name)
 		if err == nil && fi.IsDir() {
 			// New project directory: watch it and ingest anything already inside.
+			if !w.ing.WatchDir(ev.Name) {
+				return
+			}
 			w.addDirsRecursive(fsw, ev.Name)
 			if files, err := ingest.WalkSessionFiles(ev.Name, w.log); err == nil {
 				for _, f := range files {
@@ -148,6 +161,9 @@ func (w *Watcher) addDirsRecursive(fsw *fsnotify.Watcher, root string) {
 			return nil
 		}
 		if d.IsDir() {
+			if !w.ing.WatchDir(path) {
+				return filepath.SkipDir
+			}
 			// fsnotify dedupes repeated Add calls, so re-adding is safe.
 			if addErr := fsw.Add(path); addErr != nil {
 				w.log.Warn("watch add failed", "dir", path, "err", addErr)

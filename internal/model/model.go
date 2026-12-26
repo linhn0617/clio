@@ -7,6 +7,9 @@ import "encoding/json"
 const (
 	SourceClaudeCode = "claude-code"
 	SourceCodex      = "codex"
+	// SourceAntigravity is Google Antigravity CLI. Not in registry.Seed yet, so it
+	// is not exposed on any surface.
+	SourceAntigravity = "antigravity"
 )
 
 // Roles stored in the messages table.

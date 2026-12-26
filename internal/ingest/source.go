@@ -97,14 +97,38 @@ func pathUnderAny(path string, roots []string) bool {
 }
 
 // sourceFor returns the registered source that owns path (more specific sources first;
-// the claude-code fallback owns any remaining .jsonl), or nil when none does.
+// the claude-code fallback owns any remaining .jsonl outside their roots), or nil when
+// none does. A file another source's root holds but that source does not own is not
+// a Claude Code transcript.
 func (ing *Ingester) sourceFor(path string) Source {
+	inOtherRoot := false
 	for _, s := range ing.sources {
+		if _, fallback := s.(claudeCodeSource); fallback && inOtherRoot {
+			continue
+		}
 		if s.Owns(path) {
 			return s
 		}
+		if !inOtherRoot {
+			_, inOtherRoot = rootHolding(s, path)
+		}
 	}
 	return nil
+}
+
+// rootHolding returns the root of s that path lies within. An unavailable root
+// holds nothing.
+func rootHolding(s Source, path string) (string, bool) {
+	roots, err := s.Roots()
+	if err != nil {
+		return "", false
+	}
+	for _, r := range roots {
+		if r != "" && pathUnder(path, r) {
+			return r, true
+		}
+	}
+	return "", false
 }
 
 // extraRoots is the union of registered sources' extra roots, for IngestAll and
@@ -126,6 +150,26 @@ func (ing *Ingester) extraRoots() []string {
 // ExtraRoots returns the registered sources' extra roots (beyond the Claude Code
 // projects dir), so the watcher can live-watch every source.
 func (ing *Ingester) ExtraRoots() []string { return ing.extraRoots() }
+
+// watchLimiter is implemented by a Source whose root holds directories that can never
+// lead to a transcript, so that the watcher does not spend file descriptors on them.
+type watchLimiter interface {
+	// WatchDir reports whether dir, which lies within root, can lead to a transcript.
+	WatchDir(root, dir string) bool
+}
+
+// WatchDir reports whether the watcher should watch dir. Every directory is watched
+// unless it lies within the root of a source that says otherwise.
+func (ing *Ingester) WatchDir(dir string) bool {
+	for _, s := range ing.sources {
+		if l, ok := s.(watchLimiter); ok {
+			if root, held := rootHolding(s, dir); held {
+				return l.WatchDir(root, dir)
+			}
+		}
+	}
+	return true
+}
 
 // addCodexSource registers the Codex CLI source rooted at ~/.codex/sessions, but only
 // when that directory exists. Codex not being installed is not an error: the source is

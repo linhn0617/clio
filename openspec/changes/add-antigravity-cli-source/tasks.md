@@ -3,7 +3,7 @@ section 8.
 
 ## 1. Fixtures
 
-- [ ] 1.1 Create `internal/ingest/testdata/antigravity/brain/<conversation_id>/.system_generated/logs/`
+- [x] 1.1 Create `internal/ingest/testdata/antigravity/brain/<conversation_id>/.system_generated/logs/`
   from the five captured conversations, with `transcript_full.jsonl`, `transcript.jsonl` and, for
   the second batch, `chunks/`. Add the snapshot of `5a7b4999` from before `--continue` outside
   `brain/`. Shorten the long output of `a70993e1` but keep its notice and `<truncated …>` line.
@@ -14,35 +14,35 @@ section 8.
   *Acceptance:* a test fails if any file below `testdata/antigravity` contains `/Users/` followed
   by anything but `dev`; every line still parses as JSON; a manual search for the capturing
   user's name finds nothing.
-- [ ] 1.2 Do **not** commit the captured `conversation_summaries.db`: its `raw_summary` blob also
+- [x] 1.2 Do **not** commit the captured `conversation_summaries.db`: its `raw_summary` blob also
   holds the path and prompt. Build the database in a test helper from the observed
   `CREATE TABLE` statement, with rows for the fixture conversations.
-- [ ] 1.3 Put synthesized transcripts in the test source, each commented as synthesized and
+- [x] 1.3 Put synthesized transcripts in the test source, each commented as synthesized and
   naming what has not been observed.
 
 ## 2. Source identity (not yet exposed)
 
-- [ ] 2.1 Add `model.SourceAntigravity = "antigravity"` and `config.AntigravityBrainDir()`, with a
+- [x] 2.1 Add `model.SourceAntigravity = "antigravity"` and `config.AntigravityBrainDir()`, with a
   config test.
-- [ ] 2.2 Add the optional `IsTranscript func(root, path string) bool` field to `registry.Entry`
+- [x] 2.2 Add the optional `IsTranscript func(root, path string) bool` field to `registry.Entry`
   and the Antigravity path predicate. Do not add the `Seed` entry yet.
   *Acceptance:* table test covering the exact path, the sibling `transcript.jsonl`, both
   `chunks/` files, a deeper and a shallower path, a file outside the root, and an empty root.
 
 ## 3. Shared routing and coverage
 
-- [ ] 3.1 In `Ingester.sourceFor` (`internal/ingest/source.go`), return nil for a file that lies
+- [x] 3.1 In `Ingester.sourceFor` (`internal/ingest/source.go`), return nil for a file that lies
   under a non-default source's root but is owned by none of them.
   *Acceptance:* tests through both `IngestAll` and `IngestFile`: a stray `.jsonl` below an extra
   root creates no session and no `ingest_state` row. Existing Claude Code and Codex tests pass
   unchanged.
-- [ ] 3.2 Make `coverageBySource` (`internal/doctor/doctor.go`) count only files accepted by the
+- [x] 3.2 Make `coverageBySource` (`internal/doctor/doctor.go`) count only files accepted by the
   entry's `IsTranscript`, and state the number of ignored files.
   *Acceptance:* passes with tracked `transcript_full.jsonl` plus the three untracked files, and
   reports 3 ignored;
   fails when a `transcript_full.jsonl` is untracked; output for sources without the field is
   unchanged.
-- [ ] 3.3 Let a source limit the watched directories, and apply it in `addDirsRecursive`
+- [x] 3.3 Let a source limit the watched directories, and apply it in `addDirsRecursive`
   (`internal/watcher/watcher.go`), which also handles newly created directories.
   *Acceptance:* `steps/<n>` and `chunks` are never added, at startup or when created later; a new
   conversation is ingested before the backstop walk, also when `logs` is created after its
