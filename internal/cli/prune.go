@@ -15,6 +15,7 @@ import (
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/ingest"
 	"github.com/linhn0617/clio/internal/lock"
+	"github.com/linhn0617/clio/internal/registry"
 	"github.com/linhn0617/clio/internal/sessions"
 	"github.com/linhn0617/clio/internal/timeutil"
 )
@@ -212,7 +213,7 @@ func classifyPrunable(c sessions.PruneCandidate, roots []string, pending map[str
 	if !fi.Mode().IsRegular() {
 		return "unreadable"
 	}
-	if !underAnyRoot(c.SourceFile, roots) {
+	if !underAnyRoot(c.SourceFile, roots) || registry.Ignored(registry.Roots(), c.SourceFile) {
 		return "undiscoverable"
 	}
 	// The indexed snapshot must still be the file on disk, else a forced re-parse

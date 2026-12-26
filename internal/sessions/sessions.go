@@ -29,7 +29,7 @@ type Session struct {
 	ParentSession string // the spawning session's uuid, for a subagent transcript
 	AgentType     string // subagent type (e.g. general-purpose); empty for a normal session
 	SubagentCount int    // number of subagent children (top-level rows only)
-	Source        string // originating tool: "claude-code" | "codex"
+	Source        string // originating tool: "claude-code" | "codex" | "antigravity"
 }
 
 // Message is a row of the messages table.

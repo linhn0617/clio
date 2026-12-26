@@ -40,6 +40,10 @@ type Entry struct {
 	// RootDir resolves this source's root directory. It errors the same way
 	// its underlying config resolver does (e.g. no home directory).
 	RootDir func() (string, error)
+	// IsTranscript reports whether a .jsonl file below root is one this source
+	// indexes. nil means every .jsonl is. It lives here, not on the ingest adapter,
+	// so that doctor and ingest can share it.
+	IsTranscript func(root, path string) bool
 }
 
 // Seed is the compile-time-static source list, seeded from the model
@@ -71,6 +75,16 @@ var Seed = []Entry{
 		Label:     "[codex]",
 		RootLabel: "codex sessions dir",
 		RootDir:   config.CodexSessionsDir,
+
+		IsTranscript: IsCodexTranscript,
+	},
+	{
+		Name:      model.SourceAntigravity,
+		Label:     "[antigravity]",
+		RootLabel: "antigravity brain dir",
+		RootDir:   config.AntigravityBrainDir,
+
+		IsTranscript: IsAntigravityTranscript,
 	},
 }
 
@@ -147,6 +161,8 @@ type RootStatus struct {
 	IsDir     bool
 	IsDefault bool
 	Err       error // non-nil if the root resolver itself failed
+	// IsTranscript is the entry's Entry.IsTranscript.
+	IsTranscript func(root, path string) bool
 }
 
 // Roots resolves and stats every registered source's root directory, in
@@ -155,7 +171,7 @@ func Roots() []RootStatus {
 	def := DefaultSource()
 	out := make([]RootStatus, 0, len(Seed))
 	for _, e := range Seed {
-		rs := RootStatus{Name: e.Name, Label: e.RootLabel, IsDefault: e.Name == def}
+		rs := RootStatus{Name: e.Name, Label: e.RootLabel, IsDefault: e.Name == def, IsTranscript: e.IsTranscript}
 		dir, err := e.RootDir()
 		if err != nil {
 			rs.Err = err
@@ -210,13 +226,19 @@ func NonDefaultRootLabelsProse() string {
 		if e.Name == def {
 			continue
 		}
-		labels = append(labels, "a "+capitalize(e.RootLabel))
+		article := "a "
+		if strings.ContainsAny(e.RootLabel[:min(1, len(e.RootLabel))], "aeiouAEIOU") {
+			article = "an "
+		}
+		labels = append(labels, article+capitalize(e.RootLabel))
 	}
 	switch len(labels) {
 	case 0:
 		return ""
 	case 1:
 		return labels[0]
+	case 2:
+		return labels[0] + " or " + labels[1]
 	default:
 		return strings.Join(labels[:len(labels)-1], ", ") + ", or " + labels[len(labels)-1]
 	}

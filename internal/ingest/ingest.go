@@ -48,6 +48,8 @@ type Ingester struct {
 	// retentionWarn logs an unreadable or invalid raw retention setting once per
 	// Ingester: the MCP server ingests on every read and watcher event.
 	retentionWarn sync.Once
+	// agyBackfill spares repeating a project path lookup that cannot answer anew.
+	agyBackfill agyBackfillMemory
 }
 
 // settlePolicy: before each of up to retries re-ingests, wait until the file's
@@ -62,7 +64,7 @@ type settlePolicy struct {
 // logging is discarded. Tests use New directly to keep full control over which
 // extra sources (if any) get registered, via AddSource. Production entry points
 // should use NewWithBuiltinSources instead, so they never have to individually
-// remember to register optional sources like Codex.
+// remember to register optional sources like Codex and Antigravity.
 func New(database *db.DB, log *slog.Logger) *Ingester {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -72,13 +74,14 @@ func New(database *db.DB, log *slog.Logger) *Ingester {
 }
 
 // NewWithBuiltinSources returns an Ingester with every built-in source registered:
-// claude-code always, plus codex when its directory exists.
+// claude-code always, plus codex and antigravity when their directories exist.
 // This is the composition root for CLI/MCP entry points — they call this instead of
 // New, so adding a future built-in source only requires a change here, not at every
 // call site.
 func NewWithBuiltinSources(database *db.DB, log *slog.Logger) *Ingester {
 	ing := New(database, log)
 	ing.addCodexSource()
+	ing.addAntigravitySource()
 	return ing
 }
 
@@ -126,6 +129,13 @@ func (ing *Ingester) IngestAll(ctx context.Context, projectsDir string, force bo
 		files = append(files, more...)
 	}
 	cutoff, retention := ing.rawCutoff(ctx)
+	pass, endPass := ing.startPass()
+	defer endPass()
+	for _, s := range pass {
+		if sw, ok := s.(passSweeper); ok {
+			sw.sweepLeftovers()
+		}
+	}
 	st := Stats{RawCutoff: cutoff, RawRetention: retention}
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -137,7 +147,7 @@ func (ing *Ingester) IngestAll(ctx context.Context, projectsDir string, force bo
 			return st, err
 		}
 		st.FilesScanned++
-		n, ingested, stale, err := ing.ingestOnce(ctx, f, force, cutoff)
+		n, ingested, stale, err := ing.ingestOnce(ctx, pass, f, force, cutoff)
 		// A full re-ingest that lost the race with a live writer would otherwise be
 		// lost: the next incremental pass resumes from the old offset. Retry it once
 		// the file settles. An incremental pass just catches up next time.
@@ -153,7 +163,7 @@ func (ing *Ingester) IngestAll(ctx context.Context, projectsDir string, force bo
 			if !settled {
 				break // a re-read of a file still being written would only go stale again
 			}
-			n, ingested, stale, err = ing.ingestOnce(ctx, f, force, cutoff)
+			n, ingested, stale, err = ing.ingestOnce(ctx, pass, f, force, cutoff)
 		}
 		if err == nil && stale && force {
 			// The last attempt's commit also reads a removed file as changed.
@@ -172,6 +182,13 @@ func (ing *Ingester) IngestAll(ctx context.Context, projectsDir string, force bo
 			st.FilesSkipped++
 			if stale && force {
 				st.StillChanging = append(st.StillChanging, f)
+			}
+		}
+	}
+	for name, s := range pass {
+		if b, ok := s.(projectBackfiller); ok {
+			if err := b.backfillProjects(ing); err != nil {
+				ing.log.Warn("backfill project paths failed", "source", name, "err", err)
 			}
 		}
 	}
@@ -211,9 +228,24 @@ func (ing *Ingester) waitSettled(ctx context.Context, path string) (bool, error)
 // and whether any ingest happened (false = skipped as unchanged). The whole
 // file is committed in one transaction.
 func (ing *Ingester) IngestFile(ctx context.Context, path string, force bool) (int, bool, error) {
-	cutoff, _ := ing.rawCutoff(ctx)
-	n, ingested, _, err := ing.ingestOnce(ctx, path, force, cutoff)
+	n, ingested, _, err := ing.ingestAlone(ctx, path, force)
 	return n, ingested, err
+}
+
+// IngestFileStale is an incremental IngestFile for a caller that must tell a file
+// that changed while it was read, so that nothing was indexed (errStaleSnapshot),
+// from one with nothing new.
+func (ing *Ingester) IngestFileStale(ctx context.Context, path string) (stale bool, err error) {
+	_, _, stale, err = ing.ingestAlone(ctx, path, false)
+	return stale, err
+}
+
+// ingestAlone is one attempt on one file, in a pass of its own.
+func (ing *Ingester) ingestAlone(ctx context.Context, path string, force bool) (int, bool, bool, error) {
+	cutoff, _ := ing.rawCutoff(ctx)
+	pass, endPass := ing.startPass()
+	defer endPass()
+	return ing.ingestOnce(ctx, pass, path, force, cutoff)
 }
 
 // rawCutoff turns the raw retention setting into this run's cutoff in unix
@@ -236,21 +268,24 @@ func (ing *Ingester) rawCutoff(ctx context.Context) (cutoff int64, retention str
 
 // ingestOnce is one IngestFile attempt; stale reports that the commit was
 // aborted because the file changed on disk after it was read.
-func (ing *Ingester) ingestOnce(ctx context.Context, path string, force bool, rawCutoff int64) (n int, ingested, stale bool, err error) {
-	n, ingested, err = ing.ingestFile(ctx, path, force, rawCutoff)
+func (ing *Ingester) ingestOnce(ctx context.Context, pass ingestPass, path string, force bool, rawCutoff int64) (n int, ingested, stale bool, err error) {
+	n, ingested, err = ing.ingestFile(ctx, pass, path, force, rawCutoff)
 	if errors.Is(err, errStaleSnapshot) {
 		return 0, false, true, nil
 	}
 	return n, ingested, false, err
 }
 
-func (ing *Ingester) ingestFile(ctx context.Context, path string, force bool, rawCutoff int64) (int, bool, error) {
+func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path string, force bool, rawCutoff int64) (int, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, false, err
 	}
 	src := ing.sourceFor(path)
 	if src == nil {
 		return 0, false, nil // no source adapter owns this path
+	}
+	if scoped, ok := pass[src.Name()]; ok {
+		src = scoped
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -338,6 +373,10 @@ func (ing *Ingester) ingestFile(ctx context.Context, path string, force bool, ra
 	newHeadFP, err := headFingerprint(f)
 	if err != nil {
 		return 0, false, err
+	}
+
+	if res.HeadMark != "" && src.WholeFileReplay() {
+		newHeadFP = res.HeadMark
 	}
 
 	fst := FileState{

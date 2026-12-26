@@ -30,7 +30,7 @@ var activityKinds = []struct{ kind, label string }{
 type activityView struct {
 	db            *db.DB
 	ctx           context.Context
-	source        string // source filter: "" / "claude-code" | "codex" | "all"
+	source        string // source filter: "" / "claude-code" | "codex" | "antigravity" | "all"
 	width, height int
 	kindIdx       int
 	entries       []sessions.ActivityCount

@@ -11,6 +11,8 @@ clio 把 Claude Code 的 session 檔（`~/.claude/projects/*.jsonl`）索引進�
 
 本機優先（local-first）、對 `.claude` 資料唯讀，絕不寫入你原始的 session 檔。
 
+clio 也能索引 OpenAI Codex CLI（`~/.codex/sessions/`）與 Google Antigravity CLI（`agy`）的歷史。兩者在顯示上是 opt-in：帶 `--source` 才會出現在結果裡。索引則是自動的：只要目錄存在，clio 下一次做索引時（`clio index`、搜尋、或執行中的 `clio mcp`）就會索引它，不論有沒有帶 `--source`。針對 `agy`，clio 讀取 `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` 與 `~/.gemini/antigravity-cli/conversation_summaries.db`（含其 `-wal` 檔），兩者都不寫入；資料庫是先暫時複製到 clio 自己的資料目錄再讀副本。涵蓋與不涵蓋的範圍見[使用教學](./docs/USAGE.md#antigravity-cli-agy)。
+
 📖 **完整使用教學（中英對照）：** [docs/USAGE.md](./docs/USAGE.md)
 
 ## 為什麼不直接用 `grep`？
@@ -70,6 +72,7 @@ clio show <id> --include-subagents         # ...並內嵌其 Claude Code 子代�
 clio activity --by file --since 7d        # 動過的檔／跑過的指令／用過的工具
 clio search "race" --source codex          # 也索引／搜尋 OpenAI Codex CLI 歷史（opt-in；預設只看 Claude Code）
 clio activity --by command --source codex  # ...Codex 的指令／檔案／工具活動也能拆解
+clio search "race" --source antigravity    # Google Antigravity CLI 歷史（opt-in；已知限制見 docs/USAGE.md）
 clio usage --since 30d                     # 依 session／專案／模型看 token 用量
 clio recall                               # 目前專案的近況摘要（開頭是上一個 session 停在哪）
 clio file-history internal/search/rank.go  # 哪些過去的 session 讀過／改過這個檔，最新在前
@@ -119,7 +122,7 @@ Claude Code 會把超過 `cleanupPeriodDays`（預設 **30** 天）的 session �
 
 ## 隱私
 
-- 對 `~/.claude/projects/` 唯讀；絕不修改你的原始檔。
+- 對 `~/.claude/projects/` 唯讀；絕不修改你的原始檔。上面列出的 Codex 與 Antigravity 檔案也一樣。
 - secret redaction 是 pattern 比對、盡力而為：ingest 時會遮蔽高信號形狀（API key、token、private key、`.env` 行），可搜尋文字與儲存的原始事件都會處理；不符合已知 pattern 的自由文字密碼不會被攔到。
 - **`<private>…</private>` 排除標記**：把 prompt（或 Claude 讀到的檔案）裡的任一段用字面的 `<private>` … `</private>` 包起來，clio 會把整個元素連內容一起從可搜尋文字、儲存的原始事件與 session 標題中拿掉。Claude Code 本身還是看過那段；受影響的只有 clio 的索引，原始逐字稿檔永遠不會被改。支援的形式：同一則訊息內的字面開閉標籤，可巢狀（跨兩個訊息區塊、HTML 轉義過的標籤、或 `<private/>` 都會原樣保留）。舊版 clio 索引過的 session 要 `clio index --full` 才會套用。
 - **Claude Code 注入的 harness 文字不算你說的話**：Claude Code 寫進使用者訊息的 `<system-reminder>`、`<task-notification>`、轉送的 `<agent-message>` 與 `<local-command-caveat>` 元素，會從可搜尋文字與 session 標題中拿掉（儲存的原始事件仍保留）。只移除開標籤在行首、閉標籤在行尾的完整元素，所以你在句子裡提到的標籤會留著。舊版 clio 索引過的 session 要 `clio index --full` 才會套用。

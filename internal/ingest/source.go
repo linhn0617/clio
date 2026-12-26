@@ -27,9 +27,8 @@ type Source interface {
 	// WholeFileReplay reports whether this source's files must be reconstructed by a
 	// full replay from offset 0 rather than resumed from a stored byte offset (e.g. an
 	// op-log format where a later record can overwrite earlier state). Claude Code and
-	// Codex are true append-only event streams and return false. No built-in source
-	// returns true today (the Gemini adapter that did was removed); the mechanism is kept
-	// as generic SPI.
+	// Codex are true append-only event streams and return false. Antigravity returns
+	// true: that agy only ever appends to a transcript has been seen but not established.
 	WholeFileReplay() bool
 }
 
@@ -44,6 +43,9 @@ type parseResult struct {
 	// treated as a no-op). Populated by every built-in source; a usage failure
 	// never fails the parse — text indexing is the product, usage an enrichment.
 	Usage *usageResult
+	// HeadMark, from a whole-file-replay source, is stored as the file's head
+	// fingerprint instead of the hash, which only incremental resume reads.
+	HeadMark string
 }
 
 // claudeCodeSource ingests Claude Code transcripts (~/.claude/projects/**/*.jsonl,
@@ -97,14 +99,38 @@ func pathUnderAny(path string, roots []string) bool {
 }
 
 // sourceFor returns the registered source that owns path (more specific sources first;
-// the claude-code fallback owns any remaining .jsonl), or nil when none does.
+// the claude-code fallback owns any remaining .jsonl outside their roots), or nil when
+// none does. A file another source's root holds but that source does not own is not
+// a Claude Code transcript.
 func (ing *Ingester) sourceFor(path string) Source {
+	inOtherRoot := false
 	for _, s := range ing.sources {
+		if _, fallback := s.(claudeCodeSource); fallback && inOtherRoot {
+			continue
+		}
 		if s.Owns(path) {
 			return s
 		}
+		if !inOtherRoot {
+			_, inOtherRoot = rootHolding(s, path)
+		}
 	}
 	return nil
+}
+
+// rootHolding returns the root of s that path lies within. An unavailable root
+// holds nothing.
+func rootHolding(s Source, path string) (string, bool) {
+	roots, err := s.Roots()
+	if err != nil {
+		return "", false
+	}
+	for _, r := range roots {
+		if r != "" && pathUnder(path, r) {
+			return r, true
+		}
+	}
+	return "", false
 }
 
 // extraRoots is the union of registered sources' extra roots, for IngestAll and
@@ -127,6 +153,87 @@ func (ing *Ingester) extraRoots() []string {
 // projects dir), so the watcher can live-watch every source.
 func (ing *Ingester) ExtraRoots() []string { return ing.extraRoots() }
 
+// passSource is implemented by a source that keeps state for the length of one
+// ingest pass. startPass returns the source to use in the pass, and the function
+// that ends it.
+type passSource interface {
+	Source
+	startPass(ing *Ingester) (Source, func())
+}
+
+// passSweeper is implemented by a pass-scoped source that may have left files behind
+// in an earlier run. IngestAll calls it as the pass starts.
+type passSweeper interface {
+	sweepLeftovers()
+}
+
+// projectBackfiller is implemented by a source whose project paths can appear after
+// a session was indexed. IngestAll calls it once, after the files.
+type projectBackfiller interface {
+	backfillProjects(ing *Ingester) error
+}
+
+// WholeFileReplay reports whether path's source reads the whole file again on every
+// change, which the watcher limits for large files.
+func (ing *Ingester) WholeFileReplay(path string) bool {
+	s := ing.sourceFor(path)
+	return s != nil && s.WholeFileReplay()
+}
+
+// Pending reports whether path is a transcript a source owns that is not indexed
+// yet or has changed since, which is what an ingest of it would read.
+func (ing *Ingester) Pending(path string) bool {
+	if ing.sourceFor(path) == nil {
+		return false
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	prior, err := ing.loadState(path)
+	return err != nil || classifyChange(prior, fi.Size(), fi.ModTime().UnixNano()) != changeSkip
+}
+
+// ingestPass holds the pass-scoped sources by name.
+type ingestPass map[string]Source
+
+func (ing *Ingester) startPass() (ingestPass, func()) {
+	pass := ingestPass{}
+	var ends []func()
+	for _, s := range ing.sources {
+		if p, ok := s.(passSource); ok {
+			scoped, end := p.startPass(ing)
+			pass[s.Name()] = scoped
+			ends = append(ends, end)
+		}
+	}
+	return pass, func() {
+		for _, end := range ends {
+			end()
+		}
+	}
+}
+
+// watchLimiter is implemented by a Source whose root holds directories that can never
+// lead to a transcript, so that the watcher does not spend file descriptors on them.
+type watchLimiter interface {
+	// WatchDir reports whether dir, which lies within root, can lead to a transcript.
+	WatchDir(root, dir string) bool
+}
+
+// WatchDir reports whether the watcher should watch dir. Every directory is watched
+// unless it lies within the root of a source that says otherwise.
+func (ing *Ingester) WatchDir(dir string) bool {
+	for _, s := range ing.sources {
+		if l, ok := s.(watchLimiter); ok {
+			if root, held := rootHolding(s, dir); held {
+				return l.WatchDir(root, dir)
+			}
+		}
+	}
+	return true
+}
+
 // addCodexSource registers the Codex CLI source rooted at ~/.codex/sessions, but only
 // when that directory exists. Codex not being installed is not an error: the source is
 // simply not registered, so nothing is walked, watched, or purged for it. Unexported:
@@ -143,4 +250,19 @@ func (ing *Ingester) addCodexSource() {
 		return
 	}
 	ing.AddSource(codexSource{root: root})
+}
+
+// addAntigravitySource registers the Antigravity CLI source rooted at
+// ~/.gemini/antigravity-cli/brain, on the same terms as addCodexSource: a missing
+// directory means the source is not registered, silently.
+func (ing *Ingester) addAntigravitySource() {
+	root, err := config.AntigravityBrainDir()
+	if err != nil {
+		ing.log.Warn("antigravity brain dir unavailable", "err", err)
+		return
+	}
+	if fi, statErr := os.Stat(root); statErr != nil || !fi.IsDir() {
+		return
+	}
+	ing.AddSource(antigravitySource{root: root})
 }

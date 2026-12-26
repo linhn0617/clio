@@ -44,3 +44,6 @@ func inspect(path string, now func() time.Time) (Status, error) {
 		Fresh:        alive && age <= DefaultTTL,
 	}, nil
 }
+
+// PidAlive reports whether a process with this pid exists.
+func PidAlive(pid int) bool { return pidAlive(pid) }

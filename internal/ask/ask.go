@@ -29,7 +29,7 @@ type Options struct {
 	Window        int    // dialogue turns each side of a hit (default 2)
 	MaxExcerptLen int    // per-excerpt rune cap (default 600)
 	MaxTokens     int    // global budget over the bundle's excerpt text (default 2000)
-	Source        string // "" / "claude-code" (default) | "codex" | "all"
+	Source        string // "" / "claude-code" (default) | "codex" | "antigravity" | "all"
 }
 
 // Answer is the evidence bundle for a question: ranked sessions, each with
@@ -47,7 +47,7 @@ type EvidenceGroup struct {
 	Project     string    `json:"project"`
 	EndedAt     int64     `json:"ended_at"`
 	Score       float64   `json:"score"`
-	Source      string    `json:"source"` // originating tool: "claude-code" | "codex"
+	Source      string    `json:"source"` // originating tool: "claude-code" | "codex" | "antigravity"
 	Excerpts    []Excerpt `json:"excerpts"`
 }
 

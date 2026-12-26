@@ -199,7 +199,10 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		if rec.retained > 0 {
 			detail += fmt.Sprintf(", %d retained (transcript deleted, index kept)", rec.retained)
 		}
-		// Every category above is a real discrepancy between the index and its source
+		if rec.ignored > 0 {
+			detail += fmt.Sprintf(", %d ignored (not a transcript of the source holding it)", rec.ignored)
+		}
+		// Every category above but ignored is a real discrepancy between the index and its source
 		// files: none of them may be silently treated as healthy, or doctor would
 		// report OK/exit 0 while the detail text itself lists live problems. A partial
 		// last line is not one: nothing can index it until its writer finishes it.
@@ -514,6 +517,9 @@ type reconcileStats struct {
 	tracked                                            int // rows in ingest_state
 	missing, preserved, retained, truncated, rewritten int
 	lag                                                int // files with a complete unindexed line
+	// ignored counts rows for files no source indexes (registry.Ignored); they
+	// are not checked, as no ingest pass will ever touch them.
+	ignored int
 	// partial counts the files whose only new bytes are a last line without its
 	// newline: a session that stopped mid-write. Ingest absorbs only complete lines,
 	// so no re-index clears it; it is reported, never a warning.
@@ -529,6 +535,7 @@ func reconcile(database *db.DB, availRoots []string, now time.Time) (st reconcil
 		return st, qerr
 	}
 	defer rows.Close()
+	roots := registry.Roots()
 	for rows.Next() {
 		var path string
 		var lastSize, lastMtime, offset int64
@@ -537,6 +544,10 @@ func reconcile(database *db.DB, availRoots []string, now time.Time) (st reconcil
 			return reconcileStats{}, serr
 		}
 		st.tracked++
+		if registry.Ignored(roots, path) {
+			st.ignored++
+			continue
+		}
 		fi, statErr := os.Stat(path)
 		if statErr != nil {
 			// A file marked missing was deleted at the source and its index kept on
@@ -608,7 +619,8 @@ func hasNewlineAfter(path string, offset int64) bool {
 // partitioned per source root, so a source with heavy coverage (e.g. many tracked
 // Codex rows) cannot mask a coverage gap in a different source (e.g. Claude Code files
 // never ingested). ingest_state has no source column, so membership is decided by path
-// prefix against each root, mirroring reconcile's underAnyDir.
+// prefix against each root, mirroring reconcile's underAnyDir. For a source that declares
+// which files are transcripts only those are compared; the rest are counted as ignored.
 func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, err error) {
 	// Retained rows (source_missing_at set) have no file on disk; counting them would
 	// keep tracked above on-disk forever and mask a real gap of the same size.
@@ -629,6 +641,13 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 		return false, "", rerr
 	}
 
+	transcripts := map[string]func(root, path string) bool{}
+	for _, rs := range registry.Roots() {
+		if rs.IsTranscript != nil {
+			transcripts[rs.Dir] = rs.IsTranscript
+		}
+	}
+
 	ok = true
 	var parts []string
 	for _, root := range roots {
@@ -638,16 +657,27 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 			parts = append(parts, fmt.Sprintf("%s: walk error: %s", filepath.Base(root), werr.Error()))
 			continue
 		}
-		var n int
+		isTranscript := transcripts[root]
+		accepted := func(p string) bool { return isTranscript == nil || isTranscript(root, p) }
+		var onDisk, n int
+		for _, p := range files {
+			if accepted(p) {
+				onDisk++
+			}
+		}
 		for _, p := range tracked {
-			if underAnyDir(p, []string{root}) {
+			if underAnyDir(p, []string{root}) && accepted(p) {
 				n++
 			}
 		}
-		if len(files) > n {
+		if onDisk > n {
 			ok = false
 		}
-		parts = append(parts, fmt.Sprintf("%s: %d on disk, %d tracked", filepath.Base(root), len(files), n))
+		part := fmt.Sprintf("%s: %d on disk, %d tracked", filepath.Base(root), onDisk, n)
+		if isTranscript != nil {
+			part += fmt.Sprintf(", %d ignored", len(files)-onDisk)
+		}
+		parts = append(parts, part)
 	}
 	return ok, strings.Join(parts, "; "), nil
 }

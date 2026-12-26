@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+No reindex is needed after upgrading, and there is no new migration.
+
+### Added
+
+- **Google Antigravity CLI (`agy`) as an opt-in source** (`--source antigravity`,
+  and the MCP `source` enum). clio reads the transcripts under
+  `~/.gemini/antigravity-cli/brain/` and a temporary copy of
+  `conversation_summaries.db` for project path and title, and writes to neither.
+  Default commands still show Claude Code only, but the history is indexed the next
+  time clio indexes once that directory exists, whether or not `--source` is passed. Tested on macOS with `agy` 1.6.4;
+  [known limits](docs/USAGE.md#antigravity-cli-agy).
+
+### Changed
+
+- A `.jsonl` under `~/.codex/sessions` that is not a rollout is no longer indexed
+  as an empty Claude Code session; `clio doctor` counts it, and any row an earlier
+  version stored for it, as ignored.
+
 ## [0.24.0] - 2026-11-07
 
 A raw_json retention window that a full reindex respects (openspec change
