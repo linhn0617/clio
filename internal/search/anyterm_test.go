@@ -213,3 +213,24 @@ func TestSearchRelaxedCapped(t *testing.T) {
 		}
 	}
 }
+
+// A large --limit must not turn the candidate ids into more bound variables
+// than SQLite accepts (32766): the query has to answer, not fail.
+func TestSearchAnyTermLargeLimit(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s1", "/p")
+	if _, err := d.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 40000)
+		INSERT INTO messages(session_uuid, seq, ts, role, content, raw_json)
+		SELECT 's1', i, ?, 'user', 'walrus zebra qz ' || i, '{}' FROM n`, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"walrus OR zebra", "walrus OR qz", "qz OR zz"} {
+		res, err := Search(context.Background(), d, Options{Query: q, Limit: 5000})
+		if err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+		if len(res) == 0 {
+			t.Fatalf("%q: no results", q)
+		}
+	}
+}

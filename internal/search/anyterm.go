@@ -29,7 +29,18 @@ const (
 	// anyCandidates hits with equal long-term coverage, one that also holds a
 	// short term can be missed.
 	anyCandidates = 1000
+
+	// maxCandidates caps each candidate list for a large --limit. The ids of both
+	// lists are bound as variables in one statement, and SQLite takes 32766.
+	// debt: a --limit above maxCandidates/overscan ranks no more candidates than
+	// this; page with --since if anyone needs that many any-term hits.
+	maxCandidates = 15000
 )
+
+// candidateCount is how many candidates one list keeps for a query's limit.
+func candidateCount(limit, floor int) int {
+	return min(max(floor, limit*overscan), maxCandidates)
+}
 
 // recentShortScan is how many of the newest messages passing the filters are
 // scanned for short terms, which the trigram index cannot look up. Tests lower it.
@@ -256,7 +267,7 @@ func anyFTSCandidates(ctx context.Context, database *db.DB, opt Options, long []
 	slices.SortFunc(out, func(a, b ftsCandidate) int {
 		return cmp.Or(cmp.Compare(b.covered, a.covered), cmp.Compare(a.bm25, b.bm25), cmp.Compare(b.id, a.id))
 	})
-	return out[:min(len(out), max(anyCandidates, opt.Limit*overscan))], nil
+	return out[:min(len(out), candidateCount(opt.Limit, anyCandidates))], nil
 }
 
 // newestFirst selects the ids passing the filters, newest timestamp first and
@@ -304,7 +315,7 @@ func anyShortCandidates(opt Options, short, all []string) (string, []any) {
 		ORDER BY (` + strings.Join(conds, " + ") + `) DESC, m.ts DESC LIMIT ?`
 	args = append(args, shortArgs...)
 	args = append(args, cargs...)
-	return q, append(args, opt.Limit*overscan)
+	return q, append(args, candidateCount(opt.Limit, 0))
 }
 
 // filterIDSets expresses opt's filters as subqueries of message ids, each

@@ -35,8 +35,9 @@ type simpleCommand struct {
 // that is none of these keeps the whole line. Where output was sent does not
 // count as working on temp files, and neither does project's own path.
 // Anything it cannot read is kept: a stray line costs less than a lost command.
-// debt: 引號內含空白的字串（bash -c "…"、python -c "…"）裡的暫存路徑不辨識，
-// 截斷到儲存上限的指令也一律保留；這類雜訊常擠掉有用指令時再補。
+// debt: a temp path inside a quoted string with spaces (bash -c "…", python -c
+// "…") is not recognised, and a command cut at the storage limit is always kept;
+// handle them if such noise starts crowding out real commands.
 func noiseCommand(cmd, project string) bool {
 	toks, ok := shellwords.Scan(StripHeredocBodies(cmd))
 	if !ok {

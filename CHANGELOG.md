@@ -34,8 +34,8 @@ No reindex is needed after upgrading, and there is no new migration.
   say so (`relaxed` and `note` in MCP; a line of output in the CLI, on stderr with
   `--json`). A query that already had results is unchanged. The TUI does not fall
   back yet. The fallback and `OR` queries are bounded so they stay fast on a large
-  index: they keep at most 48 long and 16 short terms, rank the top 1,000
-  candidates, and look up terms of one or two characters in the 5,000 newest (by
+  index: they keep at most 48 long and 16 short terms, rank a bounded set of
+  candidates (1,000, more for a larger `--limit`, never above 15,000), and look up terms of one or two characters in the 5,000 newest (by
   timestamp) messages passing the filters only; when older ones were left unread,
   the results say they may be incomplete (`note` in MCP; a line of output in the
   CLI, on stderr with `--json`; not in the TUI). If the fallback query fails, the
