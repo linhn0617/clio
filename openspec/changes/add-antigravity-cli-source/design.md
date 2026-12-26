@@ -2,31 +2,54 @@
 
 ## 1. What is known, and what is not
 
-**Observed** in two headless conversations, `agy` 1.6.4, macOS arm64, 2026-12-26:
+**Observed** in five short headless conversations, `agy` 1.6.4, macOS arm64, 2026-12-26. The
+first batch is `3aa3a3ef` and `e18d3964`; the second is `a3cc19a0`, `a70993e1` and `5a7b4999`:
 
 - One JSON object per line, each file ending in a newline. Fields on every line: `step_index`,
-  `source`, `type`, `status`, `created_at` (RFC 3339, UTC, whole seconds).
+  `source`, `type`, `status`, `created_at` (RFC 3339, UTC, whole seconds). `step_index` runs from
+  0 without gaps.
 - `type` is `USER_INPUT` (`source` `USER_EXPLICIT`), `PLANNER_RESPONSE` (`MODEL`), `GENERIC`
   (`MODEL`) or `SYSTEM_MESSAGE` (`SYSTEM`). `status` is `DONE`, or `ERROR` on one `GENERIC` step
   that also has an `error` field.
 - Every `PLANNER_RESPONSE` has `model`, `input_tokens`, `cache_read_tokens`, `output_tokens`
-  and a `response_id`, unique in the samples. `content`, `thinking` and `tool_calls` are
-  optional. In these samples a step has either `content` or `tool_calls`, never both.
-- Tool calls are `{name, args}` with **no call id**. No step had more than one call, and the
-  result was always the next `GENERIC` step.
+  and a `response_id`, unique across all 13 such steps. `content`, `thinking` and `tool_calls`
+  are optional. In these samples a step has either `content` or `tool_calls`, never both.
+- Tool calls are `{name, args}` with **no call id**, and results name no call. One step held two
+  calls (`5a7b4999`); its two results followed directly, in call order.
 - Tools seen: `write_file` (`Path`, `Content`, `Overwrite`), `edit_file` (`Path`, `Target`,
-  `Replacement`), `run_command` (`CommandLine`, `WaitMsBeforeAsync`, `toolSummary`).
-- `--continue` added steps 5–9 to the same file. `step_index` runs from 0 without gaps.
-- `conversation_summaries.db` is in WAL mode (file header bytes 18–19 are `02 02`). In both rows
-  `title` is empty, `preview` equals the first user request and `workspace_uris` has one
-  `file://` URI. Both rows have `non_top_level = 1` with an empty `parent_conversation_id`, so
-  `non_top_level` does not identify a subagent.
+  `Replacement`), `read_file` (`Path`), `run_command` (`CommandLine`, `WaitMsBeforeAsync`,
+  `toolSummary`).
+- All 8 `GENERIC` steps start with a `Created At:` and a `Completed At:` line. A successful
+  `run_command` also has the field `exit_code` (0), and its text continues with
+  `Command exited with code 0.`, a blank line and `Command output:` (`a3cc19a0`).
+- **Long output is shortened by `agy` even in `transcript_full.jsonl`.** An output file of 128,957
+  bytes became 10,318 characters of `content` (`a70993e1`): the start and the end, a notice after
+  the two time lines that links the full `output.txt`, and
+  `<truncated 119069 of 128957 bytes from the middle of the output>` at the cut. No field says
+  so. Only `transcript.jsonl` has `truncated_fields`, and its text is shorter still.
+- `.system_generated/steps/<step_index>/output.txt` holds the output without the time lines. It
+  exists for both successful commands and an `edit_file`, but **not** for the two `read_file` steps.
+- `.system_generated/logs/` also has `chunks/transcript/00000000.jsonl` and
+  `chunks/transcript_full/00000000.jsonl`, byte-identical to the two main files. Each
+  conversation therefore has **four** `.jsonl` files.
+- `--continue` added steps to the same file in both conversations that used it, each time with
+  one `SYSTEM_MESSAGE`. For `5a7b4999` a copy taken before continuing (2,155 bytes) is an exact
+  prefix of the file afterwards (4,126 bytes).
+- `conversation_summaries.db` (first batch) is in WAL mode (file header bytes 18–19 are
+  `02 02`). In both rows `title` is empty, `preview` equals the first user request and
+  `workspace_uris` has one `file://` URI. Both rows have `non_top_level = 1` with an empty
+  `parent_conversation_id`, so `non_top_level` does not identify a subagent.
 
 **Not observed.** Nothing below may be assumed in code:
 
-- whether earlier bytes are ever rewritten (§4);
-- interactive mode, a successful `run_command`, long or truncated output, several tool calls in
-  one step, subagents, image attachments, MCP tool names;
+- what happens to the main file once a conversation gets a second chunk file (§2), and at what
+  size or step count that happens;
+- whether earlier bytes are ever rewritten outside that one `--continue` (§4);
+- interactive mode, a command that exits non-zero, a command that continues in the background,
+  subagents, image attachments, MCP tool names;
+- whether results of parallel calls always follow call order;
+- the length at which `agy` shortens output, whether it also shortens other fields, and how long
+  `output.txt` is kept;
 - a non-empty `title`, several workspaces, percent-encoded or non-`file` URIs;
 - whether `agy` keeps the summaries database open while running, and whether the row is written
   before or after the transcript's last step;
@@ -45,17 +68,19 @@ registered.
 **Ownership:** exactly `<root>/<conversation_id>/.system_generated/logs/transcript_full.jsonl`.
 A suffix match is not enough: it would also accept a copy the agent wrote elsewhere under
 `brain/`. The session id is the first path component below the root. No UUID format is
-enforced, because two samples do not establish one.
+enforced, because five samples do not establish one.
+The second batch does not change this rule: the chunk files are deeper and named differently, and
+`steps/` holds no `.jsonl`.
 
 **Why `transcript_full.jsonl`:** both files hold the same steps in the samples, but
 `transcript.jsonl` encodes each tool argument a second time as a JSON string and has no
 `response_id`, which usage deduplication needs.
 
-**Problem: skipping `transcript.jsonl` is not enough today.** `claudeCodeSource.Owns` accepts
+**Problem: not owning the other three files is not enough today.** `claudeCodeSource.Owns` accepts
 any `.jsonl`, and `WalkSessionFiles` returns every `.jsonl` below every root. Running the
-current binary on the samples, placed under a scratch Codex root, produced sessions with uuid
-`transcript` and `transcript_full`, project path `/logs`, source `claude-code` and no messages.
-All conversations collapse onto those two ids, and `doctor` warns about orphan sessions.
+current binary on the second batch, placed under a scratch Codex root, produced three sessions
+with source `claude-code` and no messages: `transcript`, `transcript_full` and `00000000`. All
+conversations collapse onto those ids, and `doctor` warns about orphan sessions.
 
 | Option | Assessment |
 |---|---|
@@ -67,12 +92,38 @@ Rollout files under `~/.codex/sessions` route as before. A stray `.jsonl` there 
 indexed as an empty Claude Code session. Rows already stored for one are left alone.
 
 **`doctor` coverage.** `coverageBySource` compares every `.jsonl` below a root with the tracked
-files, so N conversations would show `2N on disk, N tracked` and fail for good. `registry.Entry`
+files, so N conversations would show `4N on disk, N tracked` and fail for good. `registry.Entry`
 therefore gets one optional field, `IsTranscript func(root, path string) bool`, where nil means
 every `.jsonl`. The Antigravity entry sets it, `antigravitySource.Owns` calls the same function,
 and coverage counts matching files only, reporting the rest as an ignored count. The function
 belongs in `registry` because `doctor` and `ingest` can both import that package, while
 `registry` cannot import `ingest`: `internal/db` imports `registry`, and `ingest` imports `db`.
+The ignored count is then 3N; a different ratio is not an error, since more chunks may appear.
+
+**The watcher must not follow `steps/`.** It adds every directory below a root, and `agy` can
+create one directory per step. On macOS, fsnotify opens every watched directory and every file in
+it: watching 200 such step directories took 406 file descriptors in a test. A large history would
+use tens of thousands, against a per-process limit of 92,160 on the test machine. The watcher
+therefore asks the source which directories can lead to a transcript. For Antigravity these are
+the root, `<conversation_id>`, `.system_generated` and `logs`; `steps` and `chunks` are skipped.
+Sources that do not answer are watched as today. The 60-second full walk still covers missed
+events.
+
+**Chunks: is the main file always complete?** With one chunk it is identical to the main file. The
+directory layout suggests that a long conversation gets `00000001.jsonl`. The main file could
+then stay complete, lose its beginning, or stop growing. This **blocks release**, because the last
+two fail badly: replay would delete indexed steps, or new steps would be missing with no sign of
+it. Until it is answered:
+
+- **Lost beginning:** if the first line's `step_index` is above 0 and clio already holds messages
+  for the session, `ParseFile` returns an error. Nothing is committed, the old rows stay, and
+  `doctor` keeps reporting the file. If clio holds nothing yet, it indexes what is there and logs
+  a warning.
+- **Stopped growing:** clio cannot detect this, because an unchanged file is never opened. That is
+  the main reason for blocking rather than documenting.
+- **Chunk files are deliberately not read.** Reading them would commit to a rollover format
+  nobody has seen. If the main file turns out to be incomplete, the source has several files per
+  session, which the adapter interface does not support, and this design must be revised.
 
 ## 3. Step mapping
 
@@ -89,9 +140,37 @@ belongs in `registry` because `doctor` and `ingest` can both import that package
   mode has a harmless extra type. The ship gate is there to find that before release.
 - **`GENERIC` as tool result** is the cautious reading of an uninformative name: search excludes
   tool output by default, so a wrong guess does not surface as something a person said.
-- **Tool results keep their text as written**, including the `Created At:` / `Completed At:`
-  lines. Removing them would be a formatting rule based on four examples.
+- **Tool results lose only their two time lines.** If the first line is `Created At: ` and the
+  second `Completed At: `, each followed by an RFC 3339 time, both are removed. They opened all 8
+  results seen, across all four tools and the failed step, and would otherwise match searches and
+  fill snippets while repeating the step's own timestamp. Any other start is kept as written.
+  `raw_json` keeps everything.
+- **`Command exited with code N.` and `Command output:` stay.** The first is worth searching, and
+  it is the only place the code reaches `content`: `exit_code` is not stored separately, since
+  clio has no column for it and no other source provides one. Removing the second alone would
+  gain nothing.
+- **Results are not matched to calls.** clio stores no such link for any source, so each result is
+  its own message in file order. Guessing by position would add a claim that one sample cannot
+  support. The only place that depends on the grouping is the guard in §8, which drops the whole
+  group.
 - **All messages from one line share that line's redacted `raw_json`**, as for Claude Code.
+
+**Output that `agy` shortened.** v1 indexes the shortened text and does not read `output.txt`:
+
+- It is not reliably there: the `read_file` steps have none, and how long it is kept is unknown.
+- The gain is limited. `truncateForFTS` keeps 64 KiB, so the middle of the 128,957-byte sample
+  would be lost anyway, for about six times the indexed text of each long result.
+- Change detection, `raw_json` restore and retention all work on one source file. Text from a
+  second file would escape all three, and a late or deleted `output.txt` would go unnoticed.
+- It would copy more command output, the likeliest place for secrets, into the index. Redaction
+  is pattern-based and would not catch everything.
+- Search excludes tool output by default, so few searches would benefit.
+
+**Making the gap visible.** `agy`'s notice and its `<truncated …>` line are kept in the stored
+message, so anyone reading the result with `clio show` or `read_session` sees that text is missing
+and where the full output was. clio does not parse the notice, so a wording change breaks nothing.
+`docs/USAGE.md` states that the middle of long outputs cannot be found by search. `doctor` does
+not report it: nothing is wrong with the index, and the user could not fix it.
 
 **User text.** Take what follows the opening `<USER_REQUEST>` up to the **last**
 `</USER_REQUEST>`, and drop the rest. This removes metadata elements clio has never seen, and
@@ -111,7 +190,7 @@ are Claude Code's.
 |---|---|---|
 | If an earlier step is rewritten | Correct | Can keep stale text. The fingerprints cover the first 512 bytes and the 512 bytes before the stored offset, so a change between them goes unnoticed |
 | Usage | Summed in the same pass | Needs a separate whole-file scan, as Claude Code has, because steps carry per-step counts |
-| Tool results | The preceding call is always in view | A result can arrive without its call, and there is no call id to link them |
+| clio's own calls | The call is always in view, so its results can be dropped (§8) | A result can arrive in a later pass than its call, with no id to link them |
 | Cost per change | Grows with conversation length, and rewrites that session's FTS rows | Grows with the new bytes |
 | Changing later | Safe to replace with incremental | Moving to replay needs `clio index --full` to repair rows |
 
@@ -119,18 +198,30 @@ are Claude Code's.
 measured. The failure mode of incremental is stale text that nothing reports. The mechanism
 exists and is tested (`wholefilereplay_test.go`).
 
+The byte-prefix check on `5a7b4999` does not change this. It supports append-only for one
+headless `--continue`, compared before and after. It says nothing about rewrites during a turn,
+editing or cancelling a turn, or a second chunk file. The usage and MCP rows above would favour
+replay even if append-only were certain.
+
 The cost is real. The watcher batches events every 500 ms, so an active long conversation is
 rewritten repeatedly, and repeated FTS rewrites leave tombstones, which `doctor`'s `fts bloat`
 check exists to catch. Task 7.4 measures this on a synthetic 5,000-step transcript. If the median
 replay exceeds the 500 ms batch window, replay cannot keep up with an active session and the
 choice must be revisited before release.
 
-**When to switch.** All of: byte-prefix snapshots of a live interactive session, a `--continue`
-and an edited or cancelled turn (if `agy` offers one) show no earlier byte changing; the replay
-cost is shown to matter; and usage gets its own whole-file scan. That is a separate change.
+**When to switch.** All of the following, as a separate change:
 
-Replay also replaces history. If `agy` ever shortens a transcript, the removed steps leave
-clio's index as well. The existing sources already behave this way when a file shrinks.
+- repeated snapshots *during* an interactive session, not only before and after, are each a byte
+  prefix of the next, including across a cancelled or edited turn if `agy` offers one;
+- the same holds when a second chunk file appears;
+- it holds on at least one other `agy` version;
+- task 7.4 or real use shows that replay cost matters;
+- usage gets its own whole-file scan, and dropping results of clio's own calls works across
+  passes.
+
+Replay also replaces history. If `agy` removes steps from the end of a transcript, they leave
+clio's index as well, as with the existing sources when a file shrinks. A transcript that lost its
+beginning is refused instead (§2).
 
 **Repeated `step_index`.** Not seen. Gemini turned out to re-emit a message under the same id,
 so it is plausible, but it could equally mean a rewind, and the two need opposite handling. v1
@@ -159,7 +250,7 @@ behind a small optional interface that only this adapter implements, so `Source`
 **Title:** the database `title` if non-empty, else `titleFrom` on the first user message.
 
 > **Differs from the instruction** to use `title`/`preview`: `preview` is not used. In both
-> samples it is just the first user request, which the transcript already provides. Whether
+> rows seen it is just the first user request, which the transcript already provides. Whether
 > `agy` shortens it is unknown, and a shortened preview could cut off a closing `</private>`,
 > which would put private text in the title.
 
@@ -237,9 +328,10 @@ checkpoint wait.
 
 ## 8. Activity targets and clio's own calls
 
-`write_file` and `edit_file` give a `file` target from `Path`, and `run_command` a `command`
-target from `CommandLine`. The argument names differ from those in `activityField` and
-`toolUseSummaryMemo`, so the adapter has its own mapping, as Codex does. File contents are not in
+`write_file`, `edit_file` and `read_file` give a `file` target from `Path`, and `run_command` a
+`command` target from `CommandLine`. Reads count as touching a file because Claude Code's `Read`
+does too (`activityField`); the `tool` target tells them apart. The argument names differ from
+those in `activityField` and `toolUseSummaryMemo`, so the adapter has its own mapping, as Codex does. File contents are not in
 the tool-use message, but they remain, redacted, in `raw_json`, as for Claude Code.
 
 A denied command is recorded like any other. The other sources also record calls, not outcomes.
@@ -265,19 +357,33 @@ The registry entry and the call in `NewWithBuiltinSources` land together, last. 
 parser earlier is safe because nothing reaches it, and a release cut from `main` cannot expose a
 half-verified source by accident.
 
+**Answered by the second batch:**
+
+| Question | Sample | Answer |
+|---|---|---|
+| Successful `run_command` | `a3cc19a0` | Output is in the next `GENERIC` step's `content`, after an exit-code line; `exit_code` field added |
+| Long tool output | `a70993e1` | Shortened in the middle, marked only in the text; handled in §3 |
+| Several tool calls in one step | `5a7b4999` | One `GENERIC` step per call, directly after, in call order (one case) |
+| Does `--continue` append? | `5a7b4999` | Yes, byte for byte (one case); not enough to change §4 |
+
 **Blocks release.** Needs a person to run `agy`:
 
 | Sample | Until then | Question to answer |
 |---|---|---|
 | Interactive session, several turns | Unknown types counted, unwrapped user text kept | Same step types and wrapper? Is `step_index` still unique? |
-| Successful `run_command` | `GENERIC` stored as is | Is output in `GENERIC.content`? What does an async command look like? |
-| Tool output over 64 KiB | Shared `truncateForFTS` and line cap | Does `agy` shorten it, and does it mark that? |
-| Several tool calls in one step | One tool-use message per call | How do results follow the calls? |
-| Byte-prefix snapshots of a live session | Whole-file replay | Are earlier bytes ever rewritten? |
+| A conversation with a second chunk file | Lost beginning is refused; chunks not read (§2) | Is the main file still complete and still growing? |
+| A command that exits non-zero, and one that runs past `WaitMsBeforeAsync` | `GENERIC` stored whatever its `status`; unknown types counted | `DONE` or `ERROR`? Where does background output arrive? |
+| Byte-prefix snapshots during a live session | Whole-file replay | Are earlier bytes ever rewritten? |
 | Summaries database while `agy` runs | Copy per pass, with retry | Does `-wal` exist? When is the row written? What does `title` hold? Does the stat check ever fail twice? |
 | A call to clio's MCP server from `agy` | Guard on `mcp__clio__` only | What is the tool name? |
 
 If `agy` cannot call MCP servers in this setup, record that and drop the last row.
+
+The size that triggers a second chunk is unknown, so that sample may be hard to produce. Someone
+with a long existing history, such as the reporter of issue #83, can answer most of it without
+sharing content: file names and sizes under `logs/`, plus the first and last `step_index` of each
+file. If no such conversation can be found, shipping with the risk stated in the docs is the
+maintainer's decision, not the implementer's.
 
 **Does not block release**, but is listed as a known limit in the docs: subagent conversations
 (indexed flat, no parent link), image attachments, other `agy` versions, Windows and Linux.

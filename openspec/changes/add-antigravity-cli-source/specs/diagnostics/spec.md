@@ -31,8 +31,8 @@ reported as a count and SHALL NOT fail the check.
 
 #### Scenario: Files a source deliberately ignores do not fail coverage
 
-- **WHEN** every Antigravity `transcript_full.jsonl` is tracked and each has a sibling
-  `transcript.jsonl` that is not
+- **WHEN** every Antigravity `transcript_full.jsonl` is tracked and each has an untracked sibling
+  `transcript.jsonl` and untracked files under `logs/chunks/`
 - **THEN** ingest coverage SHALL pass, and its detail SHALL state how many other `.jsonl` files
   were ignored
 
