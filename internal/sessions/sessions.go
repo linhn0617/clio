@@ -67,9 +67,6 @@ type ListFilter struct {
 	// ExcludeSession drops this session and its subagent children: the recall
 	// hook fires for the session being opened, which must not recall itself.
 	ExcludeSession string
-	// TopLevelOnly drops every subagent session, where the default listing
-	// promotes one whose parent the filters exclude.
-	TopLevelOnly bool
 }
 
 // ListSessions returns sessions matching filter, most recent first.
@@ -90,9 +87,6 @@ func ListSessions(ctx context.Context, database *db.DB, f ListFilter) ([]Session
 	// whenever its parent merely fell below LIMIT. A child whose parent is filtered
 	// out (e.g. older than --since) or not indexed is promoted, not lost.
 	// ParentSession instead lists exactly one parent's children.
-	if f.TopLevelOnly {
-		q += " AND COALESCE(parent_session,'') = ''"
-	}
 	if f.ParentSession != "" {
 		q += " AND parent_session = ?"
 		args = append(args, f.ParentSession)
@@ -682,6 +676,7 @@ type TailExcerpt struct {
 	SessionUUID string
 	TS          int64
 	Text        string
+	ProjectPath string // where the session was started
 }
 
 // Recall bundles a project's recent sessions, recently touched files, and
@@ -698,10 +693,12 @@ type Recall struct {
 // GetRecall gathers a project's recent sessions plus its most-touched files and
 // most-run commands since the given time. excludeSession ("" = none) drops the
 // session being opened, and its subagents, from every section; touched files
-// are limited to paths under the project. Sessions and the excerpt never come
-// from a subagent; temp-directory files and noise commands are left out.
+// are limited to paths under the project. A subagent's work is listed as the
+// conversation that sent it, which may have been started outside the project,
+// and the excerpt is never a subagent's; temp-directory files and noise
+// commands are left out.
 func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSession string, since int64, limitSessions, limitActivity int) (Recall, error) {
-	sess, err := recallSessions(ctx, database, ListFilter{ProjectPrefix: projectPrefix, Since: since, ExcludeSession: excludeSession}, limitSessions)
+	sess, err := recallSessions(ctx, database, projectPrefix, excludeSession, since, limitSessions)
 	if err != nil {
 		return Recall{}, err
 	}
@@ -730,7 +727,7 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 	// size so both paths read the same number of rows.
 	newest := sess
 	if len(newest) == 0 {
-		newest, err = recallSessions(ctx, database, ListFilter{ProjectPrefix: projectPrefix, ExcludeSession: excludeSession}, limitSessions)
+		newest, err = recallSessions(ctx, database, projectPrefix, excludeSession, 0, limitSessions)
 		if err != nil {
 			return Recall{}, err
 		}
@@ -745,6 +742,7 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 			newest[0].UUID).Scan(&e.SessionUUID, &e.TS, &e.Text)
 		switch {
 		case err == nil:
+			e.ProjectPath = newest[0].ProjectPath
 			if e.TS == 0 {
 				e.TS = newest[0].EndedAt // undated message row: fall back to the session's end
 			}
@@ -756,16 +754,40 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 	return r, nil
 }
 
-// recallSessions is the newest limit top-level sessions that have something to
-// be titled by.
-// debt: only limit*10 rows are examined; widen if command-only sessions ever
-// crowd real ones out of the digest.
-func recallSessions(ctx context.Context, database *db.DB, f ListFilter, limit int) ([]Session, error) {
+// recallSessions is the limit conversations that last worked in the project and
+// have something to be titled by. Each session under the project is followed up
+// to its top-level ancestor, wherever that was started; EndedAt is the latest
+// time the conversation worked here, not the ancestor's own end. A subagent
+// whose chain reaches an unindexed parent is dropped.
+// debt: only the limit*10 most recent conversations are examined; widen if
+// command-only sessions ever crowd real ones out of the digest.
+func recallSessions(ctx context.Context, database *db.DB, project, excludeSession string, since int64, limit int) ([]Session, error) {
 	if limit <= 0 {
 		limit = 5
 	}
-	f.TopLevelOnly, f.Limit = true, limit*10
-	all, err := ListSessions(ctx, database, f)
+	where, args := pathUnderClause("project_path", project)
+	if since > 0 {
+		where += " AND ended_at >= ?"
+		args = append(args, since)
+	}
+	if excludeSession != "" {
+		where += ` AND uuid <> ? AND COALESCE(parent_session,'') <> ?`
+		args = append(args, excludeSession, excludeSession)
+	}
+	srcClause, srcArgs := db.SourceFilter("source", "")
+	args = append(args, srcArgs...)
+	// UNION, not UNION ALL: a parent cycle then terminates.
+	q := `WITH RECURSIVE up(id, parent, at) AS (
+			SELECT uuid, COALESCE(parent_session,''), COALESCE(ended_at,0) FROM sessions WHERE 1=1` + where + srcClause + `
+			UNION
+			SELECT s.uuid, COALESCE(s.parent_session,''), up.at FROM up JOIN sessions s ON s.uuid = up.parent
+		), roots(id, at) AS (
+			SELECT id, MAX(at) FROM up WHERE parent = '' AND id <> ? GROUP BY id ORDER BY 2 DESC, 1 DESC LIMIT ?
+		)
+		SELECT uuid, COALESCE(project_path,''), COALESCE(title,''), COALESCE(started_at,0), at, turn_count,
+			'', COALESCE(agent_type,''), COALESCE(source,'claude-code')
+		FROM roots JOIN sessions ON uuid = id ORDER BY at DESC, uuid DESC`
+	all, err := querySessions(ctx, database, q, append(args, excludeSession, limit*10)...)
 	if err != nil {
 		return nil, err
 	}

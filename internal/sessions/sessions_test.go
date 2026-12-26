@@ -1045,9 +1045,9 @@ func TestGetRecallExcerptIgnoresSince(t *testing.T) {
 	}
 }
 
-// Inside the window the excerpt is the digest's own first row. Recall never
-// promotes a subagent: child C is newer than top-level T and its parent P is
-// outside the window.
+// Inside the window the excerpt is the digest's own first row. Child C is newer
+// than top-level T and its parent P is outside the window: P is listed for C's
+// work, in its own words.
 func TestGetRecallExcerptMatchesDigestFirstRow(t *testing.T) {
 	d := testDB(t)
 	addSessionAt(t, d, "P", "/proj", 50, "")
@@ -1060,10 +1060,10 @@ func TestGetRecallExcerptMatchesDigestFirstRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Sessions) != 1 || r.Sessions[0].UUID != "T" {
-		t.Fatalf("only the top-level session belongs in recall: %+v", r.Sessions)
+	if len(r.Sessions) != 2 || r.Sessions[0].UUID != "P" || r.Sessions[0].EndedAt != 300 || r.Sessions[1].UUID != "T" {
+		t.Fatalf("want P (at its child's time) then T: %+v", r.Sessions)
 	}
-	if r.LastAssistant == nil || r.LastAssistant.SessionUUID != "T" {
+	if r.LastAssistant == nil || r.LastAssistant.Text != "p words" {
 		t.Fatalf("excerpt must come from the digest's first row: %+v", r.LastAssistant)
 	}
 }
