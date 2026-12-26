@@ -31,7 +31,7 @@ func newRecallCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Never break session startup: any failure yields empty output, exit 0.
 			hook := parseHookPayload(readStdinIfPiped())
-			if out := recallDigest(hook, project, since, limit, tailRunes, noCommands); out != "" {
+			if out := recallOutput(hook, project, since, limit, tailRunes, noCommands); out != "" {
 				fmt.Fprint(os.Stdout, out)
 			}
 			return nil
@@ -148,8 +148,10 @@ func readStdinIfPiped() []byte {
 
 // recallHook is the subset of the SessionStart stdin JSON recall reads.
 type recallHook struct {
-	Cwd       string `json:"cwd"`
-	SessionID string `json:"session_id"`
+	Cwd            string `json:"cwd"`
+	SessionID      string `json:"session_id"`
+	Source         string `json:"source"` // startup, resume, clear, compact or fork
+	TranscriptPath string `json:"transcript_path"`
 }
 
 // parseHookPayload decodes a SessionStart payload; empty or garbage input

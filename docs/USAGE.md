@@ -440,6 +440,10 @@ clio doctor           # diagnose paths, DB integrity, ingest health / 健康檢�
 clio mcp              # run the stdio MCP server (Claude Code launches this) / 跑 MCP server（通常由 Claude Code 啟動）
 ```
 
+When the hook runs after a compaction (`source: compact`), `recall` first quotes what you typed in that conversation, verbatim: your first request and your latest messages, at most 3,000 characters, each long one cut and marked. It reads them from the session transcript, so it works even when the index lags; indexed messages carry the `seq` that MCP `read_session` takes. Slash commands, tool results, agent messages and compaction summaries are left out.
+
+壓縮後觸發時（`source: compact`），`recall` 會先逐字引用你在這個對話裡打的訊息：第一則請求與最近幾則，最多 3,000 字，過長的會截斷並標明。內容讀自 session 逐字稿，索引落後也能用；已索引的訊息附 `seq`，可直接給 MCP `read_session`。slash command、工具結果、agent 訊息與壓縮摘要不引用。
+
 In hook mode `file-history` answers each file once per conversation (each subagent counts separately); the markers live in `hook-seen/` beside the database and expire after 7 days.
 
 hook 模式下 `file-history` 同一對話同一檔只回答一次（子代理各自計算）；標記放在資料庫旁的 `hook-seen/`，7 天後過期。
@@ -614,6 +618,8 @@ EN:
 - The SessionStart hook injects the previous session's closing message verbatim
   (not a summary; `clio recall --tail-runes 0` disables that section) and the
   PreToolUse hook injects session titles; both come from your own index only.
+  After a compaction the SessionStart hook also quotes your own messages from that
+  conversation's transcript, redacted as at ingest.
 - All local; no telemetry, no cloud sync.
 - `install-mcp`/`install-hook`/`uninstall-*` *do* rewrite `~/.claude.json` /
   `~/.claude/settings.json` (read-modify-atomic-write, with a `.bak` of the
@@ -636,6 +642,7 @@ EN:
 - SessionStart hook 注入的是上一個 session 收尾訊息的原文（不是摘要；`clio recall
   --tail-runes 0` 可關掉那一節），PreToolUse hook 注入的是 session 標題；都只來自你自己
   的索引。
+  壓縮後 SessionStart hook 另外會引用該對話逐字稿裡你自己打的訊息，遮蔽方式同 ingest。
 - 全部本機；無遙測、無雲端同步。
 - `install-mcp`/`install-hook`/`uninstall-*` **會**改寫 `~/.claude.json` /
   `~/.claude/settings.json`（read-modify-atomic-write，並保留改動前內容的

@@ -12,6 +12,11 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 
 ### Added
 
+- After a compaction, the `clio recall` SessionStart hook also quotes what you typed
+  in that conversation, verbatim: the first request and the latest messages, at most
+  3,000 characters, read from the session transcript (openspec change
+  `recall-after-compaction`). Other session starts print what they did before. No new
+  setup is needed if the hook is installed.
 - **Google Antigravity CLI (`agy`) as an opt-in source** (`--source antigravity`,
   and the MCP `source` enum). clio reads the transcripts under
   `~/.gemini/antigravity-cli/brain/` and a temporary copy of
