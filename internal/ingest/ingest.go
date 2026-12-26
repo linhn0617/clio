@@ -1316,6 +1316,27 @@ func (ing *Ingester) loadExcludedToolUses() ([]string, error) {
 	return ids, rows.Err()
 }
 
+// seedQueued gives an incremental parse the queued messages this session already
+// holds, so a user event repeating one is not stored again. A row whose raw_json
+// was pruned is not found, and such a repeat is then kept.
+func (ing *Ingester) seedQueued(p *Parser, sessionUUID string) error {
+	rows, err := ing.db.Query(`SELECT content, raw_json FROM messages
+		WHERE session_uuid = ? AND +role = ? AND instr(raw_json, '"queued_command"') > 0 ORDER BY seq`,
+		sessionUUID, model.RoleUser)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var content, raw string
+		if err := rows.Scan(&content, &raw); err != nil {
+			return err
+		}
+		p.SeedQueued(content, raw)
+	}
+	return rows.Err()
+}
+
 func (ing *Ingester) maxSeq(sessionUUID string) (int, error) {
 	var seq sql.NullInt64
 	if err := ing.db.QueryRow(`SELECT MAX(seq) FROM messages WHERE session_uuid = ?`, sessionUUID).Scan(&seq); err != nil {

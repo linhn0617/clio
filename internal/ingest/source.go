@@ -72,6 +72,11 @@ func (claudeCodeSource) ParseFile(ing *Ingester, f *os.File, startOffset int64, 
 	} else {
 		parser.Seed(excluded)
 	}
+	if startOffset > 0 { // a whole-file parse sees the queued messages itself
+		if err := ing.seedQueued(parser, sessionUUIDFromPath(path)); err != nil {
+			return parseResult{}, err
+		}
+	}
 	msgs, sess, consumed, unparsed, err := ing.streamParse(f, startOffset, parser, path)
 	if err != nil {
 		return parseResult{}, err
