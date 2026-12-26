@@ -365,6 +365,9 @@ half-verified source by accident.
 | Long tool output | `a70993e1` | Shortened in the middle, marked only in the text; handled in §3 |
 | Several tool calls in one step | `5a7b4999` | One `GENERIC` step per call, directly after, in call order (one case) |
 | Does `--continue` append? | `5a7b4999` | Yes, byte for byte (one case); not enough to change §4 |
+| A command that exits non-zero | `cc77c385` (third batch) | Still `GENERIC` with `status` `DONE` and no `error`; only `exit_code` (1) and the exit-code line differ |
+| Are earlier bytes rewritten during a headless run? | `24c1c2dc` (third batch) | No: 66 copies taken 0.4 s apart, 4 distinct sizes, each a prefix of the next and each ending on a full line (one headless conversation) |
+| Summaries database while `agy` runs | third batch | `-shm` and `-wal` appear when `agy` starts (`-wal` 0 bytes, later 20,632) and are removed when it exits; `title` is empty in all 7 rows |
 
 **Blocks release.** Needs a person to run `agy`:
 
@@ -372,9 +375,9 @@ half-verified source by accident.
 |---|---|---|
 | Interactive session, several turns | Unknown types counted, unwrapped user text kept | Same step types and wrapper? Is `step_index` still unique? |
 | A conversation with a second chunk file | Lost beginning is refused; chunks not read (§2) | Is the main file still complete and still growing? |
-| A command that exits non-zero, and one that runs past `WaitMsBeforeAsync` | `GENERIC` stored whatever its `status`; unknown types counted | `DONE` or `ERROR`? Where does background output arrive? |
-| Byte-prefix snapshots during a live session | Whole-file replay | Are earlier bytes ever rewritten? |
-| Summaries database while `agy` runs | Copy per pass, with retry | Does `-wal` exist? When is the row written? What does `title` hold? Does the stat check ever fail twice? |
+| A command that runs past `WaitMsBeforeAsync` | `GENERIC` stored whatever its `status`; unknown types counted | Where does background output arrive? (A 9-second command was waited for: the model set `WaitMsBeforeAsync` to 10000.) |
+| Byte-prefix snapshots during an interactive session | Whole-file replay | Are earlier bytes ever rewritten? (Not in one headless run.) |
+| Summaries database during an interactive session | Copy per pass, with retry | When is the row written? Is `title` ever non-empty? Does the stat check ever fail twice? |
 | A call to clio's MCP server from `agy` | Guard on `mcp__clio__` only | What is the tool name? |
 
 If `agy` cannot call MCP servers in this setup, record that and drop the last row.
