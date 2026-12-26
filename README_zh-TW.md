@@ -1,6 +1,6 @@
 # clio
 
-在本機全文搜尋你的 Claude Code 對話歷史：你在終端機查，Claude 透過 MCP 查。它逐字引用過去的訊息並標明出自哪個 session：clio 不呼叫任何 LLM、不寫摘要，索引留在你自己的電腦上。
+在本機全文搜尋你的 Claude Code 對話歷史：你在終端機查，Claude 透過 MCP 查。查到的是對話本身的摘錄並標明出自哪個 session：clio 不呼叫任何 LLM、不寫摘要，索引留在你自己的電腦上。
 
 [English](./README.md) | 繁體中文
 
@@ -17,20 +17,22 @@ clio 也能索引 OpenAI Codex CLI（`~/.codex/sessions/`）與 Google Antigravi
 
 ## clio 和同類工具的差別
 
-幫 coding agent 記住過去 session 的工具不只一個。主要差別在你查回來的是什麼：clio 搜尋的是原始對話，所以你能核對當時到底說了什麼。
+幫 coding agent 記住過去 session 的工具不只一個。有些主要搜尋從 session 整理出來的筆記（claude-mem、engram），有些搜尋對話本身（clio、cass、claude-history）。在後者之中，clio 用關鍵字搜尋、不需下載模型，並提供 MCP 工具給 agent：`search` 的每筆結果帶 session id 與訊息編號，`read_session` 可以從那一則前後展開。
 
 | 工具 | 搜尋的對象 | 檢索方式 | 涵蓋的 agent | 查詢介面 |
 |------|------------|----------|--------------|----------|
-| **clio** | session 檔裡的訊息原文（可辨識的機密與 `<private>` 區塊會移除）；不經過 LLM | 關鍵字：SQLite FTS5，依相關性與新近程度排序；極短查詢改用子字串掃描 | Claude Code；Codex CLI 與 Antigravity CLI 為 opt-in | MCP、CLI、TUI |
-| [claude-mem](https://github.com/thedotmack/claude-mem) | 另一個 LLM agent 在旁邊邊做邊寫的觀察紀錄與 session 摘要 | 關鍵字（FTS5）加本機語意搜尋 | Claude Code、Codex、Cursor、OpenCode 等 | MCP、CLI、網頁檢視器 |
-| [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | 多種 agent 的 session 歷史，正規化後存進自己的資料庫 | 關鍵字（BM25）；安裝模型後可用本機語意搜尋 | 很多種，包含 Claude Code、Codex、Gemini CLI、Cursor | CLI、TUI、MCP |
-| [engram](https://github.com/Gentleman-Programming/engram) | agent 主動選擇儲存的記憶，而非完整逐字稿 | 關鍵字：SQLite FTS5 | Claude Code、Codex、OpenCode、Gemini CLI 與其他 MCP client | MCP、CLI、TUI、HTTP API |
+| **clio** | 對話本身的文字，解析後存進本機 SQLite 索引；不經 LLM 改寫（處理方式見表下） | 關鍵字：SQLite FTS5，依相關性與新近程度排序；極短查詢改用子字串掃描 | Claude Code；Codex CLI 與 Antigravity CLI 只要存在就自動索引，帶 `--source` 才搜尋得到 | MCP、CLI、TUI |
+| [claude-mem](https://github.com/thedotmack/claude-mem) | 另一個 LLM agent 在你的 agent 工作時同步撰寫的觀察紀錄與 session 摘要，以及你的 prompt 原文 | 關鍵字（FTS5）加本機語意搜尋 | Claude Code、Codex、Cursor、OpenCode 等 | MCP、CLI、網頁檢視器 |
+| [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | 多種 agent 的 session 歷史，解析後存進自己的本機資料庫 | 關鍵字（BM25）；安裝模型後可用本機語意搜尋 | 很多種，包含 Claude Code、Codex、Gemini CLI、Cursor | CLI、TUI、MCP |
+| [engram](https://github.com/Gentleman-Programming/engram) | agent 主動選擇儲存的記憶，而非完整逐字稿；另存的 prompt 原文可用獨立的搜尋查 | 關鍵字：SQLite FTS5 | Claude Code、Codex、OpenCode、Gemini CLI 與其他 MCP client | MCP、CLI、TUI、HTTP API |
 | [claude-history](https://github.com/raine/claude-history) | 你本機的歷史紀錄檔 | 模糊關鍵字搜尋加本機語意搜尋 | Claude Code、Codex、Pi、Oh My Pi | CLI、TUI、Claude Code skill |
 
-別人有、clio 沒有的功能：
+建索引前，clio 會遮蔽可辨識的機密、移除 `<private>` 區塊與 Claude Code 加進你訊息裡的提醒和通知區塊，超過 64 KiB 的文字會截掉中段，clio 自己的 MCP 工具呼叫與結果則不收。工具呼叫只保留一行摘要；工具呼叫、工具輸出與 thinking 預設不在搜尋範圍內，要求包含 tool output 時才會搜。
+
+其他工具有、clio 沒有的功能（舉例）：
 
 - **claude-mem**：把濃縮過的筆記自動帶進新 session、網頁檢視器、可選的雲端同步。
-- **cass**：語意搜尋、支援多很多的 agent、可跨多台電腦搜尋。
+- **cass**：語意搜尋、支援的 agent 多出許多、可跨多台電腦搜尋。
 - **engram**：由 agent 刻意記下決策，可透過 Git 或可選的雲端分享。
 - **claude-history**：語意搜尋，以及從 TUI 接續（resume）或分支（fork）對話。
 
