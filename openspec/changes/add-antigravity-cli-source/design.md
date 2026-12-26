@@ -347,11 +347,19 @@ the tool-use message, but they remain, redacted, in `raw_json`, as for Claude Co
 
 A denied command is recorded like any other. The other sources also record calls, not outcomes.
 
-Calls with clio's MCP prefix (`mcp__clio__`) are dropped. Results have no call id, so every
-`GENERIC` step up to the next `PLANNER_RESPONSE` or `USER_INPUT` is dropped with them. In a mixed
-step this loses an unrelated result, which is better than clio indexing its own output. How `agy`
-names MCP tools is **unverified**. If the prefix differs, the guard does nothing, so the gate
-checks it.
+`agy` does not give each MCP tool its own name. Every MCP call is the tool `call_mcp_tool` with
+arguments `ServerName`, `ToolName` and `Arguments` (sample `ca1373b0`, where clio was registered
+against an empty index). For any server, the tool-use message names the server and the tool and
+leaves `Arguments` out, and the `tool` target is `call_mcp_tool`.
+
+Calls whose `ServerName` is `clio` are dropped. Results have no call id, so every `GENERIC` step
+up to the next `PLANNER_RESPONSE` or `USER_INPUT` is dropped with them. In a mixed step this
+loses an unrelated result, which is better than clio indexing its own output. Two limits: the
+server name is whatever the user chose in `agy mcp add`, so clio registered under another name
+is not recognised; and before its first MCP call `agy` reads
+`~/.gemini/antigravity-cli/mcp/<server>/instructions.md` and `<tool>.json` with `read_file`,
+which are indexed like any other file read. They hold clio's tool descriptions, not search
+results.
 
 ## 9. Other platforms
 
@@ -383,6 +391,7 @@ half-verified source by accident.
 | Are earlier bytes rewritten during an interactive session? | `a98d8632` | No: 11 distinct sizes over four turns, each a prefix of the next, each ending on a full line (one conversation) |
 | A command left waiting for approval when `agy` exits | `adb32913` | `GENERIC` with `status` `CANCELED`, content `Step was canceled`; stored like any other `GENERIC` |
 | What does `title` hold? | `a98d8632`, `adb32913` | Interactive sessions get a model-written summary title, and `preview` equals it; headless sessions have an empty `title` |
+| A call to clio's MCP server from `agy` | `ca1373b0` (sixth batch) | The tool name is `call_mcp_tool`, with `ServerName`, `ToolName` and `Arguments`; the result is an ordinary `GENERIC` step |
 | Summaries database while `agy` runs | third batch | `-shm` and `-wal` appear when `agy` starts (`-wal` 0 bytes, later 20,632) and are removed when it exits; `title` is empty in all 7 rows |
 
 **Decided after the fourth batch:** background task reports are indexed, other system messages
@@ -393,9 +402,6 @@ are not (§3).
 | Sample | Until then | Question to answer |
 |---|---|---|
 | A conversation with a second chunk file | Lost beginning is refused; chunks not read (§2) | Is the main file still complete and still growing? |
-| A call to clio's MCP server from `agy` | Guard on `mcp__clio__` only | What is the tool name? |
-
-If `agy` cannot call MCP servers in this setup, record that and drop the last row.
 
 The size that triggers a second chunk is unknown, so that sample may be hard to produce. Someone
 with a long existing history, such as the reporter of issue #83, can answer most of it without

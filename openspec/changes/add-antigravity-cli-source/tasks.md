@@ -63,8 +63,9 @@ section 8.
   malformed line and over-cap line are each counted once while the other steps are indexed;
   `SYSTEM_MESSAGE` is not counted; a background task report (fixture from sample `3ea644d0`) is stored as a tool result, while the restart notice, a report with another conversation's id and a report without `finished with result:` are skipped; a repeated `step_index` keeps both texts; a trailing partial
   line is left for the next pass.
-- [ ] 4.5 Tool calls: messages, targets and the `mcp__clio__` guard. *Tests:* the four known
-  tools, an unknown tool, a missing or non-string argument, several calls in one step, a secret
+- [ ] 4.5 Tool calls: messages, targets and the guard on `call_mcp_tool` with `ServerName`
+  `clio`. *Tests:* the four known tools, a `call_mcp_tool` to another server (server and tool
+  named, `Arguments` absent from the message), an unknown tool, a missing or non-string argument, several calls in one step, a secret
   crossing the 200-byte summary cut, no file content in the message, and a clio call whose
   results are dropped up to the next model step.
 - [ ] 4.6 Tool results. *Tests:* the time lines are removed from `content` but kept in `raw_json`;

@@ -240,9 +240,22 @@ The system SHALL extract activity targets from each Antigravity tool call at ing
 `run_command` SHALL produce a `command` target from `CommandLine`; every tool call SHALL produce a `tool` target.
 The tool-use message SHALL contain the tool name and that path or command, and SHALL NOT
 contain file contents or replacement text. Values SHALL be redacted before they are truncated.
-Calls to clio's own MCP tools (`mcp__clio__*`) SHALL produce no message and no target, and
+For a `call_mcp_tool` call the tool-use message SHALL name its `ServerName` and `ToolName` and
+SHALL NOT contain its `Arguments`. A `call_mcp_tool` call whose `ServerName` is `clio` SHALL produce no message and no target, and
 `GENERIC` steps between such a call and the next `PLANNER_RESPONSE` or `USER_INPUT` step SHALL
 NOT be indexed.
+
+#### Scenario: clio's own search is not indexed
+
+- **WHEN** a step calls `call_mcp_tool` with `ServerName` `clio` and `ToolName` `search`, and
+  the next step is a `GENERIC` result
+- **THEN** neither the call nor that result SHALL be stored, and no target SHALL be recorded
+
+#### Scenario: Another MCP server
+
+- **WHEN** a step calls `call_mcp_tool` with `ServerName` `github` and `ToolName` `list_issues`
+- **THEN** the tool-use message SHALL name `github` and `list_issues`, and a `tool` target
+  `call_mcp_tool` SHALL be recorded
 
 #### Scenario: A file write
 
