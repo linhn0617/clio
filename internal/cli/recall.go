@@ -94,7 +94,7 @@ func applyTailBound(r *sessions.Recall, runes int) {
 		r.LastAssistant = nil
 		return
 	}
-	text := strings.Join(strings.Fields(r.LastAssistant.Text), " ")
+	text := strings.Join(strings.Fields(printable(r.LastAssistant.Text)), " ")
 	if text == "" {
 		r.LastAssistant = nil // nothing to show: keep the no-history silence intact
 		return

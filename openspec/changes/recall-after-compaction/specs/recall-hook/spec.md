@@ -8,8 +8,9 @@ verbatim (whitespace collapsed) from the file at `transcript_path`: the first on
 up to 8 of the latest, oldest first. Prompts queued by the user while Claude was working
 SHALL count. It SHALL NOT quote slash commands, bash-mode input, command output,
 interrupt markers, tool results, meta or injected text, subagent transcripts or messages
-relayed from agents, task notifications, or compaction summaries. Each quote SHALL pass
-through the ingest parser's redaction and stripping. A first quote longer than 700
+relayed from agents, task notifications, or compaction summaries. Each quote SHALL have terminal
+control sequences stripped and then pass through the ingest parser's redaction and
+stripping. A first quote longer than 700
 characters, or a later one longer than 300, SHALL be cut and marked `… [truncated]`.
 The section SHALL be at most 3,000 characters, SHALL fit the room the digest leaves
 under 9,500 without shrinking the digest, and SHALL say when earlier messages are left
@@ -67,7 +68,8 @@ fallback lists the same rows; a promoted orphan subagent counts). The header SHA
 timestamp (the session's end time when the message row is undated) and the
 session's id prefix. Assistant turns that are tool-use only or blank SHALL be
 skipped when locating it, and the section SHALL be omitted when no such message
-exists. A project idle longer than the activity window therefore still opens
+exists. Terminal control sequences SHALL be stripped from the excerpt, and an excerpt
+that held any SHALL be redacted again after stripping. A project idle longer than the activity window therefore still opens
 with where it left off, even when the other sections are empty. The digest SHALL then include the project's most recent sessions
 (title, date, turn count), the files it recently touched — limited to paths under
 the project root (same `/` boundary), the per-section limit applying after that
@@ -78,7 +80,7 @@ stopping as soon as it fits: drop the commands section, drop the files section,
 keep only the first recent session, cut the excerpt to 200 characters; a digest
 still too long SHALL be cut and end with `…`. It SHALL open the index read-only (no ingest, no write-lock
 contention with a running MCP server), print nothing when the project has no
-indexed history (other than the compaction quotes below), and exit 0 with empty output on any error so it can never break
+indexed history (other than the compaction quotes, a separate requirement), and exit 0 with empty output on any error so it can never break
 session startup.
 
 #### Scenario: Digest for a project with history
@@ -148,10 +150,12 @@ session startup.
 
 #### Scenario: No history is silent
 
-- **WHEN** `clio recall` runs for a project with no indexed sessions
+- **WHEN** `clio recall` runs for a project with no indexed sessions and the payload's
+  `source` is not `compact`
 - **THEN** it SHALL print nothing and exit 0
 
 #### Scenario: Errors never break startup
 
-- **WHEN** the index is missing or unreadable
+- **WHEN** the index is missing or unreadable and the payload's `source` is not
+  `compact`
 - **THEN** `clio recall` SHALL exit 0 with empty output

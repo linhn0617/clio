@@ -187,15 +187,121 @@ func TestRecallCompactCapsLength(t *testing.T) {
 	wantNone(t, section, "msg-01 ", strings.Repeat("驗", compactFirstRunes+1), strings.Repeat("x", compactLaterRunes+1))
 }
 
-// A digest already near the hook limit is left as is; the section takes only
-// what room remains.
+// A digest already near the hook limit is left whole: the section takes only
+// the room that remains, and none when too little does.
 func TestRecallCompactNeverExceedsHookLimit(t *testing.T) {
-	path := writeTranscript(t, typed(0, strings.Repeat("y", 5000)))
-	recallHistory(t)
-	long := func(tail int) string { return recallOutput(compactHook(path), "/p", "14d", 5, tail, false) }
-	if n := len([]rune(long(600))); n > recallMaxChars {
-		t.Errorf("output is %d runes, cap %d", n, recallMaxChars)
+	rows := []row{typed(0, "FIRST "+strings.Repeat("y", 900))}
+	for i := 1; i <= 8; i++ {
+		rows = append(rows, typed(i, fmt.Sprintf("msg-%d %s", i, strings.Repeat("x", 400))))
 	}
+	path := writeTranscript(t, rows...)
+	for _, c := range []struct {
+		closing int
+		section bool
+	}{{7000, true}, {9000, false}} {
+		t.Run(fmt.Sprint(c.closing), func(t *testing.T) {
+			recallHistory(t)
+			closing := strings.Repeat("z", c.closing)
+			setClosing(t, closing)
+			run := func(f func(recallHook, string, string, int, int, bool) string) string {
+				return f(compactHook(path), "/p", "14d", 5, c.closing, false)
+			}
+			digest, got := run(recallDigest), run(recallOutput)
+			if n := len([]rune(got)); n > recallMaxChars {
+				t.Errorf("output is %d runes, cap %d", n, recallMaxChars)
+			}
+			for _, w := range []string{closing, "Recent sessions", "Previous work"} {
+				if !strings.Contains(digest, w) {
+					t.Fatalf("fixture digest lost %.20q", w)
+				}
+			}
+			if !strings.HasSuffix(got, digest) {
+				t.Errorf("digest must survive byte for byte")
+			}
+			if has := strings.Contains(got, "FIRST "); has != c.section {
+				t.Errorf("section present = %v, want %v", has, c.section)
+			}
+		})
+	}
+}
+
+// setClosing replaces the earlier session's closing message in the temp index.
+func setClosing(t *testing.T, text string) {
+	t.Helper()
+	d, err := db.Open(filepath.Join(os.Getenv("XDG_DATA_HOME"), "clio", "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`UPDATE messages SET content = ? WHERE session_uuid = 'prev-0000'`, text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Made-up credentials in the shapes the redaction rules know.
+const (
+	fakeGitHubToken = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	fakeAPIKey      = "sk-abcdefghijklmnopqrstuvwxyz0123"
+)
+
+func TestRecallCompactRedactsSecrets(t *testing.T) {
+	recallHistory(t)
+	got := output(compactHook(writeTranscript(t,
+		typed(0, "deploy with "+fakeGitHubToken),
+		typed(1, []row{{"type": "text", "text": "the key is " + fakeAPIKey}}),
+		queued(2, "again "+fakeGitHubToken+" now", "human"),
+	)))
+	wantAll(t, got, "deploy with [REDACTED:", "the key is [REDACTED:", "again [REDACTED:")
+	wantNone(t, got, fakeGitHubToken, fakeAPIKey)
+}
+
+// splitToken hides a token from the redaction rules until the terminal
+// sequence inside it is stripped for printing.
+func splitToken(tok string) string { return tok[:12] + "\x1b[0m" + tok[12:] }
+
+func TestRecallCompactRedactsAfterStrippingControls(t *testing.T) {
+	recallHistory(t)
+	got := output(compactHook(writeTranscript(t,
+		typed(0, "deploy with "+splitToken(fakeGitHubToken)),
+		queued(1, "the key is "+splitToken(fakeAPIKey), "human"),
+	)))
+	wantAll(t, got, "deploy with [REDACTED:", "the key is [REDACTED:")
+	wantNone(t, got, fakeGitHubToken, fakeAPIKey)
+}
+
+// The closing excerpt comes from the index, which holds what ingest could not
+// recognise while the sequence split it.
+func TestRecallClosingRedactsAfterStrippingControls(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	projects := t.TempDir()
+	for _, dir := range []string{filepath.Join(xdg, "clio"), filepath.Join(projects, "-p")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(writeTranscript(t, typed(0, "go"), row{
+		"type": "assistant", "sessionId": "cur-11111", "cwd": "/p", "timestamp": "2026-12-01T10:01:00.000Z",
+		"message": row{"role": "assistant", "content": "done, token " + splitToken(fakeGitHubToken)},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(projects, "-p", "cur-11111.jsonl")
+	if err := os.WriteFile(src, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(filepath.Join(xdg, "clio", "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ingest.New(d, discardLogger()).IngestFile(t.Context(), src, false); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	got := recallDigest(recallHook{}, "/p", "3650d", 5, 600, false)
+	wantAll(t, got, "Last session left off", "done, token [REDACTED:")
+	wantNone(t, got, fakeGitHubToken)
 }
 
 func TestRecallCompactPointsAtIndexedMessages(t *testing.T) {

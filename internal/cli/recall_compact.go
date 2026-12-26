@@ -275,36 +275,70 @@ func parseOwnLine(line []byte) (ownLine, bool) {
 // sessions.IsPrompt already knows.
 var writtenForUser = []string{"Caveat:", "This session is being continued", "Another Claude session sent a message"}
 
-// readOwnMessage puts a line's text through the ingest parser, so it is
-// redacted and stripped of private and harness blocks exactly as indexed text
-// is, and reports whether anything the user said remains.
+// readOwnMessage reports whether anything the user said remains of a line.
+// What is shown has its terminal sequences stripped before redaction; what is
+// looked up in the index is what ingest, which strips nothing, would have stored.
 func readOwnMessage(l ownLine) (ownMessage, bool) {
-	blocks := make([]map[string]string, len(l.texts))
+	stored := promptsIn(l.ts, l.texts)
+	shown := stored
+	clean := make([]string, len(l.texts))
 	for i, t := range l.texts {
+		clean[i] = termsafe.Strip(t)
+	}
+	if !slices.Equal(clean, l.texts) {
+		shown = promptsIn(l.ts, clean)
+	}
+	m := ownMessage{text: strings.Join(shown, " ")}
+	if len(stored) > 0 {
+		m.stored = stored[0]
+	}
+	m.at, _ = time.Parse(time.RFC3339, l.ts)
+	return m, m.text != ""
+}
+
+// promptsIn puts texts through the ingest parser, so they are redacted and
+// stripped of private and harness blocks exactly as indexed text is, and keeps
+// those the user typed.
+func promptsIn(ts string, texts []string) []string {
+	var out []string
+	for _, content := range parsedContent("user", ts, texts) {
+		if sessions.IsPrompt(content) && !slices.ContainsFunc(writtenForUser, func(p string) bool { return strings.HasPrefix(content, p) }) {
+			out = append(out, content)
+		}
+	}
+	return out
+}
+
+// parsedContent is the content ingest would store for these text blocks.
+func parsedContent(role, ts string, texts []string) []string {
+	blocks := make([]map[string]string, len(texts))
+	for i, t := range texts {
 		blocks[i] = map[string]string{"type": "text", "text": t}
 	}
-	event, err := json.Marshal(map[string]any{"type": "user", "timestamp": l.ts, "message": map[string]any{"content": blocks}})
+	event, err := json.Marshal(map[string]any{"type": role, "timestamp": ts, "message": map[string]any{"content": blocks}})
 	if err != nil {
-		return ownMessage{}, false
+		return nil
 	}
 	msgs, _, err := ingest.NewParser(0).ParseLine(event)
 	if err != nil {
-		return ownMessage{}, false
+		return nil
 	}
-	var m ownMessage
-	var parts []string
-	for _, msg := range msgs {
-		if !sessions.IsPrompt(msg.Content) || slices.ContainsFunc(writtenForUser, func(p string) bool { return strings.HasPrefix(msg.Content, p) }) {
-			continue
-		}
-		if m.stored == "" {
-			m.stored = msg.Content
-		}
-		parts = append(parts, msg.Content)
+	out := make([]string, len(msgs))
+	for i, m := range msgs {
+		out[i] = m.Content
 	}
-	m.text = strings.Join(parts, " ")
-	m.at, _ = time.Parse(time.RFC3339, l.ts)
-	return m, m.text != ""
+	return out
+}
+
+// printable strips terminal sequences from indexed assistant text and redacts
+// again if that removed any: a secret split by one was not recognised at ingest.
+// Text without them is returned as it is.
+func printable(text string) string {
+	clean := termsafe.Strip(text)
+	if clean == text {
+		return text
+	}
+	return strings.Join(parsedContent("assistant", "", []string{clean}), " ")
 }
 
 // indexedSeq finds the message in the index; false when it is not there yet.

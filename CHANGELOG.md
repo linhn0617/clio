@@ -74,6 +74,8 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   whose fields have an unexpected type is skipped, logged and counted as an
   unparsed line (`clio doctor`).
   [Details and backfill](docs/USAGE.md#5-how-indexing-stays-current--索引如何保持最新).
+- `clio recall` strips terminal control sequences from the closing message before
+  redacting it once more, so a token split by one is no longer printed whole.
 - `ask` cuts a long matching message around the matched terms instead of keeping
   only its opening, so a hit excerpt shows why it matched, including when the
   budget shrinks it to the 80-rune floor and in the text view of `clio ask`. A cut
