@@ -36,21 +36,31 @@ type Result struct {
 	Source        string // the hit session's originating tool: "claude-code" | "codex" | "antigravity"
 }
 
-// terms splits a query into terms, honoring double-quoted phrases.
-func terms(q string) []string {
-	var out []string
+// orOperator, standing alone, unquoted and upper case, asks for any-term
+// matching. Lower-case "or" is too common in prose to carry that meaning.
+const orOperator = "OR"
+
+// parseQuery splits a query into terms, honoring double-quoted phrases, and
+// reports whether an OR operator was present (the operator is not a term).
+func parseQuery(q string) (terms []string, anyTerm bool) {
 	var cur strings.Builder
-	inQuote := false
+	inQuote, quoted := false, false
 	flush := func() {
 		if cur.Len() > 0 {
-			out = append(out, cur.String())
+			if t := cur.String(); t == orOperator && !quoted {
+				anyTerm = true
+			} else {
+				terms = append(terms, t)
+			}
 			cur.Reset()
 		}
+		quoted = false
 	}
 	for _, r := range q {
 		switch {
 		case r == '"':
 			inQuote = !inQuote
+			quoted = true
 		case r == ' ' && !inQuote:
 			flush()
 		default:
@@ -58,6 +68,26 @@ func terms(q string) []string {
 		}
 	}
 	flush()
+	return terms, anyTerm
+}
+
+// terms returns a query's terms, without the OR operator.
+func terms(q string) []string {
+	ts, _ := parseQuery(q)
+	return ts
+}
+
+// distinctTerms drops case-insensitive repeats, so typing a word twice neither
+// counts as two matched terms nor makes a one-word query look like two.
+func distinctTerms(ts []string) []string {
+	seen := make(map[string]bool, len(ts))
+	out := make([]string, 0, len(ts))
+	for _, t := range ts {
+		if k := strings.ToLower(t); !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
 	return out
 }
 

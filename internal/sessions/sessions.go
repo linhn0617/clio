@@ -604,7 +604,9 @@ type activityQuery struct {
 	source         string
 	excludeSession string // drop this session and its subagents
 	valueUnder     string // keep only values that are this path or beneath it
-	limit          int
+	// keep, when set, rejects values before they count against limit.
+	keep  func(string) bool
+	limit int
 }
 
 func activityByKind(ctx context.Context, database *db.DB, a activityQuery) ([]ActivityCount, error) {
@@ -642,8 +644,11 @@ func activityByKind(ctx context.Context, database *db.DB, a activityQuery) ([]Ac
 		q += srcClause
 		args = append(args, srcArgs...)
 	}
-	q += ` GROUP BY tt.value ORDER BY COUNT(*) DESC, tt.value LIMIT ?`
-	args = append(args, limit)
+	q += ` GROUP BY tt.value ORDER BY COUNT(*) DESC, tt.value`
+	if a.keep == nil {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
 
 	rows, err := database.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -651,12 +656,14 @@ func activityByKind(ctx context.Context, database *db.DB, a activityQuery) ([]Ac
 	}
 	defer rows.Close()
 	var out []ActivityCount
-	for rows.Next() {
-		var a ActivityCount
-		if err := rows.Scan(&a.Value, &a.Count); err != nil {
+	for len(out) < limit && rows.Next() {
+		var c ActivityCount
+		if err := rows.Scan(&c.Value, &c.Count); err != nil {
 			return nil, err
 		}
-		out = append(out, a)
+		if a.keep == nil || a.keep(c.Value) {
+			out = append(out, c)
+		}
 	}
 	return out, rows.Err()
 }
@@ -667,6 +674,7 @@ type TailExcerpt struct {
 	SessionUUID string
 	TS          int64
 	Text        string
+	ProjectPath string // where the session was started
 }
 
 // Recall bundles a project's recent sessions, recently touched files, and
@@ -683,9 +691,12 @@ type Recall struct {
 // GetRecall gathers a project's recent sessions plus its most-touched files and
 // most-run commands since the given time. excludeSession ("" = none) drops the
 // session being opened, and its subagents, from every section; touched files
-// are limited to paths under the project.
+// are limited to paths under the project. A subagent's work is listed as the
+// conversation that sent it, which may have been started outside the project,
+// and the excerpt is never a subagent's; temp-directory files and noise
+// commands are left out.
 func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSession string, since int64, limitSessions, limitActivity int) (Recall, error) {
-	sess, err := ListSessions(ctx, database, ListFilter{ProjectPrefix: projectPrefix, Since: since, Limit: limitSessions, ExcludeSession: excludeSession})
+	sess, err := recallSessions(ctx, database, projectPrefix, excludeSession, since, limitSessions)
 	if err != nil {
 		return Recall{}, err
 	}
@@ -693,12 +704,14 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 	// Files outside the project (scratchpads, other repos a session peeked at)
 	// say nothing about where this project left off.
 	files, err := activityByKind(ctx, database, activityQuery{kind: "file", since: since, project: projectPrefix,
-		excludeSession: excludeSession, valueUnder: projectPrefix, limit: limitActivity})
+		excludeSession: excludeSession, valueUnder: projectPrefix, limit: limitActivity,
+		keep: func(v string) bool { return !isTempPath(v, strings.TrimRight(projectPrefix, "/")) }})
 	if err != nil {
 		return Recall{}, err
 	}
 	commands, err := activityByKind(ctx, database, activityQuery{kind: "command", since: since, project: projectPrefix,
-		excludeSession: excludeSession, limit: limitActivity})
+		excludeSession: excludeSession, limit: limitActivity,
+		keep: func(v string) bool { return !noiseCommand(v, projectPrefix) }})
 	if err != nil {
 		return Recall{}, err
 	}
@@ -710,7 +723,7 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 	// size so both paths read the same number of rows.
 	newest := sess
 	if len(newest) == 0 {
-		newest, err = ListSessions(ctx, database, ListFilter{ProjectPrefix: projectPrefix, Limit: limitSessions, ExcludeSession: excludeSession})
+		newest, err = recallSessions(ctx, database, projectPrefix, excludeSession, 0, limitSessions)
 		if err != nil {
 			return Recall{}, err
 		}
@@ -725,6 +738,7 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 			newest[0].UUID).Scan(&e.SessionUUID, &e.TS, &e.Text)
 		switch {
 		case err == nil:
+			e.ProjectPath = newest[0].ProjectPath
 			if e.TS == 0 {
 				e.TS = newest[0].EndedAt // undated message row: fall back to the session's end
 			}
@@ -734,6 +748,68 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 		}
 	}
 	return r, nil
+}
+
+// recallSessions is the limit conversations that last worked in the project,
+// leaving out bare slash commands that got no reply. Each session under the project is followed up
+// to its top-level ancestor, wherever that was started; EndedAt is the latest
+// time the conversation worked here, not the ancestor's own end. A subagent
+// whose chain reaches an unindexed parent is dropped.
+// debt: only the limit*10 most recent conversations are examined; widen if
+// empty command sessions ever crowd real ones out of the digest.
+func recallSessions(ctx context.Context, database *db.DB, project, excludeSession string, since int64, limit int) ([]Session, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	where, args := pathUnderClause("project_path", project)
+	if since > 0 {
+		where += " AND ended_at >= ?"
+		args = append(args, since)
+	}
+	if excludeSession != "" {
+		where += ` AND uuid <> ? AND COALESCE(parent_session,'') <> ?`
+		args = append(args, excludeSession, excludeSession)
+	}
+	srcClause, srcArgs := db.SourceFilter("source", "")
+	args = append(args, srcArgs...)
+	// UNION, not UNION ALL: a parent cycle then terminates.
+	q := `WITH RECURSIVE up(id, parent, at) AS (
+			SELECT uuid, COALESCE(parent_session,''), COALESCE(ended_at,0) FROM sessions WHERE 1=1` + where + srcClause + `
+			UNION
+			SELECT s.uuid, COALESCE(s.parent_session,''), up.at FROM up JOIN sessions s ON s.uuid = up.parent
+		), roots(id, at) AS (
+			SELECT id, MAX(at) FROM up WHERE parent = '' AND id <> ? GROUP BY id ORDER BY 2 DESC, 1 DESC LIMIT ?
+		)
+		SELECT uuid, COALESCE(project_path,''), COALESCE(title,''), COALESCE(started_at,0), at, turn_count,
+			'', COALESCE(agent_type,''), COALESCE(source,'claude-code')
+		FROM roots JOIN sessions ON uuid = id ORDER BY at DESC, uuid DESC`
+	all, err := querySessions(ctx, database, q, append(args, excludeSession, limit*10)...)
+	if err != nil {
+		return nil, err
+	}
+	var out []Session
+	for _, s := range all {
+		title, ok, err := displayTitle(ctx, database, s.UUID, s.Title)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			// No prompt to show: work driven by the command alone still counts,
+			// a bare /clear or /model does not.
+			replied, err := hasReply(ctx, database, s.UUID)
+			if err != nil {
+				return nil, err
+			}
+			if !replied {
+				continue
+			}
+		}
+		s.Title = title
+		if out = append(out, s); len(out) == limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 // Bucket is one row of an activity summary.

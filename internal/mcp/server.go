@@ -68,12 +68,12 @@ func NewServer(database *db.DB, version string, beforeRead func(context.Context)
 	// non-open-world. Without these annotations, MCP clients default to the
 	// least-safe assumption (destructive + open-world) and surface scary tags.
 	s.AddTool(mcp.NewTool("search",
-		mcp.WithDescription("Full-text search across all past Claude Code conversations. Returns ranked snippets; tool output is excluded unless include_tool_output is true."),
+		mcp.WithDescription("Full-text search across all past Claude Code conversations. Returns ranked snippets; tool output is excluded unless include_tool_output is true. All terms must appear in one message; if none does, partial matches are returned and marked relaxed. To read around a hit, call read_session with its session_uuid as uuid and its seq as around_sequence."),
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(true),
 		mcp.WithOpenWorldHintAnnotation(false),
-		mcp.WithString("query", mcp.Required(), mcp.Description("Search terms; supports phrases in double quotes")),
+		mcp.WithString("query", mcp.Required(), mcp.Description("Search terms; supports phrases in double quotes, and uppercase OR to match any term instead of all")),
 		mcp.WithString("since", mcp.Description("Only results since this time: 7d, 12h, 30m, or YYYY-MM-DD")),
 		mcp.WithString("project", mcp.Description("Filter by project path prefix")),
 		mcp.WithString("role", mcp.Description("Filter by role"), mcp.Enum("user", "assistant")),
@@ -136,7 +136,7 @@ func NewServer(database *db.DB, version string, beforeRead func(context.Context)
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(true),
 		mcp.WithOpenWorldHintAnnotation(false),
-		mcp.WithString("uuid", mcp.Required(), mcp.Description("Session uuid or unambiguous prefix")),
+		mcp.WithString("uuid", mcp.Required(), mcp.Description("Session uuid or unambiguous prefix (session_uuid and session_id are accepted as aliases)")),
 		mcp.WithNumber("offset", mcp.Description("Message offset for pagination (mutually exclusive with last_n and around_sequence)"), mcp.DefaultNumber(0), mcp.Min(0)),
 		mcp.WithNumber("limit", mcp.Description("Max messages per page (default 50, max 200); with around_sequence the window is centred on that seq (limit/2 messages before it, the rest after, slid back to a full page near the end); with last_n the page is min(last_n, limit)"), mcp.DefaultNumber(defaultReadLimit), mcp.Min(1), mcp.Max(maxReadLimit)),
 		mcp.WithNumber("last_n", mcp.Description("Read the last N messages instead of a page from the start (at most limit; mutually exclusive with offset and around_sequence)"), mcp.Min(1), mcp.Max(maxReadLimit)),

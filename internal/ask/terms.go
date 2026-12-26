@@ -6,6 +6,8 @@ package ask
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/linhn0617/clio/internal/search"
 )
 
 // cjkGram is the CJK expansion width; it matches the FTS trigram tokenizer so an
@@ -21,8 +23,8 @@ const cjkGram = 3
 // (LIKE) tiers are capped separately so truncation never starves one — in
 // particular 2-rune CJK keywords stay reachable via the LIKE tier.
 const (
-	maxLongTerms  = 48 // trigrams -> FTS OR; well under SQLite's depth limit
-	maxShortTerms = 16 // bigrams / short -> LIKE width
+	maxLongTerms  = search.MaxLongTerms
+	maxShortTerms = search.MaxShortTerms
 	maxTerms      = maxLongTerms + maxShortTerms
 )
 

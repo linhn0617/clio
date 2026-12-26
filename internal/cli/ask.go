@@ -96,6 +96,10 @@ func newAskCmd() *cobra.Command {
 	return cmd
 }
 
+// textExcerptLen is the line length of the text view. Display only: the bundle
+// itself, and so the token budget, is the same as under --json.
+const textExcerptLen = 200
+
 // writeAnswer renders the evidence bundle as a readable, grouped digest: a
 // citation header per session, then its windowed excerpts with matched lines
 // marked. No prose answer is produced — that is the caller's to synthesize.
@@ -121,7 +125,7 @@ func writeAnswer(w io.Writer, ans ask.Answer, source string) {
 			if e.IsHit {
 				marker = "  » "
 			}
-			fmt.Fprintf(w, "%s[%s] %s\n", marker, e.Role, oneLine(e.Text, 200))
+			fmt.Fprintf(w, "%s[%s] %s\n", marker, e.Role, oneLine(e.Around(textExcerptLen), textExcerptLen+2))
 		}
 	}
 	fmt.Fprintln(w, "\nNo answer is generated; synthesize from the excerpts above, or open one with `clio show <id>`.")

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -42,7 +43,7 @@ func newSearchCmd() *cobra.Command {
 			}
 			defer database.Close()
 
-			results, err := search.Search(cmd.Context(), database, search.Options{
+			results, relaxed, capped, err := search.SearchRelaxed(cmd.Context(), database, search.Options{
 				Query:             strings.Join(args, " "),
 				Since:             sinceTS,
 				ProjectPrefix:     project,
@@ -58,19 +59,7 @@ func newSearchCmd() *cobra.Command {
 				return err
 			}
 
-			if asJSON {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(results)
-			}
-			if len(results) == 0 {
-				fmt.Fprintln(os.Stdout, "no results")
-				return nil
-			}
-			for _, r := range results {
-				fmt.Fprintln(os.Stdout, formatSearchResult(r))
-			}
-			return nil
+			return printSearchResults(os.Stdout, os.Stderr, results, relaxed, capped, asJSON)
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "", "Only results since this time (e.g. 7d, 2026-05-01)")
@@ -84,4 +73,36 @@ func newSearchCmd() *cobra.Command {
 	cmd.Flags().StringVar(&ran, "ran", "", "Only sessions that ran a command containing this substring")
 	addSourceFlag(cmd, &source)
 	return cmd
+}
+
+const relaxedNotice = "no message contains all the terms; showing partial matches"
+
+const cappedNotice = "results may be incomplete: words under 3 characters were matched only in the newest messages; add --since or --project, or use words of 3+ characters"
+
+// printSearchResults keeps --json output a bare array, as scripts expect, so
+// there the notices go to errOut.
+func printSearchResults(out, errOut io.Writer, results []search.Result, relaxed, capped, asJSON bool) error {
+	notices := out
+	if asJSON {
+		notices = errOut
+	}
+	if relaxed {
+		fmt.Fprintln(notices, relaxedNotice)
+	}
+	if capped {
+		fmt.Fprintln(notices, cappedNotice)
+	}
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(results)
+	}
+	if len(results) == 0 {
+		fmt.Fprintln(out, "no results")
+		return nil
+	}
+	for _, r := range results {
+		fmt.Fprintln(out, formatSearchResult(r))
+	}
+	return nil
 }

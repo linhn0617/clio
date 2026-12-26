@@ -19,12 +19,17 @@ import (
 // behaves identically to production.
 func newCorpusDB(t *testing.T) *db.DB {
 	t.Helper()
+	return openCorpusDB(t, "sessions.jsonl")
+}
+
+func openCorpusDB(t *testing.T, corpus string) *db.DB {
+	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "eval.sqlite"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { d.Close() })
-	if err := loadCorpus(d); err != nil {
+	if err := loadCorpus(d, corpus); err != nil {
 		t.Fatalf("load corpus: %v", err)
 	}
 	return d
@@ -169,13 +174,23 @@ func TestSearchRegression(t *testing.T) {
 // "invariant-driven overage is not a failure" scenarios). This is Ask-only —
 // it never exercises search.Search directly.
 func TestAskRegression(t *testing.T) {
-	d := newCorpusDB(t)
-	qf, err := loadQueryFile("ask_queries.json")
+	runAskCases(t, newCorpusDB(t), "ask_queries.json")
+}
+
+// TestAskLongMessageRegression covers hits far past the excerpt cap. It has its
+// own corpus so the long messages cannot shift the other cases' ranking.
+func TestAskLongMessageRegression(t *testing.T) {
+	runAskCases(t, openCorpusDB(t, "long_sessions.jsonl"), "ask_long_queries.json")
+}
+
+func runAskCases(t *testing.T, d *db.DB, queries string) {
+	t.Helper()
+	qf, err := loadQueryFile(queries)
 	if err != nil {
-		t.Fatalf("load ask_queries.json: %v", err)
+		t.Fatalf("load %s: %v", queries, err)
 	}
 	if len(qf.Queries) == 0 {
-		t.Fatal("ask_queries.json has no queries")
+		t.Fatalf("%s has no queries", queries)
 	}
 
 	// Suite budget is ask's package default (2000): comfortably above the

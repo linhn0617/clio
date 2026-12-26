@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -14,7 +15,8 @@ import (
 // recency-boosted hit ranked just outside the top-N by bm25 still survives re-ranking.
 const overscan = 12
 
-// Search runs a query and returns ranked results.
+// Search runs a query and returns ranked results. A message must contain every
+// term, unless the query uses OR, in which case any term qualifies.
 func Search(ctx context.Context, database *db.DB, opt Options) ([]Result, error) {
 	if strings.TrimSpace(opt.Query) == "" {
 		return nil, fmt.Errorf("empty query")
@@ -23,12 +25,16 @@ func Search(ctx context.Context, database *db.DB, opt Options) ([]Result, error)
 		opt.Limit = 20
 	}
 
-	ts := terms(opt.Query)
+	ts, anyTerm := parseQuery(opt.Query)
 	if len(ts) == 0 {
 		// Non-empty input that parses to zero terms (e.g. only quote characters)
 		// has nothing searchable; return an empty set rather than building
 		// malformed SQL with no content predicate.
 		return nil, nil
+	}
+	if anyTerm {
+		results, _, err := searchAny(ctx, database, opt, ts)
+		return results, err
 	}
 	long, short := partitionTerms(ts)
 
@@ -72,6 +78,36 @@ func Search(ctx context.Context, database *db.DB, opt Options) ([]Result, error)
 		results = results[:opt.Limit]
 	}
 	return results, nil
+}
+
+// SearchRelaxed is Search with a fallback: when a query of two or more terms
+// matches nothing, it is retried matching any term, and relaxed reports that the
+// returned results are such partial matches. capped reports that an any-term scan
+// (the fallback, or an OR query) left older messages unread for short terms, even
+// when it found nothing. Callers that set either must say so.
+func SearchRelaxed(ctx context.Context, database *db.DB, opt Options) (results []Result, relaxed, capped bool, err error) {
+	if opt.Limit <= 0 {
+		opt.Limit = 20
+	}
+	ts, anyTerm := parseQuery(opt.Query)
+	if anyTerm && len(ts) > 0 {
+		results, capped, err = searchAny(ctx, database, opt, ts)
+		return results, false, capped, err
+	}
+	results, err = Search(ctx, database, opt)
+	if err != nil || len(results) > 0 || len(distinctTerms(ts)) < 2 {
+		return results, false, false, err
+	}
+	results, capped, err = fallbackSearch(ctx, database, opt, ts)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, false, false, err
+		}
+		// The strict answer (nothing) is still correct, so keep it.
+		slog.Warn("search: any-term fallback failed; returning no results", "err", err)
+		return nil, false, false, nil
+	}
+	return results, len(results) > 0, capped, nil
 }
 
 func roleFilter(opt Options) (string, []any) {

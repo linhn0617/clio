@@ -18,12 +18,52 @@ No reindex is needed after upgrading, and there is no new migration.
   Default commands still show Claude Code only, but the history is indexed the next
   time clio indexes once that directory exists, whether or not `--source` is passed. Tested on macOS with `agy` 1.6.4;
   [known limits](docs/USAGE.md#antigravity-cli-agy).
+- `search` accepts an uppercase `OR` between terms to match any of them instead of
+  all (`clio search "lease OR flock"`). A lowercase or quoted `or` is still a word.
+- MCP `search` results carry `seq`, which `read_session` takes as `around_sequence`.
+- MCP `read_session` accepts `session_uuid` and `session_id` as aliases of `uuid`,
+  the names `search` and `ask` use for the same value.
 
 ### Changed
 
 - A `.jsonl` under `~/.codex/sessions` that is not a rollout is no longer indexed
   as an empty Claude Code session; `clio doctor` counts it, and any row an earlier
   version stored for it, as ignored.
+- When no message contains every term of a multi-word query, `clio search` and the
+  MCP `search` tool return partial matches, those matching more terms first, and
+  say so (`relaxed` and `note` in MCP; a line of output in the CLI, on stderr with
+  `--json`). A query that already had results is unchanged. The TUI does not fall
+  back yet. The fallback and `OR` queries are bounded so they stay fast on a large
+  index: they keep at most 48 long and 16 short terms, rank a bounded set of
+  candidates (1,000, more for a larger `--limit`, never above 15,000), and look up terms of one or two characters in the 5,000 newest (by
+  timestamp) messages passing the filters only; when older ones were left unread,
+  the results say they may be incomplete (`note` in MCP; a line of output in the
+  CLI, on stderr with `--json`; not in the TUI). If the fallback query fails, the
+  empty strict result is returned and a warning is logged.
+- `clio recall` no longer lists subagent sessions or quotes a subagent as "Last
+  session left off". Work a subagent did in the project is listed as the
+  conversation that sent it, at its latest time there, marked `started in <path>`
+  when that conversation was opened outside the project (`clio list` and
+  `list_sessions` are unchanged). "Recently run commands" drops a command line
+  when every part of it is a wait or status check (`sleep`, `uptime`, `date`,
+  `true`, `wait`), a `cd`/`ls`/`pwd`/`cat`/`echo` that writes no file, or work on
+  files under `/tmp`, `/private/tmp`, `/var/folders` or a `scratchpad` directory
+  (sending output there does not count), so `go test ./... > /tmp/out; tail
+  /tmp/out` and `sleep 5 && make deploy` are kept; "Recently touched files" drops
+  paths in those places.
+- A session that opened with a slash command is shown in `recall` and
+  `file-history` by its first real prompt, or else by the first command given
+  arguments (with them), or else the command name; `recall` omits one only when it has neither a prompt nor any reply.
+- `file-history --hook` injects each file's history once per conversation (each
+  subagent counts separately), remembered in `hook-seen/` in clio's data directory
+  and expired after 7 days.
+
+### Fixed
+
+- `ask` cuts a long matching message around the matched terms instead of keeping
+  only its opening, so a hit excerpt shows why it matched, including when the
+  budget shrinks it to the 80-rune floor and in the text view of `clio ask`. A cut
+  side is marked with `…`; context excerpts are still taken from the start.
 
 ## [0.24.0] - 2026-11-07
 

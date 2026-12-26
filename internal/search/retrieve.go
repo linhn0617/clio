@@ -178,12 +178,7 @@ func anyMatchQuery(ctx context.Context, database *db.DB, opt Options, long []str
 // adjustedScore's bm25 flip (more matches -> more negative -> higher relevance).
 func anyLikeQuery(ctx context.Context, database *db.DB, opt Options, short []string) (*sql.Rows, error) {
 	filt, fargs := commonFilters(opt)
-	conds := make([]string, 0, len(short))
-	var pat []any
-	for _, t := range short {
-		conds = append(conds, `(m.content LIKE ? ESCAPE '\')`)
-		pat = append(pat, "%"+db.EscapeLike(t)+"%")
-	}
+	conds, pat := likeConds(short)
 	matchCount := strings.Join(conds, " + ")
 	orClause := strings.Join(conds, " OR ")
 	// The OR predicate is in the inner WHERE so SQLite discards non-matching rows
