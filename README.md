@@ -1,6 +1,6 @@
 # clio
 
-Local full-text search over your Claude Code conversation history, for you in the terminal and for Claude over MCP. Results are excerpts from the conversations themselves, with the session they came from: clio calls no LLM, writes no summaries, and keeps its index on your machine.
+Local full-text search over your Claude Code conversation history, for you in the terminal and for Claude over MCP. Results are excerpts from the conversations themselves, with the session they came from. clio calls no LLM and keeps its index on your machine. See [how it compares with similar tools](#how-clio-compares-with-similar-tools).
 
 English | [繁體中文](./README_zh-TW.md)
 
@@ -15,29 +15,6 @@ It can also index OpenAI Codex CLI (`~/.codex/sessions/`) and Google Antigravity
 
 📖 **Full usage guide (bilingual):** [docs/USAGE.md](./docs/USAGE.md)
 
-## How clio differs from similar tools
-
-Several tools help a coding agent remember past sessions. Some mainly search notes written from your sessions (claude-mem, engram). Others search the conversations themselves (clio, cass, claude-history). Within the second group, clio uses keyword search with no model to download, and gives the agent MCP tools whose `search` hits carry a session id and a message number that `read_session` can open around.
-
-| Tool | What a search looks through | Search method | Agents covered | Ways to query |
-|------|-----------------------------|---------------|----------------|---------------|
-| **clio** | The conversation text itself, parsed into a local SQLite index; no LLM rewrites it (edits listed below) | Keywords: SQLite FTS5, ranked by relevance and recency; substring scan for very short queries | Claude Code; Codex CLI and Antigravity CLI are indexed automatically when present, searched with `--source` | MCP, CLI, TUI |
-| [claude-mem](https://github.com/thedotmack/claude-mem) | Observations and session summaries that a second LLM agent writes while yours works, plus your original prompts | Keywords (FTS5) plus local semantic search | Claude Code, Codex, Cursor, OpenCode and others | MCP, CLI, web viewer |
-| [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | Session history from many agents, parsed into its own local archive | Keywords (BM25); local semantic search once a model is installed | Many, including Claude Code, Codex, Gemini CLI and Cursor | CLI, TUI, MCP |
-| [engram](https://github.com/Gentleman-Programming/engram) | Memories the agent chooses to save, not full transcripts; stored prompts have their own search | Keywords: SQLite FTS5 | Claude Code, Codex, OpenCode, Gemini CLI and other MCP clients | MCP, CLI, TUI, HTTP API |
-| [claude-history](https://github.com/raine/claude-history) | Your local history files | Fuzzy keyword search plus local semantic search | Claude Code, Codex, Pi, Oh My Pi | CLI, TUI, Claude Code skill |
-
-Before indexing text, clio masks recognized secrets, drops `<private>` blocks and the reminder and notification blocks Claude Code adds to your messages, and cuts the middle out of any text over 64 KiB. It also skips its own MCP tool calls and their results. A tool call is kept as a one-line summary; tool calls, tool output and thinking are left out of search unless you ask for tool output.
-
-Some things the others offer that clio does not:
-
-- **claude-mem**: condensed notes carried into new sessions automatically, a web viewer, and optional cloud sync.
-- **cass**: semantic search, many more agents, and search across several machines.
-- **engram**: decisions the agent records on purpose, shareable through Git or an optional cloud.
-- **claude-history**: semantic search, and resuming or forking a conversation from its TUI.
-
-clio has no semantic search: a query has to share words with what was written. Entries about other projects come from their READMEs and docs as of December 2026; check there for current behaviour.
-
 ## Why not just `grep`?
 
 You *could* `grep ~/.claude/projects/*.jsonl` — but that's exactly what clio is built to do well:
@@ -46,6 +23,39 @@ You *could* `grep ~/.claude/projects/*.jsonl` — but that's exactly what clio i
 - **Ranked by relevance.** Most queries are ordered by relevance (BM25) and recency, so the conversation you meant rises to the top — instead of every line that merely contains the word, in file order. (Very short queries — 1–2 characters, e.g. some CJK words — fall back to a recency-ordered substring scan.)
 - **Signal, not noise.** Tool output (file dumps, command logs) is excluded by default and snippets are trimmed, so you — and Claude's context window — get the relevant lines, not megabytes of JSONL.
 - **The right session, exactly.** Sessions resolve by id or unambiguous prefix, so you open the one you meant — not whichever file happened to contain the string.
+
+## How clio compares with similar tools
+
+Several tools let you and your coding agent look back at past sessions. claude-mem and engram mainly search notes written from those sessions. clio, cass and claude-history search the conversations themselves, and they have a lot in common: each does keyword search on your machine without downloading a model, and each lets an agent search and then open the messages around a hit.
+
+Within that second group, one difference is something clio lacks: cass and claude-history also offer semantic search, and clio does not. They also differ in how an agent reaches them. clio has an MCP server that `clio install-mcp` registers with Claude Code. cass has a CLI and an MCP server (`cass serve --stdio --mcp`). claude-history has a skill that runs its CLI.
+
+| Tool | What it searches | How | Agents covered | Interfaces |
+|------|------------------|-----|----------------|------------|
+| **clio** | Conversation text; tool calls, tool output and thinking on request | Keywords | Claude Code; Codex CLI and Antigravity CLI with `--source` | MCP, CLI, TUI |
+| [claude-mem](https://github.com/thedotmack/claude-mem) | Observations and session summaries written by a second LLM agent, plus your prompts; raw tool data if enabled | Keywords and semantic | Claude Code, Codex, Cursor, OpenCode and others | MCP, CLI, web viewer |
+| [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | Session history from many agents | Keywords; semantic once a model is installed | Many, including Claude Code, Codex, Gemini CLI and Cursor | CLI, TUI, MCP |
+| [engram](https://github.com/Gentleman-Programming/engram) | Memories your agent saves, plus learnings captured from subagent reports; saved prompts through a separate search | Keywords | Claude Code, Codex, OpenCode, Gemini CLI and other MCP clients | MCP, CLI, TUI, HTTP API |
+| [claude-history](https://github.com/raine/claude-history) | User and assistant messages and tool results | Keywords and semantic | Claude Code, Codex, Pi, Oh My Pi | CLI, TUI, skill |
+
+clio does not index a Claude Code session file byte for byte. Before text goes into the search index, clio:
+
+- masks the secrets it recognizes and drops `<private>` blocks;
+- drops four kinds of block that Claude Code writes into user messages: `<system-reminder>`, `<task-notification>`, `<local-command-caveat>`, and `<agent-message>`, which carries a message relayed from another agent;
+- cuts the middle out of any text over 64 KiB, and skips any line of the session file over 16 MiB;
+- keeps only the tool name and at most the start of one argument for each tool call (such as the first line of the command, or the file path; up to 200 bytes);
+- leaves out calls to its own MCP tools and their results.
+
+Tool calls, tool output and thinking are indexed but not searched by default; pass `--include-tool-output` (CLI) or `include_tool_output` (MCP) to include them.
+
+Some things the others offer that clio does not:
+
+- **claude-mem**: notes condensed by an LLM and loaded into new sessions, semantic search, a web viewer, and optional cloud sync.
+- **cass**: semantic search, many more agents, and search across several machines.
+- **engram**: decisions the agent records on purpose, shareable through Git or an optional cloud.
+- **claude-history**: semantic search, and resuming or forking a conversation from its TUI.
+
+Without semantic search, a clio query has to share wording with what was written. Entries about other projects come from their READMEs and docs as of December 2026; check there for current behaviour.
 
 ## Getting started
 
