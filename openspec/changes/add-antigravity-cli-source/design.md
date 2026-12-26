@@ -42,8 +42,8 @@ first batch is `3aa3a3ef` and `e18d3964`; the second is `a3cc19a0`, `a70993e1` a
 
 **Not observed.** Nothing below may be assumed in code:
 
-- what happens to the main file once a conversation gets a second chunk file (§2), and at what
-  size or step count that happens;
+- whether the main file is ever shortened, for example if `agy` compacts a very long
+  conversation (seen only up to three chunks, about 280 KB; §2);
 - whether earlier bytes are ever rewritten outside that one `--continue` (§4);
 - interactive mode, a command that exits non-zero, a command that continues in the background,
   subagents, image attachments, MCP tool names;
@@ -109,21 +109,21 @@ the root, `<conversation_id>`, `.system_generated` and `logs`; `steps` and `chun
 Sources that do not answer are watched as today. The 60-second full walk still covers missed
 events.
 
-**Chunks: is the main file always complete?** With one chunk it is identical to the main file. The
-directory layout suggests that a long conversation gets `00000001.jsonl`. The main file could
-then stay complete, lose its beginning, or stop growing. This **blocks release**, because the last
-two fail badly: replay would delete indexed steps, or new steps would be missing with no sign of
-it. Until it is answered:
+**Chunks are byte slices of the main file, and the main file stays complete** (sample `04458ac0`,
+seventh batch). Each chunk file is exactly 102,400 bytes, the last one holds the remainder, and
+the cut does not fall on a line boundary: the first chunk ends in the middle of a JSON line. The
+chunks joined in name order are byte-identical to the main file, at 141,172 bytes (two chunks)
+and again after a `--continue` at 282,634 bytes (three chunks), and the first 141,172 bytes did
+not change. `transcript.jsonl` follows the same rule. Earlier samples had one chunk only because
+they were under 100 KiB.
 
-- **Lost beginning:** if the first line's `step_index` is above 0 and clio already holds messages
-  for the session, `ParseFile` returns an error. Nothing is committed, the old rows stay, and
-  `doctor` keeps reporting the file. If clio holds nothing yet, it indexes what is there and logs
-  a warning.
-- **Stopped growing:** clio cannot detect this, because an unchanged file is never opened. That is
-  the main reason for blocking rather than documenting.
-- **Chunk files are deliberately not read.** Reading them would commit to a rollover format
-  nobody has seen. If the main file turns out to be incomplete, the source has several files per
-  session, which the adapter interface does not support, and this design must be revised.
+- **Chunk files are not read.** A single chunk is not valid JSONL, and the main file has
+  everything.
+- **Lost beginning is still refused**, as a guard for what was not observed (a conversation far
+  larger than 280 KB, or one that `agy` compacts): if the first line's `step_index` is above 0
+  and clio already holds messages for the session, `ParseFile` returns an error. Nothing is
+  committed, the old rows stay, and `doctor` keeps reporting the file. If clio holds nothing
+  yet, it indexes what is there and logs a warning.
 
 ## 3. Step mapping
 
@@ -210,8 +210,9 @@ measured. The failure mode of incremental is stale text that nothing reports. Th
 exists and is tested (`wholefilereplay_test.go`).
 
 The byte-prefix check on `5a7b4999` does not change this. It supports append-only for one
-headless `--continue`, compared before and after. It says nothing about rewrites during a turn,
-editing or cancelling a turn, or a second chunk file. The usage and MCP rows above would favour
+headless `--continue`, compared before and after. Later batches add: live copies during a headless run and during a four-turn
+interactive session, and across a second and third chunk file, were each a byte prefix of the
+next. Editing a turn, other `agy` versions and compaction were not sampled. The usage and MCP rows above would favour
 replay even if append-only were certain.
 
 The cost is real. The watcher batches events every 500 ms, so an active long conversation is
@@ -392,25 +393,19 @@ half-verified source by accident.
 | A command left waiting for approval when `agy` exits | `adb32913` | `GENERIC` with `status` `CANCELED`, content `Step was canceled`; stored like any other `GENERIC` |
 | What does `title` hold? | `a98d8632`, `adb32913` | Interactive sessions get a model-written summary title, and `preview` equals it; headless sessions have an empty `title` |
 | A call to clio's MCP server from `agy` | `ca1373b0` (sixth batch) | The tool name is `call_mcp_tool`, with `ServerName`, `ToolName` and `Arguments`; the result is an ordinary `GENERIC` step |
+| A conversation with a second chunk file | `04458ac0` (seventh batch) | Chunks are 102,400-byte slices; joined, they equal the main file, which stays complete and keeps growing (up to three chunks) |
 | Summaries database while `agy` runs | third batch | `-shm` and `-wal` appear when `agy` starts (`-wal` 0 bytes, later 20,632) and are removed when it exits; `title` is empty in all 7 rows |
 
 **Decided after the fourth batch:** background task reports are indexed, other system messages
 are not (§3).
 
-**Blocks release.** Needs a person to run `agy`:
-
-| Sample | Until then | Question to answer |
-|---|---|---|
-| A conversation with a second chunk file | Lost beginning is refused; chunks not read (§2) | Is the main file still complete and still growing? |
-
-The size that triggers a second chunk is unknown, so that sample may be hard to produce. Someone
-with a long existing history, such as the reporter of issue #83, can answer most of it without
-sharing content: file names and sizes under `logs/`, plus the first and last `step_index` of each
-file. If no such conversation can be found, shipping with the risk stated in the docs is the
-maintainer's decision, not the implementer's.
+**Blocks release:** nothing is left on this list. Every sample the first version of this gate
+asked for has been taken, all on `agy` 1.6.4, macOS arm64, by one person on one day. The
+fixtures in `tasks.md` §1 are built from them.
 
 **Does not block release**, but is listed as a known limit in the docs: subagent conversations
-(indexed flat, no parent link), image attachments, other `agy` versions, Windows and Linux.
+(indexed flat, no parent link), image attachments, conversations beyond three chunks or after a
+compaction, other `agy` versions, Windows and Linux.
 
 A sample that contradicts this design changes the specs in this change first, then the code.
 

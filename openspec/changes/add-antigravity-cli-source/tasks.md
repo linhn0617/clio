@@ -126,25 +126,26 @@ section 8.
 ## 8. SHIP GATE: real samples
 
 **The source is not registered, released, announced as supported, or this change archived, until
-8.1–8.9 are done.** The open ones need a person to run `agy`. Work on copies, record the `agy`
-version, and add a cleaned fixture (rules of 1.1) for each new shape.
+8.1–8.9 are done.** 8.1–8.8 were taken on `agy` 1.6.4, macOS arm64, on 2026-12-26; 8.9 needs the
+parser. Add a cleaned fixture (rules of 1.1) for each shape.
 
-- [ ] 8.1 Interactive session with several turns, including a cancelled or edited turn if possible.
+- [x] 8.1 Interactive session with several turns: `a98d8632` (four turns, TUI). Same shapes as
+  headless. A command cancelled while waiting for approval: `adb32913` (`GENERIC`, `CANCELED`).
+  An edited turn was not sampled.
 - [x] 8.2a A `run_command` that succeeds: `a3cc19a0` (`design.md` §10).
-- [ ] 8.2b A `run_command` that exits non-zero, and one that runs past `WaitMsBeforeAsync` and
-  finishes in the background.
+- [x] 8.2b A `run_command` that exits non-zero: `cc77c385` (`DONE`, `exit_code` 1). One that runs
+  past `WaitMsBeforeAsync`: `3ea644d0` (`RUNNING`, output later in a `SYSTEM_MESSAGE`).
 - [x] 8.3 A long tool result: `a70993e1`. Shortened by `agy`, marked only in the text.
 - [x] 8.4 One model step with several tool calls: `5a7b4999`. Results follow in call order.
 - [x] 8.5a A `--continue` compared before and after: `5a7b4999`. The old file is a byte prefix.
-- [ ] 8.5b Append-only check: copy a live transcript repeatedly during 8.1 and confirm that each
-  copy is a byte prefix of the next. Record the result in `design.md` §4 either way.
-- [ ] 8.6 Summaries database: list its directory while `agy` runs and after it exits; note when
-  the row appears relative to the last step, and any non-empty `title`.
-- [ ] 8.7 The tool name `agy` uses for an MCP call to clio, or a note that it cannot make one.
-- [ ] 8.8 A conversation long enough for `logs/chunks/transcript_full/00000001.jsonl`: compare the
-  main file with the chunks, and check that it still starts at step 0 and still grows. File names,
-  sizes and first/last `step_index` are enough. If the main file is not complete, stop and revise
-  `design.md` §2.
+- [x] 8.5b Append-only check on live transcripts: `24c1c2dc` (headless, 66 copies) and `a98d8632`
+  (interactive, 11 sizes). Every copy is a byte prefix of the next and ends on a full line.
+- [x] 8.6 Summaries database: `-shm` and `-wal` exist only while `agy` runs. `title` is empty for
+  headless sessions and a model-written summary for interactive ones. When the row appears
+  relative to the last step was not measured; the retry of 6.5 covers a late row.
+- [x] 8.7 MCP calls are `call_mcp_tool` with `ServerName`, `ToolName`, `Arguments`: `ca1373b0`.
+- [x] 8.8 A conversation with three chunk files: `04458ac0`. Chunks are 102,400-byte slices; joined,
+  they equal the main file, which starts at step 0 and keeps growing.
 - [ ] 8.9 Compare 8.1–8.8 with the specs, correct specs and code where they differ, and confirm
   that all samples give zero unexplained unparsed lines.
 - [ ] 8.10 (does not block) A subagent conversation, an image attachment, another `agy` version,
