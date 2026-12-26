@@ -108,7 +108,7 @@ func TestAskBudgetTopGroupHitsSurviveTinyBudget(t *testing.T) {
 	if len(full.Groups) != 1 || len(full.Groups[0].Excerpts) != 3 {
 		t.Fatalf("setup: want 1 group of 3 hit excerpts at a generous budget, got %+v", full.Groups)
 	}
-	wantFloor := floorTopGroupHits(full.Groups[0])
+	wantFloor := floorTopGroupHits(full.Groups[0], extractTerms("資料庫遷移"))
 	wantTokens := estimateGroupTokens(wantFloor)
 	if wantTokens <= minMaxTokens {
 		t.Fatalf("setup: floor-truncated top group (%d tokens) must exceed minMaxTokens (%d) to exercise the invariant",

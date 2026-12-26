@@ -57,12 +57,12 @@ func TestFloorTopGroupHitsKeepsOnlyHitsTruncatedToFloor(t *testing.T) {
 		SessionUUID: "s1",
 		Title:       "t",
 		Excerpts: []Excerpt{
-			{Seq: 0, Text: long, IsHit: true},
+			{Seq: 0, content: long, IsHit: true},
 			{Seq: 1, Text: "not a hit", IsHit: false},
-			{Seq: 2, Text: "short hit", IsHit: true},
+			{Seq: 2, content: "short hit", IsHit: true},
 		},
 	}
-	got := floorTopGroupHits(eg)
+	got := floorTopGroupHits(eg, nil)
 	if got.SessionUUID != "s1" || got.Title != "t" {
 		t.Fatalf("citation metadata not preserved: %+v", got)
 	}
