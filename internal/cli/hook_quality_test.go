@@ -86,6 +86,7 @@ func TestRecallOmitsSubagents(t *testing.T) {
 	h.session("agent-child", "/p", "parent-00", "Child task", now-10)
 	h.session("agent-orphan", "/p", "never-indexed", "Orphan task", now-20)
 	h.session("main-0000", "/p", "", "Main work", now-100)
+	h.message("parent-00", "assistant", "parent closing", "{}")
 	h.message("agent-child", "assistant", "child closing", "{}")
 	h.message("agent-orphan", "assistant", "orphan closing", "{}")
 	h.message("main-0000", "assistant", "main closing", "{}")
@@ -96,7 +97,8 @@ func TestRecallOmitsSubagents(t *testing.T) {
 			t.Errorf("subagent text %q in digest\n%s", bad, got)
 		}
 	}
-	for _, want := range []string{"Main work", "main closing"} {
+	// The subagent's work is listed as its parent conversation.
+	for _, want := range []string{"Parent outside (2 turns, started in /home)", "parent closing", "Main work (2 turns)\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest missing %q\n%s", want, got)
 		}
@@ -336,6 +338,101 @@ func BenchmarkFileHistoryHookRead(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		if fileHistoryHook(hookReadPayload("/p/a.go", fmt.Sprint("s", i), ""), h.path, 10) == "" {
 			b.Fatal("silent")
+		}
+	}
+}
+
+// Work done by subagents is listed as the conversation that sent them, placed
+// by when it last worked in this project.
+func TestRecallListsParentConversation(t *testing.T) {
+	h := newRecallDB(t)
+	now := time.Now().Unix()
+	// The parent moved on elsewhere after its work here.
+	h.session("boss-0000", "/home", "", "/clear", now)
+	h.message("boss-0000", "user", clearWrapper, "{}")
+	h.message("boss-0000", "user", "coordinate the fix", "{}")
+	h.message("boss-0000", "assistant", "boss closing", "{}")
+	h.session("agent-one", "/p", "boss-0000", "Task one", now-500)
+	h.session("agent-two", "/p/sub", "boss-0000", "Task two", now-200)
+	h.message("agent-two", "assistant", "two closing", "{}")
+	h.session("newer-000", "/p", "", "Newer work", now-100)
+	h.session("older-000", "/p", "", "Older work", now-300)
+	// A grandchild leads to the top ancestor, through parents outside the project.
+	h.session("grand-000", "/home", "", "Grand boss", now)
+	h.session("agent-mid", "/elsewhere", "grand-000", "Mid task", now-50)
+	h.session("agent-leaf", "/p", "agent-mid", "Leaf task", now-400)
+	h.session("agent-lost", "/p", "never-indexed", "Lost task", now)
+
+	got := recallDigest(recallHook{}, "/p", "14d", 5, 600, false)
+	var at []int
+	for _, row := range []string{"Newer work (2 turns)\n", "coordinate the fix (2 turns, started in /home)", "Older work", "Grand boss (2 turns, started in /home)"} {
+		at = append(at, strings.LastIndex(got, row))
+	}
+	if !(at[0] >= 0 && at[0] < at[1] && at[1] < at[2] && at[2] < at[3]) {
+		t.Errorf("rows missing or misordered %v\n%s", at, got)
+	}
+	if n := strings.Count(got, "coordinate the fix"); n != 1 {
+		t.Errorf("parent listed %d times\n%s", n, got)
+	}
+	if !strings.Contains(got, formatTS(now-200)+"  coordinate the fix") {
+		t.Errorf("parent must carry its latest time in this project\n%s", got)
+	}
+	for _, bad := range []string{"Task ", "two closing", "Mid task", "Leaf task", "Lost task"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("subagent text %q\n%s", bad, got)
+		}
+	}
+
+	// With the parent conversation newest, its own last words lead, marked.
+	h.exec(`DELETE FROM sessions WHERE uuid = 'newer-000'`)
+	got = recallDigest(recallHook{}, "/p", "14d", 5, 600, false)
+	if !strings.Contains(got, ", boss-000, started in /home):\n  boss closing") {
+		t.Errorf("excerpt must be the parent's, marked\n%s", got)
+	}
+
+	// The conversation being opened never lists itself through its subagents.
+	got = recallDigest(recallHook{SessionID: "boss-0000"}, "/p", "14d", 5, 600, false)
+	if strings.Contains(got, "coordinate the fix") || strings.Contains(got, "boss closing") {
+		t.Errorf("current conversation listed\n%s", got)
+	}
+
+	listed, err := sessions.ListSessions(context.Background(), h.d, sessions.ListFilter{ProjectPrefix: "/p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, s := range listed {
+		ids = append(ids, s.UUID)
+	}
+	if want := "agent-lost,agent-two,older-000,agent-leaf,agent-one"; strings.Join(ids, ",") != want {
+		t.Errorf("list changed: %v", ids)
+	}
+}
+
+// Many sessions, most subagent work under parents outside the project.
+func BenchmarkRecallDigest(b *testing.B) {
+	xdg := b.TempDir()
+	b.Setenv("XDG_DATA_HOME", xdg)
+	if err := os.MkdirAll(filepath.Join(xdg, "clio"), 0o700); err != nil {
+		b.Fatal(err)
+	}
+	h := newHookDB(b, filepath.Join(xdg, "clio", "db.sqlite"))
+	now := time.Now().Unix()
+	h.exec(`BEGIN`)
+	for i := 0; i < 300; i++ {
+		boss := fmt.Sprintf("boss-%04d", i)
+		h.session(boss, "/home", "", "Boss", now-int64(i))
+		h.message(boss, "assistant", "closing", "{}")
+		for j := 0; j < 8; j++ {
+			h.session(fmt.Sprintf("agent-%04d-%d", i, j), "/p", boss, "Task", now-int64(i))
+		}
+		h.session(fmt.Sprintf("main-%04d", i), "/p", "", "Main", now-int64(i)-1)
+	}
+	h.exec(`COMMIT`)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if recallDigest(recallHook{}, "/p", "14d", 5, 600, false) == "" {
+			b.Fatal("empty")
 		}
 	}
 }

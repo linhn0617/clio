@@ -232,12 +232,12 @@ func renderRecall(project string, r sessions.Recall) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "clio — recent activity in %s\n", termsafe.Strip(project))
 	if e := r.LastAssistant; e != nil && e.Text != "" {
-		fmt.Fprintf(&b, "Last session left off (%s, %s):\n  %s\n", formatTS(e.TS), shortID(e.SessionUUID), termsafe.Strip(e.Text))
+		fmt.Fprintf(&b, "Last session left off (%s, %s%s):\n  %s\n", formatTS(e.TS), shortID(e.SessionUUID), startedIn(project, e.ProjectPath), termsafe.Strip(e.Text))
 	}
 	if len(r.Sessions) > 0 {
 		b.WriteString("Recent sessions:\n")
 		for _, s := range r.Sessions {
-			fmt.Fprintf(&b, "  - %s  %s (%d turns)\n", formatTS(s.EndedAt), oneLine(s.Title, 70), s.TurnCount)
+			fmt.Fprintf(&b, "  - %s  %s (%d turns%s)\n", formatTS(s.EndedAt), oneLine(s.Title, 70), s.TurnCount, startedIn(project, s.ProjectPath))
 		}
 	}
 	if len(r.Files) > 0 {
@@ -254,4 +254,14 @@ func renderRecall(project string, r sessions.Recall) string {
 	}
 	b.WriteString("(Search older history with the clio MCP tools or `clio search`.)\n")
 	return b.String()
+}
+
+// startedIn marks a conversation that was started outside project (its words
+// may be about something else), or "" for one started inside or nowhere known.
+func startedIn(project, path string) string {
+	root := strings.TrimRight(project, "/")
+	if path == "" || path == root || strings.HasPrefix(path, root+"/") {
+		return ""
+	}
+	return ", started in " + oneLine(path, 60)
 }
