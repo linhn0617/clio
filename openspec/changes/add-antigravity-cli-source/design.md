@@ -132,9 +132,20 @@ it. Until it is answered:
 | `USER_INPUT` + `USER_EXPLICIT` | user message, unwrapped |
 | `PLANNER_RESPONSE` | `thinking`, then `content` as assistant, then one tool-use message per call |
 | `GENERIC` | tool result: `content`, or `error` if `content` is empty |
-| `SYSTEM_MESSAGE` | nothing; not counted as unparsed |
+| `SYSTEM_MESSAGE` reporting a finished background task (see below) | tool result |
+| any other `SYSTEM_MESSAGE` | nothing; not counted as unparsed |
 | anything else, including `USER_INPUT` from another `source` | nothing; counted as unparsed |
 
+- **Background task reports are the one `SYSTEM_MESSAGE` that is indexed** (maintainer decision,
+  2026-12-26). A command that outlives `WaitMsBeforeAsync` leaves a `GENERIC` step with `status`
+  `RUNNING` that is never rewritten, and its output appears only in a later `SYSTEM_MESSAGE`
+  (sample `3ea644d0`). A step is a task report when its `<SYSTEM_MESSAGE>` element holds a
+  `[Message]` line with `sender=<this conversation's id>/task-<digits>` and the words
+  `finished with result:`. The stored text is what follows `content=` up to
+  `</SYSTEM_MESSAGE>`, redacted and capped like any tool result. It is not a turn. This relies on
+  text that is not a documented format and was seen once. If it stops matching, the step is
+  skipped like every other `SYSTEM_MESSAGE`, so the failure mode is missing output, never
+  indexed noise. The restart notice inserted on `--continue` does not match and stays skipped.
 - **Unknown types are counted, not guessed.** `doctor` then reports unparsed lines, which is
   how a format change becomes visible. The cost is a warning for every `agy` user if interactive
   mode has a harmless extra type. The ship gate is there to find that before release.
@@ -370,13 +381,8 @@ half-verified source by accident.
 | A command that runs past `WaitMsBeforeAsync` | `3ea644d0` (fourth batch) | The result step is `GENERIC` with `status` `RUNNING` and no `exit_code`, and is never rewritten. The output arrives later in a `SYSTEM_MESSAGE` step whose text names `sender=<conversation_id>/task-<n>` |
 | Summaries database while `agy` runs | third batch | `-shm` and `-wal` appear when `agy` starts (`-wal` 0 bytes, later 20,632) and are removed when it exits; `title` is empty in all 7 rows |
 
-**Open decision from the fourth batch (maintainer).** §3 skips every `SYSTEM_MESSAGE`. With
-that rule the output of a background command is not searchable, because it exists in the
-transcript only inside a `SYSTEM_MESSAGE`. The other `SYSTEM_MESSAGE` seen so far, the restart
-notice inserted on `--continue`, is noise. Options: (a) keep skipping all of them and document
-the gap; (b) index only those whose text carries a `sender=<conversation_id>/task-<n>` and a
-`finished with result:` line, as a tool result, and skip the rest. (b) depends on text that is
-not a documented format, seen once. Until this is decided, the specs still say (a).
+**Decided after the fourth batch:** background task reports are indexed, other system messages
+are not (§3).
 
 **Blocks release.** Needs a person to run `agy`:
 

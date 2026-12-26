@@ -78,7 +78,12 @@ message; `PLANNER_RESPONSE` to a thinking message from `thinking`, an assistant 
 non-empty; `GENERIC`, whatever its `status`, to one tool-result message from `content`, or from
 `error` when `content` is empty. Tool results SHALL be stored in file order and SHALL NOT be
 attributed to a particular call. A `USER_INPUT` step with any other `source` SHALL be treated as an unrecognised step.
-`SYSTEM_MESSAGE` steps SHALL be skipped without being counted as unparsed.
+A `SYSTEM_MESSAGE` step SHALL be stored as one tool-result message only when its
+`<SYSTEM_MESSAGE>` element contains a `[Message]` line with
+`sender=<conversation_id>/task-<digits>`, where `<conversation_id>` is the session's own id, and
+the words `finished with result:`; the stored text SHALL be what follows `content=` up to
+`</SYSTEM_MESSAGE>`. Every other `SYSTEM_MESSAGE` step SHALL be skipped. No `SYSTEM_MESSAGE`
+step SHALL be counted as unparsed or as a turn.
 
 A user message SHALL contain only the text inside the `<USER_REQUEST>` element, ending at the
 last `</USER_REQUEST>` in the step; everything after it, including `<ADDITIONAL_METADATA>` and
@@ -108,9 +113,23 @@ starts any other way SHALL be kept whole. The system SHALL NOT read the
 
 #### Scenario: A system message is not a user turn
 
-- **WHEN** a transcript contains a `SYSTEM_MESSAGE` step
+- **WHEN** a transcript contains a `SYSTEM_MESSAGE` step that is not a background task report
 - **THEN** no message SHALL be stored for it, and `turn_count` and `unparsed_lines` SHALL NOT
   increase
+
+#### Scenario: A background command reports its output
+
+- **WHEN** a `run_command` call is followed by a `GENERIC` step with `status` `RUNNING`, and a
+  later `SYSTEM_MESSAGE` from `<conversation_id>/task-2` says it finished with output
+  `done-long`
+- **THEN** the `RUNNING` step SHALL be stored as a tool result, the task report SHALL be stored
+  as a second tool result containing `done-long`, and `turn_count` SHALL NOT increase
+
+#### Scenario: A task report naming another conversation
+
+- **WHEN** a `SYSTEM_MESSAGE` step carries a `sender` whose conversation id is not the
+  session's own
+- **THEN** no message SHALL be stored for it
 
 #### Scenario: A successful command result
 

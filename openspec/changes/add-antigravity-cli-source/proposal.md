@@ -32,7 +32,8 @@ samples in `design.md` §10 have been checked.
   and the `doctor` root line follow from the registry entry.
 - **Added** transcript parsing of `transcript_full.jsonl`: user text without its
   `<USER_REQUEST>` wrapper and trailing metadata, assistant text, thinking, tool calls and tool
-  results. `SYSTEM_MESSAGE` steps are not indexed.
+  results. `SYSTEM_MESSAGE` steps are not indexed, except the report of a finished background
+  command, which is the only place its output appears.
 - **Added** token usage per model, summed from the per-step counts, and activity targets for
   `write_file`, `edit_file`, `read_file` and `run_command`.
 - **Added** a lookup of project path and title in `conversation_summaries.db`. clio copies the
