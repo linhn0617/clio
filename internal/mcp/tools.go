@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -40,6 +41,32 @@ const (
 	minMaxChars     = 4000
 	maxMaxChars     = 48000
 )
+
+// relaxedNote tells the model the hits are weaker than it asked for.
+const relaxedNote = "no message contains all the terms; showing partial matches, messages matching more of the terms first"
+
+// sessionIDParams are the names read_session accepts for its id: search and ask
+// return it as session_uuid, and callers carry that name over.
+var sessionIDParams = []string{"uuid", "session_uuid", "session_id"}
+
+// sessionIDOf returns the id given under any of sessionIDParams.
+func sessionIDOf(req mcp.CallToolRequest) (string, error) {
+	id, from := "", ""
+	for _, name := range sessionIDParams {
+		v := req.GetString(name, "")
+		switch {
+		case v == "":
+		case id == "":
+			id, from = v, name
+		case v != id:
+			return "", fmt.Errorf("%s and %s name different sessions: pass only \"uuid\"", from, name)
+		}
+	}
+	if id == "" {
+		return "", errors.New(`missing session id: pass it as "uuid"`)
+	}
+	return id, nil
+}
 
 // parseSince is the MCP-side wrapper: same parsing as the CLI, but a bad value
 // degrades to 0 (no bound) rather than erroring out a tool call.
@@ -85,7 +112,7 @@ func handleSearch(database *db.DB, beforeRead func(context.Context)) func(contex
 		if err != nil {
 			return mcp.NewToolResultError("query is required"), nil
 		}
-		res, err := search.Search(ctx, database, search.Options{
+		res, relaxed, err := search.SearchRelaxed(ctx, database, search.Options{
 			Query:             query,
 			Since:             parseSince(req.GetString("since", "")),
 			ProjectPrefix:     req.GetString("project", ""),
@@ -99,6 +126,7 @@ func handleSearch(database *db.DB, beforeRead func(context.Context)) func(contex
 		}
 		type hit struct {
 			SessionUUID   string `json:"session_uuid"`
+			Seq           int    `json:"seq"`
 			ParentSession string `json:"parent_session,omitempty"`
 			AgentType     string `json:"agent_type,omitempty"`
 			Source        string `json:"source"`
@@ -109,11 +137,18 @@ func handleSearch(database *db.DB, beforeRead func(context.Context)) func(contex
 		}
 		out := make([]hit, 0, len(res))
 		for _, r := range res {
-			out = append(out, hit{r.SessionUUID, r.ParentSession, r.AgentType, r.Source, r.ProjectPath, r.Role, tsString(r.TS), r.Snippet})
+			out = append(out, hit{r.SessionUUID, r.Seq, r.ParentSession, r.AgentType, r.Source, r.ProjectPath, r.Role, tsString(r.TS), r.Snippet})
 		}
 		return fitRows(out, maxCharsOf(req),
 			func(r *hit, c int) { r.Snippet = capText(r.Snippet, c) },
-			func(rows []hit) map[string]any { return map[string]any{"results": rows, "count": len(rows)} },
+			func(rows []hit) map[string]any {
+				m := map[string]any{"results": rows, "count": len(rows)}
+				if relaxed {
+					m["relaxed"] = true
+					m["note"] = relaxedNote
+				}
+				return m
+			},
 			"results", "narrow with since/project/role or a smaller limit"), nil
 	}
 }
@@ -244,9 +279,9 @@ func handleReadSession(database *db.DB, beforeRead func(context.Context)) func(c
 		if beforeRead != nil {
 			beforeRead(ctx)
 		}
-		uuid, err := req.RequireString("uuid")
+		uuid, err := sessionIDOf(req)
 		if err != nil {
-			return mcp.NewToolResultError("uuid is required"), nil
+			return mcp.NewToolResultError(err.Error()), nil
 		}
 		sess, err := sessions.ResolvePrefix(ctx, database, uuid, req.GetString("source", registry.DefaultSource()))
 		if err != nil {
