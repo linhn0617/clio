@@ -1,0 +1,150 @@
+Order matters: sections 1–7 can merge without exposing the source. Section 9 waits for
+section 8.
+
+## 1. Fixtures
+
+- [ ] 1.1 Create `internal/ingest/testdata/antigravity/brain/<conversation_id>/.system_generated/logs/`
+  from the two captured conversations, with both `transcript_full.jsonl` and `transcript.jsonl`.
+  Replace the home directory path with `/Users/dev` everywhere, including inside
+  `file://` links, tool arguments and tool results. Replace the `response_id` values with
+  made-up unique ones, consistently.
+  *Acceptance:* a test fails if any file below `testdata/antigravity` contains `/Users/` followed
+  by anything but `dev`; every line still parses as JSON.
+- [ ] 1.2 Do **not** commit the captured `conversation_summaries.db`: its `raw_summary` blob also
+  holds the path and prompt. Build the database in a test helper from the observed
+  `CREATE TABLE` statement, with rows for the fixture conversations.
+- [ ] 1.3 Put synthesized transcripts in the test source, each commented as synthesized and
+  naming what has not been observed.
+
+## 2. Source identity (not yet exposed)
+
+- [ ] 2.1 Add `model.SourceAntigravity = "antigravity"` and `config.AntigravityBrainDir()`, with a
+  config test.
+- [ ] 2.2 Add the optional `IsTranscript func(root, path string) bool` field to `registry.Entry`
+  and the Antigravity path predicate. Do not add the `Seed` entry yet.
+  *Acceptance:* table test covering the exact path, the sibling `transcript.jsonl`, a deeper and
+  a shallower path, a file outside the root, and an empty root.
+
+## 3. Shared routing and coverage
+
+- [ ] 3.1 In `Ingester.sourceFor` (`internal/ingest/source.go`), return nil for a file that lies
+  under a non-default source's root but is owned by none of them.
+  *Acceptance:* tests through both `IngestAll` and `IngestFile`: a stray `.jsonl` below an extra
+  root creates no session and no `ingest_state` row. Existing Claude Code and Codex tests pass
+  unchanged.
+- [ ] 3.2 Make `coverageBySource` (`internal/doctor/doctor.go`) count only files accepted by the
+  entry's `IsTranscript`, and state the number of ignored files.
+  *Acceptance:* passes with tracked `transcript_full.jsonl` plus untracked `transcript.jsonl`;
+  fails when a `transcript_full.jsonl` is untracked; output for sources without the field is
+  unchanged.
+
+## 4. Parser (`internal/ingest/antigravity.go`)
+
+- [ ] 4.1 `antigravitySource` with `Name`, `Owns`, `SessionIDFromPath`, `Roots`, and
+  `WholeFileReplay` returning true.
+- [ ] 4.2 `ParseFile` using `readCappedLine`, with the step mapping of `design.md` §3.
+  *Acceptance:* a golden test on the captured fixture asserts the full list of (seq, role,
+  content), `turn_count` 2, start and end times, and zero unparsed lines.
+- [ ] 4.3 User text unwrapping. *Tests:* wrapper with metadata; both tags mentioned inside the
+  request; an unknown trailing element; no wrapper; opener without closer; metadata only (no
+  turn); a private-only request (no turn); a secret inside the request.
+- [ ] 4.4 Conservative paths. *Tests:* unknown `type`, `USER_INPUT` with another `source`,
+  malformed line and over-cap line are each counted once while the other steps are indexed;
+  `SYSTEM_MESSAGE` is not counted; a repeated `step_index` keeps both texts; a trailing partial
+  line is left for the next pass.
+- [ ] 4.5 Tool calls: messages, targets and the `mcp__clio__` guard. *Tests:* the three known
+  tools, an unknown tool, a missing or non-string argument, several calls in one step, a secret
+  crossing the 200-byte summary cut, no file content in the message, and a clio call whose
+  results are dropped up to the next model step.
+
+## 5. Usage
+
+- [ ] 5.1 Sum usage during the replay with `usageAcc`, passing only `*_tokens` keys, and
+  `finish(…, true)`.
+  *Tests:* fixture totals checked against hand-computed numbers written in the test; two models;
+  a repeated `response_id`; a missing `response_id`; missing token fields; an unknown
+  `*_tokens` key; `step_index` never in `categories_json`; ingesting twice gives identical rows.
+
+## 6. Project path and title
+
+- [ ] 6.1 Lookup function that copies and reads the copy, as in `design.md` §6. Derive the
+  database path from the adapter's root (`conversation_summaries.db` beside `brain`) and the
+  copy directory from clio's data directory, so tests never reach the real home directory.
+  *Tests, with the repository's SQLite driver:* with no `-wal`, the source directory's file list
+  and file bytes are identical before and after; with a second connection holding a row only in
+  `-wal`, the lookup sees it, the source file list is unchanged, and that connection can still
+  commit and checkpoint; a source file changed between the two stats on both attempts returns
+  "unavailable" and leaves no copy; a leftover copy directory is removed at the start of a pass;
+  the copy directory is removed after a pass that fails; sources over the size limit are not
+  copied; missing file, missing table, missing column and a non-database file all return
+  "unavailable" without an error reaching the caller.
+- [ ] 6.2 URI decoding. *Tests:* percent-encoding, several entries, a non-`file` scheme first, an
+  empty array, invalid JSON, a relative result.
+- [ ] 6.3 Keep the stored `project_path` when the lookup is unavailable.
+  *Acceptance:* ingest with the database, remove it, append a step, ingest: path unchanged.
+- [ ] 6.4 Title rules, including redaction of a database title and the `<private>` exception.
+- [ ] 6.5 Retry for sessions without a project path at the end of `IngestAll`.
+  *Acceptance:* fills the path of an unchanged transcript; does not overwrite an existing path;
+  does not open the database when no session needs it.
+
+## 7. Verification
+
+- [ ] 7.1 Replay: append a step, rewrite an earlier step, and shorten the file. Each time the rows
+  equal a from-scratch ingest, and old text is no longer found by search.
+- [ ] 7.2 Lifecycle, with the source added through `AddSource`: a deleted transcript is retained
+  and marked; `--purge-missing` removes it; a missing `brain` root preserves rows; a new
+  conversation is ingested by the watcher; raw retention blanks an old session's `raw_json` and
+  a full reindex restores it with retention off.
+- [ ] 7.3 A uuid already owned by another source is refused and recorded in `source_conflicts`.
+- [ ] 7.4 Measure a one-step append to a synthetic 5,000-step transcript: median replay time and
+  the `fts bloat` ratio after 200 appends. Record both, and the hardware, in this change
+  directory. *Gate:* median below 500 ms; otherwise revisit `design.md` §4.
+- [ ] 7.5 `gofmt -l .` is empty; `go vet ./...` and `go test -race -timeout 20m ./...` pass;
+  `openspec validate add-antigravity-cli-source --strict` passes.
+
+## 8. SHIP GATE: real samples
+
+**The source is not registered, released, announced as supported, or this change archived, until
+8.1–8.8 are done.** These need a person to run `agy`. Work on copies, record the `agy`
+version, and add a cleaned fixture (rules of 1.1) for each new shape.
+
+- [ ] 8.1 Interactive session with several turns, including a cancelled or edited turn if possible.
+- [ ] 8.2 A `run_command` that is allowed and succeeds, and one that exits non-zero.
+- [ ] 8.3 A tool result larger than 64 KiB.
+- [ ] 8.4 One model step with several tool calls.
+- [ ] 8.5 Append-only check: copy a live transcript repeatedly during 8.1 and a `--continue`, and
+  confirm that each copy is a byte prefix of the next. Record the result in `design.md` §4
+  either way.
+- [ ] 8.6 Summaries database: list its directory while `agy` runs and after it exits; note when
+  the row appears relative to the last step, and any non-empty `title`.
+- [ ] 8.7 The tool name `agy` uses for an MCP call to clio, or a note that it cannot make one.
+- [ ] 8.8 Compare 8.1–8.7 with the specs, correct specs and code where they differ, and confirm
+  that all samples give zero unexplained unparsed lines.
+- [ ] 8.9 (does not block) A subagent conversation, an image attachment, another `agy` version,
+  Windows or Linux. Record what is found; anything beyond v1 is a new change.
+
+## 9. Expose the source
+
+- [ ] 9.1 In one commit, add the `registry.Seed` entry (`Label` `[antigravity]`, `RootLabel`
+  `antigravity brain dir`) and the registration in `NewWithBuiltinSources`.
+- [ ] 9.2 Update tests that pin the two-source list: `internal/registry/registry_test.go`,
+  `internal/cli/common_test.go`, `internal/mcp/server_test.go`. Check that the CLI help, all five
+  MCP `source` enums, the TUI label and the `doctor` root line include the source with no
+  per-surface edits.
+- [ ] 9.3 End to end, with `HOME` and `XDG_DATA_HOME` pointing at a scratch directory holding
+  copied transcripts: `clio index`, `search`, `list`, `show`, `activity --by file`, `usage` and
+  `doctor`, each with `--source antigravity` where accepted. Default commands show no
+  Antigravity rows.
+
+## 10. Documentation
+
+- [ ] 10.1 `README.md` and `README_zh-TW.md`, kept in sync: the opt-in `--source antigravity`
+  example, the paths clio reads, and that it never writes there.
+- [ ] 10.2 `docs/USAGE.md` (bilingual): the usage definition, and the known limits: tested on
+  macOS with the versions from section 8, subagents not linked, project path empty when the
+  summaries database has no row.
+- [ ] 10.3 `CHANGELOG.md`: the new source, the Codex stray-file change (§3.1), and that no
+  reindex is needed.
+- [ ] 10.4 Update comments that list the sources as Claude Code and Codex only:
+  `internal/model/model.go`, `internal/ingest/source.go` (including the note that no built-in
+  source uses `WholeFileReplay`) and `internal/ingest/ingest.go`.
