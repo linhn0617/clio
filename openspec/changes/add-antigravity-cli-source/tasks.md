@@ -87,7 +87,7 @@ section 8.
 
 ## 6. Project path and title
 
-- [ ] 6.1 Lookup function that copies and reads the copy, as in `design.md` §6. Derive the
+- [x] 6.1 Lookup function that copies and reads the copy, as in `design.md` §6. Derive the
   database path from the adapter's root (`conversation_summaries.db` beside `brain`) and the
   copy directory from clio's data directory, so tests never reach the real home directory.
   *Tests, with the repository's SQLite driver:* with no `-wal`, the source directory's file list
@@ -98,29 +98,29 @@ section 8.
   the copy directory is removed after a pass that fails; sources over the size limit are not
   copied; missing file, missing table, missing column and a non-database file all return
   "unavailable" without an error reaching the caller.
-- [ ] 6.2 URI decoding. *Tests:* percent-encoding, several entries, a non-`file` scheme first, an
+- [x] 6.2 URI decoding. *Tests:* percent-encoding, several entries, a non-`file` scheme first, an
   empty array, invalid JSON, a relative result.
-- [ ] 6.3 Keep the stored `project_path` when the lookup is unavailable.
+- [x] 6.3 Keep the stored `project_path` when the lookup is unavailable.
   *Acceptance:* ingest with the database, remove it, append a step, ingest: path unchanged.
-- [ ] 6.4 Title rules, including redaction of a database title and the `<private>` exception.
-- [ ] 6.5 Retry for sessions without a project path at the end of `IngestAll`.
+- [x] 6.4 Title rules, including redaction of a database title and the `<private>` exception.
+- [x] 6.5 Retry for sessions without a project path at the end of `IngestAll`.
   *Acceptance:* fills the path of an unchanged transcript; does not overwrite an existing path;
   does not open the database when no session needs it.
 
 ## 7. Verification
 
-- [ ] 7.1 Replay: go from the `5a7b4999` snapshot to the full file, rewrite an earlier step, and
+- [x] 7.1 Replay: go from the `5a7b4999` snapshot to the full file, rewrite an earlier step, and
   remove steps from the end. Each time the rows
   equal a from-scratch ingest, and old text is no longer found by search.
-- [ ] 7.2 Lifecycle, with the source added through `AddSource`: a deleted transcript is retained
+- [x] 7.2 Lifecycle, with the source added through `AddSource`: a deleted transcript is retained
   and marked; `--purge-missing` removes it; a missing `brain` root preserves rows; a new
   conversation is ingested by the watcher; raw retention blanks an old session's `raw_json` and
   a full reindex restores it with retention off.
-- [ ] 7.3 A uuid already owned by another source is refused and recorded in `source_conflicts`.
+- [x] 7.3 A uuid already owned by another source is refused and recorded in `source_conflicts`.
 - [ ] 7.4 Measure a one-step append to a synthetic 5,000-step transcript: median replay time and
   the `fts bloat` ratio after 200 appends. Record both, and the hardware, in this change
   directory. *Gate:* median below 500 ms; otherwise revisit `design.md` §4.
-- [ ] 7.5 `gofmt -l .` is empty; `go vet ./...` and `go test -race -timeout 20m ./...` pass;
+- [x] 7.5 `gofmt -l .` is empty; `go vet ./...` and `go test -race -timeout 20m ./...` pass;
   `openspec validate add-antigravity-cli-source --strict` passes.
 
 ## 8. SHIP GATE: real samples

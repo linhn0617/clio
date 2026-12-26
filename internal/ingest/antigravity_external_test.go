@@ -18,6 +18,7 @@ import (
 
 func agyExternalSetup(t *testing.T) (database *db.DB, dbPath string, ing *ingest.Ingester, root, projects string) {
 	t.Helper()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	dir := t.TempDir()
 	dbPath = filepath.Join(dir, "x.sqlite")
 	database, err := db.Open(dbPath)

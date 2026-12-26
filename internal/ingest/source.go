@@ -151,6 +151,40 @@ func (ing *Ingester) extraRoots() []string {
 // projects dir), so the watcher can live-watch every source.
 func (ing *Ingester) ExtraRoots() []string { return ing.extraRoots() }
 
+// passSource is implemented by a source that keeps state for the length of one
+// ingest pass. startPass returns the source to use in the pass, and the function
+// that ends it.
+type passSource interface {
+	Source
+	startPass(ing *Ingester) (Source, func())
+}
+
+// projectBackfiller is implemented by a source whose project paths can appear after
+// a session was indexed. IngestAll calls it once, after the files.
+type projectBackfiller interface {
+	backfillProjects(ing *Ingester) error
+}
+
+// ingestPass holds the pass-scoped sources by name.
+type ingestPass map[string]Source
+
+func (ing *Ingester) startPass() (ingestPass, func()) {
+	pass := ingestPass{}
+	var ends []func()
+	for _, s := range ing.sources {
+		if p, ok := s.(passSource); ok {
+			scoped, end := p.startPass(ing)
+			pass[s.Name()] = scoped
+			ends = append(ends, end)
+		}
+	}
+	return pass, func() {
+		for _, end := range ends {
+			end()
+		}
+	}
+}
+
 // watchLimiter is implemented by a Source whose root holds directories that can never
 // lead to a transcript, so that the watcher does not spend file descriptors on them.
 type watchLimiter interface {

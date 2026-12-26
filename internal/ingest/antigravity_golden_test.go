@@ -199,6 +199,8 @@ func agyGoldens() map[string]agyGolden {
 	}
 }
 
+const agyFixtureProject = "/Users/dev/Projects/agy-test"
+
 // agyFixtureHome lays the fixtures out as agy does: brain/ with the summaries
 // database beside it.
 func agyFixtureHome(t *testing.T) (brain, summaries string) {
@@ -281,14 +283,18 @@ func TestAntigravityGoldenFixtures(t *testing.T) {
 			Scan(&source, &project, &title, &turns, &start, &end, &unparsed); err != nil {
 			t.Fatalf("%s: %v", conv, err)
 		}
-		if source != model.SourceAntigravity || project != "" || turns != want.turns || unparsed != 0 {
-			t.Errorf("%s: source=%q project=%q turns=%d unparsed=%d, want antigravity, none, %d, 0", conv[:8], source, project, turns, unparsed, want.turns)
+		if source != model.SourceAntigravity || project != agyFixtureProject || turns != want.turns || unparsed != 0 {
+			t.Errorf("%s: source=%q project=%q turns=%d unparsed=%d, want antigravity, %s, %d, 0", conv[:8], source, project, turns, unparsed, agyFixtureProject, want.turns)
 		}
 		if start != parseTS(want.start) || end != parseTS(want.end) {
 			t.Errorf("%s: started %d ended %d, want %s %s", conv[:8], start, end, want.start, want.end)
 		}
-		if title != titleFrom(want.msgs[0].content) {
-			t.Errorf("%s: title %q", conv[:8], title)
+		wantTitle := titleFrom(want.msgs[0].content)
+		if conv == agyInteractiveConv || strings.HasPrefix(conv, "adb32913") {
+			wantTitle = "Fixture title: " + agyFixtureConvs[conv]
+		}
+		if title != wantTitle {
+			t.Errorf("%s: title %q, want %q", conv[:8], title, wantTitle)
 		}
 	}
 

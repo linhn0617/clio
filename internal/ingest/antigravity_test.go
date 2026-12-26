@@ -52,7 +52,8 @@ type agyEnv struct {
 
 func newAgyEnv(t *testing.T) *agyEnv {
 	t.Helper()
-	root := t.TempDir()
+	// The summaries database, when a test makes one, sits beside the brain root.
+	root := filepath.Join(t.TempDir(), "brain")
 	database := openTestDB(t)
 	ing := New(database, slog.New(slog.DiscardHandler))
 	ing.AddSource(antigravitySource{root: root})

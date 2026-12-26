@@ -3,7 +3,9 @@ package ingest
 import (
 	"bufio"
 	"bytes"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,11 +23,16 @@ import (
 // established. Not yet registered by NewWithBuiltinSources.
 type antigravitySource struct {
 	root string
+	// summaries is the current pass's view of the summaries database (startPass).
+	summaries *agySummaries
+	afterCopy func() // test hook, handed to summaries
 }
 
 var (
-	_ Source       = antigravitySource{}
-	_ watchLimiter = antigravitySource{}
+	_ Source            = antigravitySource{}
+	_ watchLimiter      = antigravitySource{}
+	_ passSource        = antigravitySource{}
+	_ projectBackfiller = antigravitySource{}
 )
 
 func (antigravitySource) Name() string { return model.SourceAntigravity }
@@ -57,6 +64,77 @@ func (antigravitySource) WholeFileReplay() bool { return true }
 // WatchDir implements watchLimiter: agy's per-step directories are not watched.
 func (antigravitySource) WatchDir(root, dir string) bool {
 	return registry.AntigravityWatchDir(root, dir)
+}
+
+// startPass implements passSource: one copy of the summaries database serves the pass.
+func (s antigravitySource) startPass(ing *Ingester) (Source, func()) {
+	s.summaries = newAgySummaries(s.root, ing.log)
+	s.summaries.afterCopy = s.afterCopy
+	return s, s.summaries.close
+}
+
+// backfillProjects implements projectBackfiller. agy may write a conversation's
+// summary row after its last step, and an unchanged transcript is not read again.
+func (s antigravitySource) backfillProjects(ing *Ingester) error {
+	rows, err := ing.db.Query(`SELECT uuid FROM sessions
+		WHERE source = ? AND COALESCE(project_path, '') = ''`, model.SourceAntigravity)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		row, ok := s.summaries.lookup(id)
+		if !ok || row.projectPath == "" {
+			continue
+		}
+		if _, err := ing.db.Exec(`UPDATE sessions SET project_path = ?
+			WHERE uuid = ? AND source = ? AND COALESCE(project_path, '') = ''`,
+			row.projectPath, id, model.SourceAntigravity); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// describeSession fills the session's project path and title from the summaries
+// database. The database title is not used when a user step carried a <private>
+// element: a generated title may paraphrase it. Without a path, the stored one is
+// kept, because a replay overwrites the row.
+func (s antigravitySource) describeSession(ing *Ingester, sess *model.Session, private bool) error {
+	summaries := s.summaries
+	if summaries == nil { // ParseFile outside a pass
+		summaries = newAgySummaries(s.root, ing.log)
+		summaries.afterCopy = s.afterCopy
+		defer summaries.close()
+	}
+	if row, ok := summaries.lookup(sess.UUID); ok {
+		sess.ProjectPath = row.projectPath
+		if !private {
+			if title := titleFrom(strings.TrimSpace(redactString(row.title))); title != "" {
+				sess.Title = title
+			}
+		}
+	}
+	if sess.ProjectPath != "" {
+		return nil
+	}
+	err := ing.db.QueryRow(`SELECT COALESCE(project_path, '') FROM sessions WHERE uuid = ? AND source = ?`,
+		sess.UUID, model.SourceAntigravity).Scan(&sess.ProjectPath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 // Step types of a transcript line.
@@ -124,6 +202,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 	usageByID := map[string]agyUsage{} // by response_id, later wins
 	var usageOrder []string
 	var usageSkipped int64
+	private := false // a user step carried a <private> element
 
 	// Every message of one line shares its timestamp and redacted raw_json.
 	var ts int64
@@ -184,6 +263,10 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 			ing.log.Warn("repeated step_index; keeping both", "file", path, "step_index", step.StepIndex)
 		}
 		seenSteps[step.StepIndex] = true
+
+		if step.Type == agyUserInput && strings.Contains(strings.ToLower(step.Content), "<private") {
+			private = true
+		}
 
 		ts = parseTS(step.CreatedAt)
 		if ts != 0 {
@@ -273,6 +356,9 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 	usage.Outcome = usageReplace
 	if len(usage.Rows) == 0 {
 		usage.Outcome = usageDelete
+	}
+	if err := s.describeSession(ing, &sess, private); err != nil {
+		return parseResult{}, err
 	}
 	return parseResult{Session: sess, Messages: msgs, Consumed: consumed, Unparsed: unparsed, Usage: usage}, nil
 }
