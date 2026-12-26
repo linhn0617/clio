@@ -33,16 +33,23 @@ No reindex is needed after upgrading, and there is no new migration.
   MCP `search` tool return partial matches, those matching more terms first, and
   say so (`relaxed` and `note` in MCP; a line of output in the CLI, on stderr with
   `--json`). A query that already had results is unchanged. The TUI does not fall
-  back yet.
+  back yet. The fallback and `OR` queries are bounded so they stay fast on a large
+  index: they keep at most 48 long and 16 short terms, rank the top 1,000
+  candidates, and look up terms of one or two characters in the 5,000 most recent
+  matching messages only. If the fallback query fails, the empty strict result is
+  returned and a warning is logged.
 - `clio recall` no longer lists subagent sessions or quotes a subagent as "Last
   session left off". Work a subagent did in the project is listed as the
   conversation that sent it, at its latest time there, marked `started in <path>`
   when that conversation was opened outside the project (`clio list` and
-  `list_sessions` are unchanged). "Recently run commands" drops `sleep`, lone
-  `cd`/`ls`/`pwd`/`cat`/`echo` calls and commands naming `/tmp/` or a scratchpad;
-  "Recently touched files" drops temp-directory paths.
-- A session that opened with a slash command is shown by its first real prompt in
-  `recall` and `file-history`; `recall` omits sessions that have none.
+  `list_sessions` are unchanged). "Recently run commands" drops a bare `sleep`
+  (`sleep 5 && make deploy` is kept), lone `cd`/`ls`/`pwd`/`cat`/`echo` calls and
+  commands that work on files under `/tmp`, `/private/tmp`, `/var/folders` or a
+  `scratchpad` directory (sending output there does not count); "Recently touched
+  files" drops paths in those places.
+- A session that opened with a slash command is shown in `recall` and
+  `file-history` by its first real prompt, or else by the command and its
+  arguments; `recall` omits one only when it has neither a prompt nor any reply.
 - `file-history --hook` injects each file's history once per conversation (each
   subagent counts separately), remembered in `hook-seen/` in clio's data directory
   and expired after 7 days.
