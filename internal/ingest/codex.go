@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/linhn0617/clio/internal/model"
+	"github.com/linhn0617/clio/internal/registry"
 )
 
 // codexUUIDRe matches a UUID; the last match in a Codex rollout filename
@@ -29,11 +30,7 @@ func (codexSource) Name() string { return model.SourceCodex }
 
 // Owns matches rollout-*.jsonl files under this source's root.
 func (s codexSource) Owns(path string) bool {
-	base := filepath.Base(path)
-	if !strings.HasPrefix(base, "rollout-") || !strings.HasSuffix(base, ".jsonl") {
-		return false
-	}
-	return s.root != "" && pathUnder(path, s.root)
+	return registry.IsCodexTranscript(s.root, path)
 }
 
 // SessionIDFromPath returns the trailing UUID in a rollout filename.

@@ -354,6 +354,10 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 		return 0, false, err
 	}
 
+	if res.HeadMark != "" && src.WholeFileReplay() {
+		newHeadFP = res.HeadMark
+	}
+
 	fst := FileState{
 		SourceFile:      path,
 		LastSize:        size,

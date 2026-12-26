@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -155,7 +157,7 @@ const (
 
 // agyStep is one transcript line. Token counts are read separately (agyUsage).
 type agyStep struct {
-	StepIndex  int             `json:"step_index"`
+	StepIndex  *int            `json:"step_index"` // nil when the line has none
 	Source     string          `json:"source"`
 	Type       string          `json:"type"`
 	CreatedAt  string          `json:"created_at"`
@@ -172,7 +174,7 @@ type agyToolCall struct {
 	Args json.RawMessage `json:"args"`
 }
 
-// agyUsage is one model response's token counts; a nil map means it carried none.
+// agyUsage is one model response's token counts.
 type agyUsage struct {
 	model  string
 	tokens map[string]json.RawMessage
@@ -196,8 +198,11 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 	var msgs []model.Message
 	var consumed, unparsed int64
 	seq := startSeq
-	first := true                      // no step decoded yet
-	dropResults := false               // the current model step called clio itself
+	var firstStep *int                 // inferred step_index of the file's first line
+	var firstSeen int                  // the first step_index read
+	var above int                      // lines before the first one carrying a step_index
+	dropResults := false               // the results that follow may be clio's own
+	clioTasks := map[string]bool{}     // background tasks started by dropped results
 	seenSteps := map[int]bool{}        // step_index values, to report repeats
 	usageByID := map[string]agyUsage{} // by response_id, later wins
 	var usageOrder []string
@@ -237,6 +242,10 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 		if overCap {
 			ing.log.Warn("skip over-cap line", "file", path, "bytes", n)
 			unparsed++
+			dropResults = true // it may have been a call to clio
+			if firstStep == nil {
+				above++
+			}
 			continue
 		}
 		line := bytes.TrimSuffix(data, []byte("\n"))
@@ -247,22 +256,27 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 		if err := json.Unmarshal(line, &step); err != nil {
 			ing.log.Warn("skip malformed antigravity line", "file", path, "err", err)
 			unparsed++
+			dropResults = true // it may have been a call to clio
+			if firstStep == nil {
+				above++
+			}
 			continue
 		}
-		if first {
-			first = false
-			// Each unreadable line above could account for one step_index; anything
-			// beyond that means the file lost its beginning.
-			if int64(step.StepIndex) > unparsed {
-				if err := ing.refuseLostBeginning(sess.UUID, path, step.StepIndex); err != nil {
-					return parseResult{}, err
-				}
+		if step.StepIndex == nil {
+			if firstStep == nil {
+				above++
 			}
+		} else {
+			if firstStep == nil {
+				// Each line above could account for one step_index.
+				start := max(*step.StepIndex-above, 0)
+				firstStep, firstSeen = &start, *step.StepIndex
+			}
+			if seenSteps[*step.StepIndex] {
+				ing.log.Warn("repeated step_index; keeping both", "file", path, "step_index", *step.StepIndex)
+			}
+			seenSteps[*step.StepIndex] = true
 		}
-		if seenSteps[step.StepIndex] {
-			ing.log.Warn("repeated step_index; keeping both", "file", path, "step_index", step.StepIndex)
-		}
-		seenSteps[step.StepIndex] = true
 
 		if step.Type == agyUserInput && strings.Contains(strings.ToLower(step.Content), "<private") {
 			private = true
@@ -282,8 +296,10 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 		switch {
 		case step.Type == agyUserInput && step.Source == agyUserExplicit:
 			dropResults = false
-			// Redact (and strip <private>) before unwrapping, as Parser.ParseLine does.
-			text := strings.TrimSpace(agyUserText(redactString(step.Content)))
+			// <private> goes first so nothing inside it shapes the unwrapping, and
+			// redaction last: after a trailing "token:" it would eat the closing tag
+			// and pull agy's metadata into the request.
+			text := agyText(agyUserText(stripPrivate(step.Content)))
 			add(model.RoleUser, text, nil, nil)
 			if sess.Title == "" && text != "" {
 				sess.Title = titleFrom(text)
@@ -307,18 +323,24 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 				add(model.RoleToolUse, agyText(call.Name+" "+summary),
 					[]model.ToolCall{{ToolName: call.Name, ParamsSummary: summary}}, targets)
 			}
-			if step.ResponseID == "" {
+			tokens := agyTokens(line)
+			if step.ResponseID == "" || tokens == nil {
 				usageSkipped++
 				continue
 			}
 			if _, seen := usageByID[step.ResponseID]; !seen {
 				usageOrder = append(usageOrder, step.ResponseID)
 			}
-			usageByID[step.ResponseID] = agyUsage{model: step.Model, tokens: agyTokens(line)}
+			usageByID[step.ResponseID] = agyUsage{model: step.Model, tokens: tokens}
 
 		case step.Type == agyGeneric:
 			// Results name no call, so every result of a step that called clio goes.
 			if dropResults {
+				for _, m := range agyBackgroundTaskRe.FindAllStringSubmatch(step.Content, -1) {
+					if m[1] == sess.UUID {
+						clioTasks[m[2]] = true
+					}
+				}
 				continue
 			}
 			text := step.Content
@@ -328,7 +350,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 			add(model.RoleToolResult, strings.TrimSpace(stripAgyTimeLines(agyText(text))), nil, nil)
 
 		case step.Type == agySystemMessage:
-			if report, ok := agyTaskReport(step.Content, sess.UUID); ok {
+			if report, task, ok := agyTaskReport(step.Content, sess.UUID); ok && !clioTasks[task] {
 				add(model.RoleToolResult, agyText(report), nil, nil)
 			}
 
@@ -341,14 +363,14 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 		}
 	}
 
+	if err := ing.refuseLostBeginning(sess.UUID, path, firstStep, firstSeen); err != nil {
+		return parseResult{}, err
+	}
+
 	acc := newUsageAcc(model.SourceAntigravity)
 	usage := &usageResult{}
 	for _, id := range usageOrder {
 		u := usageByID[id]
-		if u.tokens == nil {
-			usageSkipped++
-			continue
-		}
 		usage.Unmapped += acc.addCategories(u.model, u.tokens, antigravityUsageCanon, "")
 	}
 	usage.Skipped = usageSkipped
@@ -360,21 +382,53 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 	if err := s.describeSession(ing, &sess, private); err != nil {
 		return parseResult{}, err
 	}
-	return parseResult{Session: sess, Messages: msgs, Consumed: consumed, Unparsed: unparsed, Usage: usage}, nil
+	res := parseResult{Session: sess, Messages: msgs, Consumed: consumed, Unparsed: unparsed, Usage: usage}
+	if firstStep != nil {
+		res.HeadMark = agyStartMark + strconv.Itoa(*firstStep)
+	}
+	return res, nil
 }
 
-// refuseLostBeginning handles a transcript that does not start at step 0. Replacing
-// the indexed rows with what is left would erase history, so the pass fails when there
-// is any; otherwise what is there gets indexed.
-func (ing *Ingester) refuseLostBeginning(uuid, path string, stepIndex int) error {
+// agyStartMark prefixes the step a file started at, kept in ingest_state's
+// head_fingerprint. That column only serves incremental resume, which a
+// whole-file-replay source never does.
+const agyStartMark = "step:"
+
+// refuseLostBeginning fails the pass when a transcript starts later than the one
+// the session was indexed from, or holds no step at all: replacing the indexed
+// rows with what is left would erase history. first is the inferred step_index of
+// the file's first line, nil when no line has one, and seen the first one read. With nothing indexed yet, what
+// is there gets indexed.
+func (ing *Ingester) refuseLostBeginning(uuid, path string, first *int, seen int) error {
+	if first != nil && *first == 0 {
+		return nil
+	}
 	var indexed bool
 	if err := ing.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE session_uuid = ?)`, uuid).Scan(&indexed); err != nil {
 		return err
 	}
-	if indexed {
-		return fmt.Errorf("transcript starts at step_index %d, not 0: keeping the indexed messages", stepIndex)
+	if !indexed {
+		if first != nil {
+			ing.log.Warn("antigravity transcript does not start at step 0", "file", path, "step_index", *first)
+		}
+		return nil
 	}
-	ing.log.Warn("antigravity transcript does not start at step 0", "file", path, "step_index", stepIndex)
+	if first == nil {
+		return errors.New("transcript holds no step: keeping the indexed messages")
+	}
+	var mark string
+	err := ing.db.QueryRow(`SELECT head_fingerprint FROM ingest_state WHERE source_file = ?`, path).Scan(&mark)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	// No mark (or a row for another path) means the index started at step 0.
+	stored := 0
+	if text, ok := strings.CutPrefix(mark, agyStartMark); ok {
+		stored, _ = strconv.Atoi(text)
+	}
+	if *first > stored {
+		return fmt.Errorf("transcript now begins at step_index %d, past step %d it was indexed from: keeping the indexed messages", seen, stored)
+	}
 	return nil
 }
 
@@ -452,36 +506,40 @@ func agyTimeLine(line, prefix string) bool {
 	return err == nil
 }
 
+// agyBackgroundTaskRe matches the result of a call agy moved to the background,
+// capturing the conversation and the task number.
+var agyBackgroundTaskRe = regexp.MustCompile(`background task with task id: ([^/\s]+)/task-([0-9]+)`)
+
 // agyTaskReport returns the output in the report of a finished background command,
 // the only SYSTEM_MESSAGE that is indexed. This is not a documented format: when it
 // stops matching, the output goes missing rather than noise being indexed.
-func agyTaskReport(content, conversation string) (string, bool) {
+func agyTaskReport(content, conversation string) (report, task string, ok bool) {
 	if conversation == "" {
-		return "", false
+		return "", "", false
 	}
 	// The element opens on its own line; the preamble above also names the tag.
 	_, body, found := strings.Cut(content, "\n<SYSTEM_MESSAGE>\n")
 	if !found {
-		return "", false
+		return "", "", false
 	}
 	end := strings.LastIndex(body, "</SYSTEM_MESSAGE>")
 	if end < 0 {
-		return "", false
+		return "", "", false
 	}
 	body = body[:end]
 	line, _, _ := strings.Cut(body, "\n")
 	const marker = " content="
 	header, result, found := strings.Cut(line, marker)
 	if !found || !strings.HasPrefix(header, "[Message] ") || !strings.Contains(result, "finished with result:") {
-		return "", false
+		return "", "", false
 	}
 	for _, field := range strings.Fields(header) {
 		task, found := strings.CutPrefix(field, "sender="+conversation+"/task-")
 		if found && task != "" && strings.Trim(task, "0123456789") == "" {
-			return body[len(header)+len(marker):], true
+			return body[len(header)+len(marker):], task, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // agyArg returns a string argument, or "" when it is missing or not a string.

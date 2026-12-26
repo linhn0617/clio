@@ -75,6 +75,8 @@ var Seed = []Entry{
 		Label:     "[codex]",
 		RootLabel: "codex sessions dir",
 		RootDir:   config.CodexSessionsDir,
+
+		IsTranscript: IsCodexTranscript,
 	},
 }
 

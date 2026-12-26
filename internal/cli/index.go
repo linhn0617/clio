@@ -15,6 +15,7 @@ import (
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/ingest"
 	"github.com/linhn0617/clio/internal/lock"
+	"github.com/linhn0617/clio/internal/registry"
 	"github.com/linhn0617/clio/internal/sessions"
 	"github.com/linhn0617/clio/internal/termsafe"
 )
@@ -142,6 +143,7 @@ func checkPrunedResiduals(ctx context.Context, database *db.DB, stderr io.Writer
 		busy[f] = true
 	}
 	var residual []string
+	roots := registry.Roots()
 	for _, u := range all {
 		var src string
 		var last sql.NullInt64 // NULL: undated, never outside the retention window
@@ -151,6 +153,9 @@ func checkPrunedResiduals(ctx context.Context, database *db.DB, stderr io.Writer
 		}
 		if err == nil && rawCutoff > 0 && last.Valid && last.Int64 < rawCutoff {
 			continue // blank by retention, not a failed restore
+		}
+		if registry.Ignored(roots, src) {
+			continue // no source reads it, so no reindex can restore it
 		}
 		if !busy[src] {
 			residual = append(residual, u)

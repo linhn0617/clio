@@ -11,7 +11,9 @@ failure. It SHALL report any cross-source uuid conflicts recorded in `source_con
 and SHALL report files found under a registered source root that no adapter owns. For a
 source whose registry entry declares which files are transcripts, ingest coverage SHALL
 compare only those files with the tracked ones; other `.jsonl` files below that root SHALL be
-reported as a count and SHALL NOT fail the check.
+reported as a count and SHALL NOT fail the check. The `codex` entry declares rollout files. A
+tracked row for a file below such a root that the source does not accept SHALL be counted as
+ignored by source reconciliation and index freshness and SHALL NOT fail either.
 
 #### Scenario: A missing source root is reported as preserved, not healthy
 
@@ -27,7 +29,8 @@ reported as a count and SHALL NOT fail the check.
 
 - **WHEN** `doctor` runs with `claude-code` and `codex` registered
 - **THEN** it SHALL report each source's health by iterating the registry, producing the
-  same per-source output as before without a codex-specific branch
+  same per-source output as before, apart from the count of ignored files for `codex`, without
+  a codex-specific branch
 
 #### Scenario: Files a source deliberately ignores do not fail coverage
 
@@ -40,3 +43,10 @@ reported as a count and SHALL NOT fail the check.
 
 - **WHEN** an Antigravity `transcript_full.jsonl` on disk is not tracked
 - **THEN** ingest coverage SHALL fail for that source
+
+#### Scenario: A stray file under the Codex root
+
+- **WHEN** a `.jsonl` that is not a rollout lies under the Codex sessions root, whether new or
+  indexed by an earlier version and changed since
+- **THEN** ingest coverage, source reconciliation and index freshness SHALL NOT fail for it, and
+  SHALL count it as ignored where they list it

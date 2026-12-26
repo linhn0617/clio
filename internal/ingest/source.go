@@ -44,6 +44,9 @@ type parseResult struct {
 	// treated as a no-op). Populated by every built-in source; a usage failure
 	// never fails the parse — text indexing is the product, usage an enrichment.
 	Usage *usageResult
+	// HeadMark, from a whole-file-replay source, is stored as the file's head
+	// fingerprint instead of the hash, which only incremental resume reads.
+	HeadMark string
 }
 
 // claudeCodeSource ingests Claude Code transcripts (~/.claude/projects/**/*.jsonl,
@@ -163,6 +166,13 @@ type passSource interface {
 // a session was indexed. IngestAll calls it once, after the files.
 type projectBackfiller interface {
 	backfillProjects(ing *Ingester) error
+}
+
+// WholeFileReplay reports whether path's source reads the whole file again on every
+// change, which the watcher limits for large files.
+func (ing *Ingester) WholeFileReplay(path string) bool {
+	s := ing.sourceFor(path)
+	return s != nil && s.WholeFileReplay()
 }
 
 // ingestPass holds the pass-scoped sources by name.

@@ -41,7 +41,8 @@ section 8.
   *Acceptance:* passes with tracked `transcript_full.jsonl` plus the three untracked files, and
   reports 3 ignored;
   fails when a `transcript_full.jsonl` is untracked; output for sources without the field is
-  unchanged.
+  unchanged. The Codex entry declares the field too, so its line gains an ignored count, and
+  reconciliation and freshness count stray rows as ignored.
 - [x] 3.3 Let a source limit the watched directories, and apply it in `addDirsRecursive`
   (`internal/watcher/watcher.go`), which also handles newly created directories.
   *Acceptance:* `steps/<n>` and `chunks` are never added, at startup or when created later; a new
@@ -117,9 +118,13 @@ section 8.
   conversation is ingested by the watcher; raw retention blanks an old session's `raw_json` and
   a full reindex restores it with retention off.
 - [x] 7.3 A uuid already owned by another source is refused and recorded in `source_conflicts`.
-- [ ] 7.4 Measure a one-step append to a synthetic 5,000-step transcript: median replay time and
-  the `fts bloat` ratio after 200 appends. Record both, and the hardware, in this change
-  directory. *Gate:* median below 500 ms; otherwise revisit `design.md` §4.
+- [ ] 7.4 Measure replay cost on a synthetic 5,000-step transcript, then continuous appending
+  under the watcher's replay limit (`design.md` §4): 200 appends, one every 2 s. Record the
+  results and the hardware in `measurements.md`. *Proposed gate, for the maintainer:*
+  (a) watcher replays take at most 20% of the session's wall time (the factor of 5 gives about
+  a sixth); (b) every appended step is indexed within 45 s (the 30 s cap plus replays);
+  (c) the final index equals a from-scratch ingest; (d) `fts bloat` stays under `doctor`'s 2.0.
+  The full 60 s backstop passes are reported beside (a), not counted in it.
 - [x] 7.5 `gofmt -l .` is empty; `go vet ./...` and `go test -race -timeout 20m ./...` pass;
   `openspec validate add-antigravity-cli-source --strict` passes.
 

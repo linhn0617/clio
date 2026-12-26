@@ -23,6 +23,16 @@ import (
 // backstop sweep as the safety net.
 const debounceWindow = 500 * time.Millisecond
 
+// A source that replays the whole file on every change costs more the longer the
+// session is. Once one read takes replaySlow or more, the next of that file waits
+// replayFactor times as long as that read took, at most replayMaxWait (design.md
+// §4). Vars so tests can shorten them.
+var (
+	replaySlow    = 250 * time.Millisecond
+	replayFactor  = time.Duration(5)
+	replayMaxWait = 30 * time.Second
+)
+
 // backstopPeriod is a var so tests can shorten the reconcile/purge interval.
 var backstopPeriod = 60 * time.Second
 
@@ -36,6 +46,12 @@ type ingester interface {
 	WatchDir(dir string) bool
 }
 
+// replayer is implemented by an ingester that can tell which files are read again
+// from the start on every change.
+type replayer interface {
+	WholeFileReplay(path string) bool
+}
+
 // Watcher watches projectsDir and incrementally ingests changes.
 type Watcher struct {
 	ing         ingester
@@ -46,6 +62,10 @@ type Watcher struct {
 	// full walk is in flight). Lets the caller keep the walk off an Ingester that a
 	// startup or read catch-up is already using.
 	BackstopGuard func() (release func())
+	// Now is the clock the replay limit reads; nil means time.Now.
+	Now func() time.Time
+	// notBefore holds when each slowly replayed file may be read again.
+	notBefore map[string]time.Time
 }
 
 // New creates a Watcher.
@@ -64,7 +84,13 @@ func (w *Watcher) Run(ctx context.Context) error {
 	w.watchAllRoots(fsw)
 
 	dirty := map[string]struct{}{}
-	var debounce <-chan time.Time
+	var debounce, deferred <-chan time.Time
+	flush := func() {
+		deferred = nil
+		if wait := w.Flush(ctx, dirty); wait > 0 {
+			deferred = time.After(wait)
+		}
+	}
 	backstop := time.NewTicker(backstopPeriod)
 	defer backstop.Stop()
 
@@ -84,15 +110,10 @@ func (w *Watcher) Run(ctx context.Context) error {
 
 		case <-debounce:
 			debounce = nil
-			for path := range dirty {
-				if ctx.Err() != nil {
-					return nil
-				}
-				if _, _, err := w.ing.IngestFile(ctx, path, false); err != nil {
-					w.log.Warn("watch ingest failed", "file", path, "err", err)
-				}
-				delete(dirty, path)
-			}
+			flush()
+
+		case <-deferred:
+			flush()
 
 		case err, ok := <-fsw.Errors:
 			if !ok {
@@ -106,6 +127,54 @@ func (w *Watcher) Run(ctx context.Context) error {
 			w.backstop(ctx)
 		}
 	}
+}
+
+// Flush ingests the dirty files and removes them from the set. A slowly replayed
+// file that is not due yet stays in it, and the returned duration says when to
+// call again (0: nothing is waiting). Such a file is read once it is due whether
+// or not it changed again, so the index ends up complete. IngestAll is not
+// limited, and at shutdown the next start's catch-up reads what was waiting.
+func (w *Watcher) Flush(ctx context.Context, dirty map[string]struct{}) time.Duration {
+	now := time.Now
+	if w.Now != nil {
+		now = w.Now
+	}
+	rp, _ := w.ing.(replayer)
+	for path := range dirty {
+		if ctx.Err() != nil {
+			return 0
+		}
+		start := now()
+		if start.Before(w.notBefore[path]) {
+			continue
+		}
+		if _, _, err := w.ing.IngestFile(ctx, path, false); err != nil {
+			w.log.Warn("watch ingest failed", "file", path, "err", err)
+		}
+		delete(dirty, path)
+		if rp == nil || !rp.WholeFileReplay(path) {
+			continue
+		}
+		end := now()
+		if took := end.Sub(start); took >= replaySlow {
+			if w.notBefore == nil {
+				w.notBefore = map[string]time.Time{}
+			}
+			w.notBefore[path] = end.Add(min(replayFactor*took, replayMaxWait))
+		} else {
+			delete(w.notBefore, path)
+		}
+	}
+	var wait time.Duration
+	at := now()
+	for path := range dirty {
+		// Already due (a later file in this pass took the time) still needs a call.
+		d := max(w.notBefore[path].Sub(at), time.Millisecond)
+		if wait == 0 || d < wait {
+			wait = d
+		}
+	}
+	return wait
 }
 
 func (w *Watcher) backstop(ctx context.Context) {

@@ -67,3 +67,28 @@ func TestWatchDirAsksTheSourceOwningTheRoot(t *testing.T) {
 		}
 	}
 }
+
+// One root being a string prefix of another must not make it hold the other's
+// files.
+func TestRoutingWithRootsSharingAPrefix(t *testing.T) {
+	base := t.TempDir()
+	short, long := filepath.Join(base, "b"), filepath.Join(base, "bc")
+	ing := New(openTestDB(t), nil)
+	ing.AddSource(codexSource{root: short})
+	ing.AddSource(antigravitySource{root: long})
+	for path, want := range map[string]string{
+		filepath.Join(short, "rollout-1.jsonl"):                                           "codex",
+		filepath.Join(short, "stray.jsonl"):                                               "",
+		filepath.Join(long, "conv", ".system_generated", "logs", "transcript_full.jsonl"): "antigravity",
+		filepath.Join(long, "rollout-1.jsonl"):                                            "",
+		filepath.Join(base, "bcd", "x.jsonl"):                                             "claude-code",
+	} {
+		got := ""
+		if s := ing.sourceFor(path); s != nil {
+			got = s.Name()
+		}
+		if got != want {
+			t.Errorf("sourceFor(%s) = %q, want %q", path, got, want)
+		}
+	}
+}

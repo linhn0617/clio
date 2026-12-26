@@ -91,6 +91,13 @@ conversations collapse onto those ids, and `doctor` warns about orphan sessions.
 Rollout files under `~/.codex/sessions` route as before. A stray `.jsonl` there stops being
 indexed as an empty Claude Code session. Rows already stored for one are left alone.
 
+No source reads such a file any more, so the rest of clio treats it as ignored rather than
+broken. The Codex registry entry declares `IsTranscript`, the same function `codexSource.Owns`
+uses. `doctor` counts rows for files below a root that its source does not accept as `ignored`
+in source reconciliation and index freshness, without failing. `clio index --full` does not
+report their pruned `raw_json` as unrestored, and `prune-raw` and raw retention no longer prune
+them, since no re-index could bring it back.
+
 **`doctor` coverage.** `coverageBySource` compares every `.jsonl` below a root with the tracked
 files, so N conversations would show `4N on disk, N tracked` and fail for good. `registry.Entry`
 therefore gets one optional field, `IsTranscript func(root, path string) bool`, where nil means
@@ -120,10 +127,15 @@ they were under 100 KiB.
 - **Chunk files are not read.** A single chunk is not valid JSONL, and the main file has
   everything.
 - **Lost beginning is still refused**, as a guard for what was not observed (a conversation far
-  larger than 280 KB, or one that `agy` compacts): if the first line's `step_index` is above 0
-  and clio already holds messages for the session, `ParseFile` returns an error. Nothing is
-  committed, the old rows stay, and `doctor` keeps reporting the file. If clio holds nothing
-  yet, it indexes what is there and logs a warning.
+  larger than 280 KB, or one that `agy` compacts). A file's starting step is the first
+  `step_index` read, less one for each line before it that has none (unreadable, `{}`, `null`).
+  If clio already holds messages for the session and the file starts later than the one they
+  were indexed from, or has no line with a `step_index`, `ParseFile` returns an error. Nothing
+  is committed, the old rows stay, and `doctor` keeps reporting the file. If clio holds nothing
+  yet, it indexes what is there and logs a warning, and the conversation keeps being indexed as
+  it grows. The starting step is kept as `step:N` in `ingest_state.head_fingerprint`, which only
+  incremental resume reads and a whole-file-replay source never does, so no migration is
+  needed. A row without the mark counts as starting at step 0.
 
 ## 3. Step mapping
 
@@ -190,9 +202,11 @@ might produce, remove only complete `<ADDITIONAL_METADATA>` and `<USER_SETTINGS_
 and keep everything else. Indexing some metadata is a smaller error than losing what the user
 wrote.
 
-The order is `redactString`, then unwrap, then trim, then the emptiness check, matching
-`Parser.ParseLine`. `redactString` also removes `<private>` elements, so a prompt that was only
-a private block does not become an empty turn. `stripHarnessWrappers` is not reused: its tags
+The order is: remove `<private>` elements, unwrap, redact, trim, then the emptiness check.
+Redaction cannot run first: its patterns allow line breaks after `token:` or `password=`, so a
+request ending that way would have the closing tag taken for the secret and agy's metadata
+indexed as the user's words. Removing `<private>` first means a prompt that was only a private
+block does not become an empty turn. `stripHarnessWrappers` is not reused: its tags
 are Claude Code's.
 
 ## 4. Whole-file replay or incremental
@@ -215,11 +229,24 @@ interactive session, and across a second and third chunk file, were each a byte 
 next. Editing a turn, other `agy` versions and compaction were not sampled. The usage and MCP rows above would favour
 replay even if append-only were certain.
 
-The cost is real. The watcher batches events every 500 ms, so an active long conversation is
-rewritten repeatedly, and repeated FTS rewrites leave tombstones, which `doctor`'s `fts bloat`
-check exists to catch. Task 7.4 measures this on a synthetic 5,000-step transcript. If the median
-replay exceeds the 500 ms batch window, replay cannot keep up with an active session and the
-choice must be revisited before release.
+The cost is real. The watcher batches events every 500 ms, so an active long conversation would
+be rewritten back to back, and repeated FTS rewrites leave tombstones, which `doctor`'s `fts
+bloat` check exists to catch. On a synthetic 5,000-step transcript one replay took a median of
+2.5 to 3.2 s (`measurements.md`), far over the batch window.
+
+**Decision (maintainer): keep whole-file replay and limit how often it runs.** The limit is in
+the watcher, only for sources whose `WholeFileReplay` is true, and its state is in memory:
+
+- A replay under **250 ms** (half the batch window) is not limited.
+- After a slower one, the next read of that file waits **5 times** as long as it took, so the
+  watcher spends at most about a sixth of the time replaying it.
+- The wait is at most **30 s**, which bounds how far the index lags, and keeps it below the
+  60 s backstop. Beyond a 6 s replay this cap wins and the share rises.
+- A deferred file is read when due, whether or not it changed again, so the index ends up
+  complete. Full passes (`IngestAll`: the backstop, `clio index`, catch-up) are not limited. At
+  shutdown nothing is flushed; the next start's catch-up reads what was waiting.
+
+Claude Code and Codex read only new bytes and are unaffected.
 
 **When to switch.** All of the following, as a separate change:
 
@@ -335,7 +362,8 @@ checkpoint wait.
 - Rows are per model. A step with no `model` uses `(unknown)`.
 - Steps are deduplicated by `response_id`, with the later one winning. A `PLANNER_RESPONSE`
   without a `response_id` or token fields counts in `usage_skipped` and is not summed, following
-  the Claude Code rule for events without a uuid.
+  the Claude Code rule for events without a uuid. Such a step does not replace the counts of an
+  earlier step with the same id.
 - Whether `output_tokens` includes thinking tokens is unknown, and the docs will not claim it.
 
 ## 8. Activity targets and clio's own calls
@@ -355,7 +383,10 @@ leaves `Arguments` out, and the `tool` target is `call_mcp_tool`.
 
 Calls whose `ServerName` is `clio` are dropped. Results have no call id, so every `GENERIC` step
 up to the next `PLANNER_RESPONSE` or `USER_INPUT` is dropped with them. In a mixed step this
-loses an unrelated result, which is better than clio indexing its own output. Two limits: the
+loses an unrelated result, which is better than clio indexing its own output. The same applies
+after a line that cannot be read, since it may have been the call. A dropped result that reports
+a background task (`task id: <conversation_id>/task-<n>`) also drops that task's later report.
+No clio call running in the background has been observed. Two limits: the
 server name is whatever the user chose in `agy mcp add`, so clio registered under another name
 is not recognised; and before its first MCP call `agy` reads
 `~/.gemini/antigravity-cli/mcp/<server>/instructions.md` and `<tool>.json` with `read_file`,

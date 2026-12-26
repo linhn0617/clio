@@ -199,7 +199,10 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		if rec.retained > 0 {
 			detail += fmt.Sprintf(", %d retained (transcript deleted, index kept)", rec.retained)
 		}
-		// Every category above is a real discrepancy between the index and its source
+		if rec.ignored > 0 {
+			detail += fmt.Sprintf(", %d ignored (not a transcript of the source holding it)", rec.ignored)
+		}
+		// Every category above but ignored is a real discrepancy between the index and its source
 		// files: none of them may be silently treated as healthy, or doctor would
 		// report OK/exit 0 while the detail text itself lists live problems. A partial
 		// last line is not one: nothing can index it until its writer finishes it.
@@ -514,6 +517,9 @@ type reconcileStats struct {
 	tracked                                            int // rows in ingest_state
 	missing, preserved, retained, truncated, rewritten int
 	lag                                                int // files with a complete unindexed line
+	// ignored counts rows for files no source indexes (registry.Ignored); they
+	// are not checked, as no ingest pass will ever touch them.
+	ignored int
 	// partial counts the files whose only new bytes are a last line without its
 	// newline: a session that stopped mid-write. Ingest absorbs only complete lines,
 	// so no re-index clears it; it is reported, never a warning.
@@ -529,6 +535,7 @@ func reconcile(database *db.DB, availRoots []string, now time.Time) (st reconcil
 		return st, qerr
 	}
 	defer rows.Close()
+	roots := registry.Roots()
 	for rows.Next() {
 		var path string
 		var lastSize, lastMtime, offset int64
@@ -537,6 +544,10 @@ func reconcile(database *db.DB, availRoots []string, now time.Time) (st reconcil
 			return reconcileStats{}, serr
 		}
 		st.tracked++
+		if registry.Ignored(roots, path) {
+			st.ignored++
+			continue
+		}
 		fi, statErr := os.Stat(path)
 		if statErr != nil {
 			// A file marked missing was deleted at the source and its index kept on

@@ -81,7 +81,7 @@ stated in terms of the registry.
 
 - **Users without `agy`**: no change, except that a stray non-rollout `.jsonl` under
   `~/.codex/sessions` is no longer indexed as an empty Claude Code session, and `doctor`
-  coverage reports it instead.
+  reports it, and any row an earlier version stored for it, as ignored instead.
 - **Users with `agy`**: conversations are indexed on the next run and hidden by default. The
   index grows with their history.
 - **Release**: the parser may merge early, but the registry entry and adapter registration

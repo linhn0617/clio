@@ -44,10 +44,12 @@ that is not valid JSON, exceeds the line cap, or has an unrecognised step `type`
 skipped and counted as unparsed without affecting the other lines. A repeated `step_index`
 SHALL be logged and its text kept, never silently dropped.
 
-When the first line of a transcript has a `step_index` above 0 and messages are already indexed
-for that session, the pass SHALL fail without changing any stored row or the file's stored
-offset, so the file stays visible to `doctor`. When nothing is indexed for the session yet, the
-available steps SHALL be indexed and a warning logged.
+A file's starting step is the first `step_index` read, less one for each line before it that
+has none. When messages are already indexed for the session and the file starts later than the
+one they were indexed from, or no line has a `step_index`, the pass SHALL fail without changing
+any stored row or the file's stored offset, so the file stays visible to `doctor`. When nothing
+is indexed for the session yet, the available steps SHALL be indexed and a warning logged, and
+later versions of the file with the same starting step SHALL be accepted.
 
 #### Scenario: A continued conversation
 
@@ -64,6 +66,18 @@ available steps SHALL be indexed and a warning logged.
 - **WHEN** an indexed transcript is replaced by one whose first step has `step_index` 40
 - **THEN** every previously indexed message SHALL remain searchable, on an incremental and on a
   full re-index, and `doctor` SHALL report the file as not reconciled
+
+#### Scenario: A first line without a step index
+
+- **WHEN** an indexed transcript is replaced by one whose first line is `{}` and whose next has
+  `step_index` 40, or by one with no readable step
+- **THEN** every previously indexed message SHALL remain
+
+#### Scenario: A conversation first indexed without its beginning
+
+- **WHEN** a transcript starting at `step_index` 40 is indexed and then grows
+- **THEN** the new steps SHALL be indexed, and a later version starting after step 40 SHALL be
+  refused
 
 #### Scenario: An unknown step type stays visible
 
@@ -91,7 +105,7 @@ last `</USER_REQUEST>` in the step; everything after it, including `<ADDITIONAL_
 only complete `<ADDITIONAL_METADATA>` and `<USER_SETTINGS_CHANGE>` elements and keep the rest;
 an opener without a closer SHALL keep all text after the opener. A user step that is empty
 after this SHALL NOT produce a message or count as a turn. Unwrapping SHALL run after
-redaction and `<private>` removal, and SHALL NOT alter `raw_json`.
+`<private>` removal and before secret redaction, and SHALL NOT alter `raw_json`.
 
 A tool result whose first two lines are `Created At: <RFC 3339 time>` and
 `Completed At: <RFC 3339 time>` SHALL be stored without those two lines; the rest, including the
@@ -104,6 +118,12 @@ starts any other way SHALL be kept whole. The system SHALL NOT read the
 - **WHEN** a user step wraps `change the file` in `<USER_REQUEST>` followed by
   `<ADDITIONAL_METADATA>` and `<USER_SETTINGS_CHANGE>` elements
 - **THEN** the user message content SHALL be exactly `change the file`
+
+#### Scenario: A request ending where a secret would follow
+
+- **WHEN** the text inside `<USER_REQUEST>` ends with `token:` or `password=` and metadata
+  elements follow the wrapper
+- **THEN** the user message SHALL contain none of the metadata
 
 #### Scenario: The user's own text mentions a tag
 
@@ -153,6 +173,18 @@ starts any other way SHALL be kept whole. The system SHALL NOT read the
 
 - **WHEN** a `GENERIC` step has `status` `ERROR`
 - **THEN** its text SHALL be indexed as a tool result
+
+#### Scenario: A result after an unreadable line
+
+- **WHEN** a line cannot be read (over the cap, not JSON, or a field of the wrong type) and
+  `GENERIC` steps follow before the next readable `PLANNER_RESPONSE` or `USER_INPUT`
+- **THEN** those results SHALL NOT be indexed, since the line may have been a call to clio
+
+#### Scenario: A clio call that runs in the background
+
+- **WHEN** a dropped result reports `task id: <conversation_id>/task-<n>` and a task report from
+  that task follows
+- **THEN** the report SHALL NOT be indexed
 
 ### Requirement: Antigravity project path and title come from the summaries database
 
@@ -337,7 +369,8 @@ no cross-file summing) and always writes the `(mixed)` model sentinel; Antigravi
 `input_tokens`, `cache_read_tokens` and `output_tokens` of the `PLANNER_RESPONSE` steps read in
 the same whole-file replay, counted once per `response_id` with the later step winning, and
 grouped by the step's `model`. An Antigravity `PLANNER_RESPONSE` step without a `response_id`
-or without token fields SHALL be counted in `usage_skipped` and not summed. The Claude usage scan SHALL run outside the write
+or without token fields SHALL be counted in `usage_skipped` and not summed, and SHALL NOT
+replace the counts of another step with the same `response_id`. The Claude usage scan SHALL run outside the write
 transaction, SHALL cover exactly the committed complete-line watermark `[0, newOffset)` with
 the same complete-line and line-cap semantics as text ingest, and the aggregate replacement
 SHALL execute inside the commit transaction after message inserts and before commit — on the
