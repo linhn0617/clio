@@ -81,7 +81,7 @@ func FileHistory(ctx context.Context, database *db.DB, key, excludeSession strin
 	}
 	rows.Close()
 	for i := range out {
-		// A command-only session keeps its row: it did touch the file.
+		// A session with no prompt keeps its row: it did touch the file.
 		if out[i].Title, _, err = displayTitle(ctx, database, out[i].SessionUUID, out[i].Title); err != nil {
 			return nil, 0, err
 		}

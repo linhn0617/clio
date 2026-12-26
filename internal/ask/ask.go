@@ -59,7 +59,8 @@ type Excerpt struct {
 	Text  string `json:"text"`
 	IsHit bool   `json:"is_hit"`
 
-	content string // the uncut message, so the budget floor can re-cut it
+	content string   // the uncut message, so the budget floor and Around can re-cut it
+	terms   []string // what the question searched for
 }
 
 // Ask builds the evidence bundle for a natural-language question: extract content
@@ -257,7 +258,7 @@ func assembleGroup(ctx context.Context, database *db.DB, uuid string, score floa
 	eg := EvidenceGroup{SessionUUID: uuid, Score: score}
 	for _, s := range seqs {
 		m := merged[s]
-		e := Excerpt{Seq: m.Seq, TS: m.TS, Role: m.Role, IsHit: hitSet[s], content: m.Content}
+		e := Excerpt{Seq: m.Seq, TS: m.TS, Role: m.Role, IsHit: hitSet[s], content: m.Content, terms: terms}
 		if e.IsHit {
 			e.Text = excerptAround(m.Content, opt.MaxExcerptLen, terms)
 		} else {

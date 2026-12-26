@@ -18,7 +18,8 @@ const titleScanRows = 50
 
 // displayTitle swaps a slash-command title for the start of the session's first
 // prompt. Done at display time so already-indexed sessions benefit. ok is false
-// when the title is a command and no prompt exists; title is returned as is.
+// when the title is a command and no prompt exists; shown is then the command
+// followed by the arguments it opened the session with, if any.
 func displayTitle(ctx context.Context, q Querier, uuid, title string) (shown string, ok bool, err error) {
 	if !slashCommand.MatchString(strings.TrimSpace(title)) {
 		return title, true, nil
@@ -33,16 +34,55 @@ func displayTitle(ctx context.Context, q Querier, uuid, title string) (shown str
 		return title, false, err
 	}
 	defer rows.Close()
+	shown, opened := title, false
 	for rows.Next() {
 		var content string
 		if err := rows.Scan(&content); err != nil {
 			return title, false, err
 		}
+		if !opened {
+			if name, args, found := commandCall(content); found {
+				opened = true
+				if name == strings.TrimSpace(title) && args != "" {
+					shown = name + " " + args
+				}
+			}
+		}
 		if isPrompt(content) {
 			return strings.TrimSpace(content), true, nil
 		}
 	}
-	return title, false, rows.Err()
+	return shown, false, rows.Err()
+}
+
+// commandCall reads the row Claude Code writes for a typed slash command. The
+// closing tag may be missing: the caller reads only the start of the row.
+func commandCall(content string) (name, args string, ok bool) {
+	s := strings.TrimSpace(content)
+	if !strings.HasPrefix(s, "<command-") {
+		return "", "", false
+	}
+	_, rest, ok := strings.Cut(s, "<command-name>")
+	if !ok {
+		return "", "", false
+	}
+	name, _, _ = strings.Cut(rest, "</command-name>")
+	_, args, _ = strings.Cut(s, "<command-args>")
+	args, _, _ = strings.Cut(args, "</command-args>")
+	return strings.TrimSpace(name), strings.TrimSpace(args), true
+}
+
+// hasReply reports whether the session holds any assistant text. Read from the
+// end, where a session that has some stops at once.
+func hasReply(ctx context.Context, q Querier, uuid string) (bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT 1 FROM messages
+		WHERE session_uuid = ? AND +role = 'assistant' AND TRIM(content) <> ''
+		ORDER BY seq DESC LIMIT 1`, uuid)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	return rows.Next(), rows.Err()
 }
 
 func isPrompt(content string) bool {

@@ -8,6 +8,17 @@ import (
 	"unicode/utf8"
 )
 
+// Around returns the excerpt cut for a display line of n runes: a hit longer
+// than that is re-cut from the whole message around the matched terms. Any
+// other excerpt is returned as is, its opening being what a line shows.
+func (e Excerpt) Around(n int) string {
+	// content is unset on an excerpt Ask did not build; +2 allows its ellipses.
+	if !e.IsHit || e.content == "" || utf8.RuneCountInString(e.Text) <= n+2 {
+		return e.Text
+	}
+	return excerptAround(e.content, n, e.terms)
+}
+
 // occurrence is one place a retrieval term appears, as rune offsets.
 type occurrence struct {
 	start, end, term int
