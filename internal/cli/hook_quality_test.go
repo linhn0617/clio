@@ -123,7 +123,6 @@ func TestRecallSlashCommandTitles(t *testing.T) {
 	h.session("only-slash", "/p", "", "/model", now)
 	h.message("only-slash", "user", "<command-name>/model</command-name>", "{}")
 	h.message("only-slash", "user", "<local-command-stdout>Set model</local-command-stdout>", "{}")
-	h.message("only-slash", "assistant", "slash-only closing", "{}")
 	h.session("clear-real", "/p", "", "/clear", now-10)
 	h.message("clear-real", "user", clearWrapper, "{}")
 	h.message("clear-real", "user", "Base directory for this skill: /x", `{"isMeta":true}`)
@@ -140,9 +139,56 @@ func TestRecallSlashCommandTitles(t *testing.T) {
 			t.Errorf("digest missing %q\n%s", want, got)
 		}
 	}
-	for _, bad := range []string{"/model", "/clear", "slash-only closing"} {
+	for _, bad := range []string{"/model", "/clear"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("digest carries %q\n%s", bad, got)
+		}
+	}
+}
+
+func commandWrapper(name, args string) string {
+	return "<command-message>" + name[1:] + "</command-message>\n<command-name>" + name + "</command-name>\n<command-args>" + args + "</command-args>"
+}
+
+// A conversation driven only by a slash command did real work: it is listed
+// under the command and its arguments.
+func TestRecallKeepsCommandOnlyWork(t *testing.T) {
+	h := newRecallDB(t)
+	now := time.Now().Unix()
+	// Opened outside the project; its subagent worked inside it.
+	h.session("codex-000", "/home", "", "/codex", now)
+	h.message("codex-000", "user", commandWrapper("/codex", "修好排序 bug"), "{}")
+	h.message("codex-000", "user", "Base directory for this skill: /x", `{"isMeta":true}`)
+	h.message("codex-000", "assistant", "排序修好了", "{}")
+	h.message("codex-000", "tool_use", "Bash x", "{}")
+	h.session("agent-one", "/p", "codex-000", "Task one", now-5)
+	h.session("skill-000", "/p", "", "/review", now-100)
+	h.message("skill-000", "user", commandWrapper("/review", ""), "{}")
+	h.message("skill-000", "assistant", "review done", "{}")
+	h.session("model-000", "/p", "", "/model", now-10)
+	h.message("model-000", "user", commandWrapper("/model", "opus"), "{}")
+	h.message("model-000", "assistant", "  ", "{}")
+
+	got := recallDigest(recallHook{}, "/p", "14d", 5, 600, false)
+	for _, want := range []string{
+		"  /codex 修好排序 bug (2 turns, started in /home)",
+		"  /review (2 turns)\n",
+		", codex-00, started in /home):\n  排序修好了",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("digest missing %q\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "/model") {
+		t.Errorf("session without assistant text listed\n%s", got)
+	}
+
+	h.touch("codex-000", "/p/a.go", now)
+	h.touch("model-000", "/p/a.go", now-10)
+	hist := fileHistoryDigest(h.path, "/p/a.go", "", 0, 10)
+	for _, want := range []string{"/codex 修好排序 bug (codex-00)", "/model opus (model-00)"} {
+		if !strings.Contains(hist, want) {
+			t.Errorf("file history missing %q\n%s", want, hist)
 		}
 	}
 }
@@ -176,7 +222,7 @@ func TestRecallFiltersNoise(t *testing.T) {
 	h := newRecallDB(t)
 	h.session("main-0000", "/p", "", "Main", time.Now().Unix())
 	noise := []string{
-		"sleep 30", "  sleep 5 && gh run view", "FOO=1 sleep 2", "/bin/sleep 9",
+		"sleep 30", "  sleep 5; cat /tmp/out", "FOO=1 sleep 2", "/bin/sleep 9",
 		"cd /p", "ls -la", "  pwd", "cat go.mod", `echo "hi"`, "/bin/ls x", `A="b c" B=2 cat x`,
 		"go run /tmp/x.go", "python3 /private/tmp/claude/s.py", "bash scratchpad/run.sh", "D=/tmp/x; make",
 	}
@@ -203,6 +249,28 @@ func TestRecallFiltersNoise(t *testing.T) {
 	}
 	if !strings.Contains(got, "/p/real.go") {
 		t.Errorf("real file missing\n%s", got)
+	}
+}
+
+func TestRecallTempFiles(t *testing.T) {
+	h := newRecallDB(t)
+	now := time.Now().Unix()
+	h.session("main-0000", "/p", "", "Main", now)
+	keep := []string{"/p/storage/tmp/x.go", "/p/tmp/y.go", "/p/scratchpad_test.go", "/p/docs/my-scratchpad.md"}
+	drop := []string{"/p/scratchpad/notes.md", "/p/a/scratchpad/b.go"}
+	for _, f := range append(append([]string{}, keep...), drop...) {
+		h.touch("main-0000", f, now)
+	}
+	got := recallDigest(recallHook{}, "/p", "14d", 20, 600, false)
+	for _, f := range keep {
+		if !strings.Contains(got, f+" (1x)") {
+			t.Errorf("project file %q dropped\n%s", f, got)
+		}
+	}
+	for _, f := range drop {
+		if strings.Contains(got, f) {
+			t.Errorf("scratch file %q listed\n%s", f, got)
+		}
 	}
 }
 
@@ -313,9 +381,26 @@ func TestFileHistoryHookExpiresOldMarkers(t *testing.T) {
 	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
 	}
+	// Unexpired: another conversation's, and this one's from an earlier call.
+	other := filepath.Join(root, "other")
+	own := newSeenMarks(filepath.Dir(h.path), "s1", "").dir
+	recent := time.Now().Add(-seenTTL + time.Hour)
+	for _, dir := range []string{other, filepath.Join(root, "recent-other")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(filepath.Join(root, "recent-other"), recent, recent); err != nil {
+		t.Fatal(err)
+	}
 	fileHistoryHook(hookReadPayload("/p/a.go", "s1", ""), h.path, 10)
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Errorf("stale markers kept: %v", err)
+	}
+	for _, dir := range []string{other, filepath.Join(root, "recent-other"), own} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("unexpired markers swept: %v", err)
+		}
 	}
 }
 

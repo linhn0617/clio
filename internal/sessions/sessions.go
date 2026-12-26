@@ -7,8 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -707,9 +705,7 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 	// say nothing about where this project left off.
 	files, err := activityByKind(ctx, database, activityQuery{kind: "file", since: since, project: projectPrefix,
 		excludeSession: excludeSession, valueUnder: projectPrefix, limit: limitActivity,
-		// Judged below the project, so a project that itself lives in a temp
-		// directory keeps its files.
-		keep: func(v string) bool { return !inTempDir(strings.TrimPrefix(v, strings.TrimRight(projectPrefix, "/"))) }})
+		keep: func(v string) bool { return !isTempPath(v, strings.TrimRight(projectPrefix, "/")) }})
 	if err != nil {
 		return Recall{}, err
 	}
@@ -754,13 +750,13 @@ func GetRecall(ctx context.Context, database *db.DB, projectPrefix, excludeSessi
 	return r, nil
 }
 
-// recallSessions is the limit conversations that last worked in the project and
-// have something to be titled by. Each session under the project is followed up
+// recallSessions is the limit conversations that last worked in the project,
+// leaving out bare slash commands that got no reply. Each session under the project is followed up
 // to its top-level ancestor, wherever that was started; EndedAt is the latest
 // time the conversation worked here, not the ancestor's own end. A subagent
 // whose chain reaches an unindexed parent is dropped.
 // debt: only the limit*10 most recent conversations are examined; widen if
-// command-only sessions ever crowd real ones out of the digest.
+// empty command sessions ever crowd real ones out of the digest.
 func recallSessions(ctx context.Context, database *db.DB, project, excludeSession string, since int64, limit int) ([]Session, error) {
 	if limit <= 0 {
 		limit = 5
@@ -798,7 +794,15 @@ func recallSessions(ctx context.Context, database *db.DB, project, excludeSessio
 			return nil, err
 		}
 		if !ok {
-			continue
+			// No prompt to show: work driven by the command alone still counts,
+			// a bare /clear or /model does not.
+			replied, err := hasReply(ctx, database, s.UUID)
+			if err != nil {
+				return nil, err
+			}
+			if !replied {
+				continue
+			}
 		}
 		s.Title = title
 		if out = append(out, s); len(out) == limit {
@@ -806,37 +810,6 @@ func recallSessions(ctx context.Context, database *db.DB, project, excludeSessio
 		}
 	}
 	return out, nil
-}
-
-// envPrefix is the NAME=value assignments that may precede a command.
-var envPrefix = regexp.MustCompile(`^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"';|&]*)\s+)*`)
-
-// noiseCommand reports a command that says nothing about where work stands: a
-// wait, a lone look around, or work on temp files. project's own path is not
-// counted as temp.
-func noiseCommand(cmd, project string) bool {
-	if p := strings.TrimRight(project, "/"); p != "" {
-		cmd = strings.ReplaceAll(cmd, p, ".")
-	}
-	if inTempDir(cmd) {
-		return true
-	}
-	rest := cmd[len(envPrefix.FindString(cmd)):]
-	words := strings.Fields(rest)
-	if len(words) == 0 {
-		return false
-	}
-	switch path.Base(words[0]) {
-	case "sleep":
-		return true
-	case "cd", "ls", "pwd", "cat", "echo":
-		return !strings.ContainsAny(rest, ";|\n") && !strings.Contains(rest, "&&")
-	}
-	return false
-}
-
-func inTempDir(s string) bool {
-	return strings.Contains(s, "/tmp/") || strings.Contains(s, "scratchpad")
 }
 
 // Bucket is one row of an activity summary.

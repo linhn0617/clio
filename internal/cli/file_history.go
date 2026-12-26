@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -392,7 +391,7 @@ func bashFileCandidates(command, cwd string, max int) []candidateFile {
 	if !filepath.IsAbs(cwd) || strings.TrimSpace(command) == "" {
 		return nil
 	}
-	toks, ok := shellwords.Scan(stripHeredocBodies(command))
+	toks, ok := shellwords.Scan(sessions.StripHeredocBodies(command))
 	if !ok {
 		return nil
 	}
@@ -473,36 +472,6 @@ func bashFileCandidates(command, cwd string, max int) []candidateFile {
 		}
 	}
 	return out
-}
-
-// heredocStart finds `<<WORD`, `<<-WORD`, `<<'WORD'` or `<<"WORD"` (not `<<<`). A delimiter never
-// starts with a digit and `<<` is not preceded by `(`, so `$((1<<2))` and `((x<<2))` shifts are not heredocs.
-var heredocStart = regexp.MustCompile(`(?:^|[^<(])<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([^\s;|&()<>'"\\0-9][^\s;|&()<>'"\\]*))`)
-
-// stripHeredocBodies removes heredoc bodies (the lines after a `<<WORD` line up
-// to the terminator line) so text that is only data never yields a candidate and
-// stray quotes inside it cannot unbalance the scan. The command line itself is
-// kept. A heredoc marker inside a quoted string over-strips; that only drops
-// candidates.
-func stripHeredocBodies(command string) string {
-	lines := strings.Split(command, "\n")
-	var out []string
-	for i := 0; i < len(lines); i++ {
-		out = append(out, lines[i])
-		for _, m := range heredocStart.FindAllStringSubmatch(lines[i], -1) {
-			word := m[2] + m[3] + m[4]
-			for i++; i < len(lines); i++ {
-				l := lines[i]
-				if m[1] == "-" {
-					l = strings.TrimLeft(l, "\t")
-				}
-				if l == word {
-					break
-				}
-			}
-		}
-	}
-	return strings.Join(out, "\n")
 }
 
 // evalSymlinks is swappable so a test can count resolutions.
