@@ -28,34 +28,24 @@ clio 也能索引 OpenAI Codex CLI（`~/.codex/sessions/`）與 Google Antigravi
 
 能讓你和 coding agent 回頭查過去 session 的工具不只一個。claude-mem 和 engram 主要搜尋從 session 整理出來的筆記；clio、cass、claude-history 搜尋的是對話本身，三者有不少共通點：都能在本機做關鍵字搜尋、不必下載模型，也都能讓 agent 搜尋後再打開命中處前後的訊息。
 
-在後面這三個之中，有一項差異是 clio 少了功能：cass 和 claude-history 另外提供語意搜尋，clio 沒有。agent 使用它們的方式也不同：clio 提供 MCP server，由 `clio install-mcp` 註冊到 Claude Code；cass 有 CLI，也有 MCP server（`cass serve --stdio --mcp`）；claude-history 則是用 skill 執行它的 CLI。
+clio 主要缺的是語意搜尋，cass、claude-history 和 claude-mem 都有；用 clio 查詢時，用詞必須和當時寫下的文字有重疊。clio、cass、claude-history 讓 agent 使用的方式也不同：clio 提供 MCP server，由 `clio install-mcp` 註冊到 Claude Code；cass 有 CLI，也有 [MCP server](https://github.com/Dicklesworthstone/coding_agent_session_search/blob/main/docs/SEARCH_SERVICE.md#mcp-integration)；claude-history 則是用 skill 執行它的 CLI。
 
 | 工具 | 搜尋什麼 | 搜尋方式 | 涵蓋的 agent | 介面 |
 |------|----------|----------|--------------|------|
-| **clio** | 對話文字；工具呼叫、工具輸出與 thinking 要另外指定 | 關鍵字 | Claude Code；Codex CLI 與 Antigravity CLI 要帶 `--source` | MCP、CLI、TUI |
-| [claude-mem](https://github.com/thedotmack/claude-mem) | 由另一個 LLM agent 撰寫的觀察紀錄與 session 摘要，加上你的 prompt；開啟設定後可搜工具原始資料 | 關鍵字與語意 | Claude Code、Codex、Cursor、OpenCode 等 | MCP、CLI、網頁檢視器 |
+| **clio** | 使用者與 assistant 的訊息；工具呼叫、工具輸出與 thinking 要另外指定（[詳情](#clio-索引哪些內容)） | 關鍵字 | Claude Code；Codex CLI 與 Antigravity CLI 要帶 `--source` | MCP、CLI、TUI |
+| [claude-mem](https://github.com/thedotmack/claude-mem) | 由另一個 LLM agent 撰寫的觀察紀錄與 session 摘要，加上你的 prompt；開啟設定後可搜工具原始資料 | 關鍵字與語意 | Claude Code、Codex、Cursor、OpenCode 等 | MCP、CLI、網頁檢視器、HTTP API |
 | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | 多種 agent 的 session 歷史 | 關鍵字；安裝模型後可用語意 | 很多種，包含 Claude Code、Codex、Gemini CLI、Cursor | CLI、TUI、MCP |
 | [engram](https://github.com/Gentleman-Programming/engram) | agent 存下的記憶，加上從 subagent 回報擷取的學習重點；存下的 prompt 用另一個搜尋查 | 關鍵字 | Claude Code、Codex、OpenCode、Gemini CLI 與其他 MCP client | MCP、CLI、TUI、HTTP API |
-| [claude-history](https://github.com/raine/claude-history) | 使用者與 assistant 的訊息，以及工具結果 | 關鍵字與語意 | Claude Code、Codex、Pi、Oh My Pi | CLI、TUI、skill |
+| [claude-history](https://github.com/raine/claude-history) | 使用者與 assistant 的訊息，以及工具結果；給 agent 用的搜尋還包含工具呼叫與 thinking | 關鍵字與語意 | Claude Code、Codex、Pi、Oh My Pi | CLI、TUI |
 
-clio 並不是把 Claude Code 的 session 檔一字不差地收進索引。文字進入搜尋索引之前，clio 會：
+其他工具還有一些 clio 沒有的功能，例如：
 
-- 遮蔽可辨識的機密，並移除 `<private>` 區塊；
-- 移除 Claude Code 寫進使用者訊息的四種區塊：`<system-reminder>`、`<task-notification>`、`<local-command-caveat>`，以及 `<agent-message>`（內容是另一個 agent 轉來的訊息）；
-- 截掉超過 64 KiB 的文字的中段，並略過 session 檔中超過 16 MiB 的單行；
-- 每個工具呼叫只保留工具名稱，最多再加一個參數的開頭（例如指令的第一行，或檔案路徑；上限 200 bytes）；
-- 不收 clio 自己的 MCP 工具呼叫與結果。
-
-工具呼叫、工具輸出與 thinking 會進索引，但預設不搜尋；要一起搜尋，CLI 請加 `--include-tool-output`，MCP 請用 `include_tool_output`。
-
-其他工具有、clio 沒有的功能（舉例）：
-
-- **claude-mem**：由 LLM 濃縮並帶進新 session 的筆記、語意搜尋、網頁檢視器、可選的雲端同步。
-- **cass**：語意搜尋、支援的 agent 多出許多、可跨多台電腦搜尋。
+- **claude-mem**：由 LLM 濃縮並帶進新 session 的筆記、網頁檢視器、可選的雲端同步。
+- **cass**：支援的 agent 多出許多、可跨多台電腦搜尋。
 - **engram**：由 agent 刻意記下的決策，可透過 Git 或可選的雲端分享。
-- **claude-history**：語意搜尋，以及從 TUI 接續（resume）或分支（fork）對話。
+- **claude-history**：從 TUI 接續（resume）或分支（fork）對話。
 
-因為沒有語意搜尋，clio 的查詢用詞必須和當時寫下的文字有重疊。其他專案的內容依據它們 2026 年 12 月時的 README 與文件，現況請以各專案為準。
+其他專案的內容依據它們 2026 年 12 月時的 README、文件與原始碼，現況請以各專案為準。
 
 ## 開始使用
 
@@ -134,6 +124,20 @@ clio config raw-retention 14d   # 之後只保留最近 14 天內有活動的 se
 ### Claude Code 刪掉舊逐字稿時
 
 Claude Code 會把超過 `cleanupPeriodDays`（預設 **30** 天）的 session 逐字稿從 `~/.claude/projects/` 刪掉。從本版起，逐字稿被刪後 clio 仍保留該 session 已索引的副本，所以搜尋、`ask`、`show` 與用量在較舊的歷史上照常可用。若也想保留原始逐字稿，請在 `~/.claude/settings.json` 調高 `cleanupPeriodDays`（例如 `"cleanupPeriodDays": 365`）。`clio doctor` 會顯示以這種方式保留的 session 數；`clio index --purge-missing` 會把它們從索引刪除（`clio mcp` 持有索引鎖時會拒絕；24 小時內（含）大量消失時也會拒絕（相隔超過 24 小時的批次分開計算），那通常是目錄沒掛載而不是真的刪除，可加 `--force` 覆寫）。
+
+## clio 索引哪些內容
+
+clio 並不是把 Claude Code 的 session 檔一字不差地收進索引。文字進入搜尋索引之前，clio 會：
+
+- 只收檔案裡的使用者與 assistant 訊息事件，其他紀錄一律略過。你在 Claude 工作時送出的訊息，有一部分可能只被 Claude Code 存成附件紀錄，這些也不會收；
+- 只取這些事件裡的文字，不收圖片和其他附加檔案的內容；
+- 遮蔽可辨識的機密，並移除 `<private>` 區塊（見[隱私](#隱私)）；
+- 移除 Claude Code 寫進使用者訊息的四種區塊，條件是開標籤在行首、閉標籤在行尾：`<system-reminder>`、`<task-notification>`、`<local-command-caveat>`，以及 `<agent-message>`（內容是另一個 agent 轉來的訊息）；
+- 截掉超過 64 KiB 的文字的中段，並略過 session 檔中超過 16 MiB 的單行；
+- 每個工具呼叫只保留工具名稱，最多再加一個參數的開頭（例如指令的第一行，或檔案路徑；上限 200 bytes）；
+- 不收 clio 自己的 MCP 工具呼叫與結果。
+
+工具呼叫、工具輸出與 thinking 會進索引，但預設不搜尋。要一起搜尋，請在 `clio search` 加上 `--include-tool-output`，或在 MCP 的 `search` 工具帶 `include_tool_output`。
 
 ## MCP tools
 
