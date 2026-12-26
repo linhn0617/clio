@@ -1,6 +1,6 @@
 # clio
 
-Search and browse your Claude Code conversation history from the terminal — and let Claude search it too.
+Local full-text search over your Claude Code conversation history, for you in the terminal and for Claude over MCP. It quotes past messages as they were written, with the session they came from: clio calls no LLM, writes no summaries, and keeps its index on your machine.
 
 English | [繁體中文](./README_zh-TW.md)
 
@@ -14,6 +14,27 @@ It is local-first, read-only against your `.claude` data, and never writes to yo
 It can also index OpenAI Codex CLI (`~/.codex/sessions/`) and Google Antigravity CLI (`agy`) history. Both are opt-in for display: they appear in results only when you pass `--source`. Indexing is automatic: when the directory exists, clio indexes it the next time it indexes (`clio index`, a search, or a running `clio mcp`), with or without `--source`. For `agy`, clio reads `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` and `~/.gemini/antigravity-cli/conversation_summaries.db` (with its `-wal` file), and writes to neither; it reads a temporary copy of the database that it keeps in its own data directory. See [what is and is not covered](./docs/USAGE.md#antigravity-cli-agy).
 
 📖 **Full usage guide (bilingual):** [docs/USAGE.md](./docs/USAGE.md)
+
+## How clio differs from similar tools
+
+Several tools help a coding agent remember past sessions. The main difference is what you get back: clio searches the original conversation, so you can check what was actually said.
+
+| Tool | What a search looks through | Search method | Agents covered | Ways to query |
+|------|-----------------------------|---------------|----------------|---------------|
+| **clio** | Messages from your session files, as written (recognized secrets and `<private>` blocks removed); no LLM involved | Keywords: SQLite FTS5, ranked by relevance and recency; substring scan for very short queries | Claude Code; Codex CLI and Antigravity CLI opt-in | MCP, CLI, TUI |
+| [claude-mem](https://github.com/thedotmack/claude-mem) | Observations and session summaries that a second LLM agent writes while yours works | Keywords (FTS5) plus local semantic search | Claude Code, Codex, Cursor, OpenCode and others | MCP, CLI, web viewer |
+| [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | Session history from many agents, normalized into its own archive | Keywords (BM25); local semantic search once a model is installed | Many, including Claude Code, Codex, Gemini CLI and Cursor | CLI, TUI, MCP |
+| [engram](https://github.com/Gentleman-Programming/engram) | Memories the agent chooses to save, rather than full transcripts | Keywords: SQLite FTS5 | Claude Code, Codex, OpenCode, Gemini CLI and other MCP clients | MCP, CLI, TUI, HTTP API |
+| [claude-history](https://github.com/raine/claude-history) | Your local history files | Fuzzy keyword search plus local semantic search | Claude Code, Codex, Pi, Oh My Pi | CLI, TUI, Claude Code skill |
+
+What the others offer that clio does not:
+
+- **claude-mem**: condensed notes carried into new sessions automatically, a web viewer, and optional cloud sync.
+- **cass**: semantic search, many more agents, and search across several machines.
+- **engram**: decisions the agent records on purpose, shareable through Git or an optional cloud.
+- **claude-history**: semantic search, and resuming or forking a conversation from its TUI.
+
+clio has no semantic search: a query has to share words with what was written. Entries about other projects come from their READMEs and docs as of December 2026; check there for current behaviour.
 
 ## Why not just `grep`?
 

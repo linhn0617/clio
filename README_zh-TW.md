@@ -1,6 +1,6 @@
 # clio
 
-在終端機搜尋、瀏覽你的 Claude Code 對話歷史 —— 也讓 Claude 自己能查。
+在本機全文搜尋你的 Claude Code 對話歷史：你在終端機查，Claude 透過 MCP 查。它逐字引用過去的訊息並標明出自哪個 session：clio 不呼叫任何 LLM、不寫摘要，索引留在你自己的電腦上。
 
 [English](./README.md) | 繁體中文
 
@@ -14,6 +14,27 @@ clio 把 Claude Code 的 session 檔（`~/.claude/projects/*.jsonl`）索引進�
 clio 也能索引 OpenAI Codex CLI（`~/.codex/sessions/`）與 Google Antigravity CLI（`agy`）的歷史。兩者在顯示上是 opt-in：帶 `--source` 才會出現在結果裡。索引則是自動的：只要目錄存在，clio 下一次做索引時（`clio index`、搜尋、或執行中的 `clio mcp`）就會索引它，不論有沒有帶 `--source`。針對 `agy`，clio 讀取 `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` 與 `~/.gemini/antigravity-cli/conversation_summaries.db`（含其 `-wal` 檔），兩者都不寫入；資料庫是先暫時複製到 clio 自己的資料目錄再讀副本。涵蓋與不涵蓋的範圍見[使用教學](./docs/USAGE.md#antigravity-cli-agy)。
 
 📖 **完整使用教學（中英對照）：** [docs/USAGE.md](./docs/USAGE.md)
+
+## clio 和同類工具的差別
+
+幫 coding agent 記住過去 session 的工具不只一個。主要差別在你查回來的是什麼：clio 搜尋的是原始對話，所以你能核對當時到底說了什麼。
+
+| 工具 | 搜尋的對象 | 檢索方式 | 涵蓋的 agent | 查詢介面 |
+|------|------------|----------|--------------|----------|
+| **clio** | session 檔裡的訊息原文（可辨識的機密與 `<private>` 區塊會移除）；不經過 LLM | 關鍵字：SQLite FTS5，依相關性與新近程度排序；極短查詢改用子字串掃描 | Claude Code；Codex CLI 與 Antigravity CLI 為 opt-in | MCP、CLI、TUI |
+| [claude-mem](https://github.com/thedotmack/claude-mem) | 另一個 LLM agent 在旁邊邊做邊寫的觀察紀錄與 session 摘要 | 關鍵字（FTS5）加本機語意搜尋 | Claude Code、Codex、Cursor、OpenCode 等 | MCP、CLI、網頁檢視器 |
+| [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | 多種 agent 的 session 歷史，正規化後存進自己的資料庫 | 關鍵字（BM25）；安裝模型後可用本機語意搜尋 | 很多種，包含 Claude Code、Codex、Gemini CLI、Cursor | CLI、TUI、MCP |
+| [engram](https://github.com/Gentleman-Programming/engram) | agent 主動選擇儲存的記憶，而非完整逐字稿 | 關鍵字：SQLite FTS5 | Claude Code、Codex、OpenCode、Gemini CLI 與其他 MCP client | MCP、CLI、TUI、HTTP API |
+| [claude-history](https://github.com/raine/claude-history) | 你本機的歷史紀錄檔 | 模糊關鍵字搜尋加本機語意搜尋 | Claude Code、Codex、Pi、Oh My Pi | CLI、TUI、Claude Code skill |
+
+別人有、clio 沒有的功能：
+
+- **claude-mem**：把濃縮過的筆記自動帶進新 session、網頁檢視器、可選的雲端同步。
+- **cass**：語意搜尋、支援多很多的 agent、可跨多台電腦搜尋。
+- **engram**：由 agent 刻意記下決策，可透過 Git 或可選的雲端分享。
+- **claude-history**：語意搜尋，以及從 TUI 接續（resume）或分支（fork）對話。
+
+clio 沒有語意搜尋：查詢用詞必須和當時寫下的文字有重疊。其他專案的內容依據它們 2026 年 12 月時的 README 與文件，現況請以各專案為準。
 
 ## 為什麼不直接用 `grep`？
 
