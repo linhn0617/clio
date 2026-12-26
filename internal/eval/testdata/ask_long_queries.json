@@ -1,0 +1,16 @@
+{
+  "queries": [
+    {
+      "id": "ask-long-en-01",
+      "query": "websocket heartbeat failure?",
+      "lang": "en",
+      "expect": [{"session": "s-long-en", "hit_seq": 0, "top_k": 3}]
+    },
+    {
+      "id": "ask-long-cjk-01",
+      "query": "快取雪崩是怎麼回事？",
+      "lang": "cjk",
+      "expect": [{"session": "s-long-cjk", "hit_seq": 0, "top_k": 3}]
+    }
+  ]
+}

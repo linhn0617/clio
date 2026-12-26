@@ -42,11 +42,11 @@ func estimateGroupTokens(eg EvidenceGroup) int {
 	return total
 }
 
-// floorTopGroupHits keeps only eg's hit excerpts, each truncated to
-// minExcerptRunes. It implements the keep-top-hits invariant's floor form: used
+// floorTopGroupHits keeps only eg's hit excerpts, each cut to minExcerptRunes
+// around its matched terms. It implements the keep-top-hits invariant's floor form: used
 // only when the top-ranked group's full assembly does not fit the remaining
 // budget, so the bundle still returns something rather than nothing.
-func floorTopGroupHits(eg EvidenceGroup) EvidenceGroup {
+func floorTopGroupHits(eg EvidenceGroup, terms []string) EvidenceGroup {
 	hits := EvidenceGroup{
 		SessionUUID: eg.SessionUUID,
 		Title:       eg.Title,
@@ -59,7 +59,9 @@ func floorTopGroupHits(eg EvidenceGroup) EvidenceGroup {
 		if !e.IsHit {
 			continue
 		}
-		e.Text = truncate(e.Text, minExcerptRunes)
+		// From the whole message: re-cutting Text would treat its ellipses
+		// as content and lose which sides are really cut.
+		e.Text = excerptAround(e.content, minExcerptRunes, terms)
 		hits.Excerpts = append(hits.Excerpts, e)
 	}
 	return hits

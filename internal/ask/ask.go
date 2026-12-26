@@ -58,6 +58,8 @@ type Excerpt struct {
 	Role  string `json:"role"`
 	Text  string `json:"text"`
 	IsHit bool   `json:"is_hit"`
+
+	content string // the uncut message, so the budget floor can re-cut it
 }
 
 // Ask builds the evidence bundle for a natural-language question: extract content
@@ -177,7 +179,7 @@ func Ask(ctx context.Context, database *db.DB, opt Options) (Answer, error) {
 	// invariant below, which takes precedence over the budget.
 	remaining := opt.MaxTokens
 	for i, uuid := range order {
-		eg, err := assembleGroup(ctx, database, uuid, aggOf[uuid], groups[uuid].hitSeqs, opt)
+		eg, err := assembleGroup(ctx, database, uuid, aggOf[uuid], groups[uuid].hitSeqs, terms, opt)
 		if err != nil {
 			return ans, err
 		}
@@ -196,7 +198,7 @@ func Ask(ctx context.Context, database *db.DB, opt Options) (Answer, error) {
 			// so a matching question never yields an empty bundle. This is
 			// the sole case where a group is partially emitted; the bundle's
 			// effective bound becomes max(opt.MaxTokens, these floor hits).
-			if hits := floorTopGroupHits(eg); len(hits.Excerpts) > 0 {
+			if hits := floorTopGroupHits(eg, terms); len(hits.Excerpts) > 0 {
 				ans.Groups = append(ans.Groups, hits)
 			}
 		}
@@ -224,7 +226,7 @@ func topKSum(scores []float64, k int) float64 {
 // assembleGroup windows each hit (up to maxHitsPerSession), merges overlapping
 // windows into one ordered excerpt list, marks the hits, and attaches the session
 // citation.
-func assembleGroup(ctx context.Context, database *db.DB, uuid string, score float64, hitSeqs []int, opt Options) (EvidenceGroup, error) {
+func assembleGroup(ctx context.Context, database *db.DB, uuid string, score float64, hitSeqs []int, terms []string, opt Options) (EvidenceGroup, error) {
 	hitSet := make(map[int]bool, len(hitSeqs))
 	for _, s := range hitSeqs {
 		hitSet[s] = true
@@ -255,13 +257,13 @@ func assembleGroup(ctx context.Context, database *db.DB, uuid string, score floa
 	eg := EvidenceGroup{SessionUUID: uuid, Score: score}
 	for _, s := range seqs {
 		m := merged[s]
-		eg.Excerpts = append(eg.Excerpts, Excerpt{
-			Seq:   m.Seq,
-			TS:    m.TS,
-			Role:  m.Role,
-			Text:  truncate(m.Content, opt.MaxExcerptLen),
-			IsHit: hitSet[s],
-		})
+		e := Excerpt{Seq: m.Seq, TS: m.TS, Role: m.Role, IsHit: hitSet[s], content: m.Content}
+		if e.IsHit {
+			e.Text = excerptAround(m.Content, opt.MaxExcerptLen, terms)
+		} else {
+			e.Text = truncate(m.Content, opt.MaxExcerptLen)
+		}
+		eg.Excerpts = append(eg.Excerpts, e)
 	}
 
 	// Citation metadata: the group's uuid is a stored session id, so look it up

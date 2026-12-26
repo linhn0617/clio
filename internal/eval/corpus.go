@@ -18,7 +18,7 @@ import (
 	"github.com/linhn0617/clio/internal/db"
 )
 
-//go:embed testdata/corpus/sessions.jsonl testdata/search_queries.json testdata/ask_queries.json
+//go:embed testdata/corpus/*.jsonl testdata/*.json
 var testdataFS embed.FS
 
 // corpusMessage is one message in a fixture session. OffsetDays is a fixed
@@ -42,13 +42,13 @@ type corpusSession struct {
 	Messages []corpusMessage `json:"messages"`
 }
 
-// loadCorpus reads the embedded JSONL fixture corpus and inserts it into
+// loadCorpus reads an embedded JSONL fixture corpus and inserts it into
 // database using the same db.Open + INSERT pattern internal/ask's and
 // internal/search's own tests use for their temp DBs (see ask_test.go's
 // addSession/addMsg, search_test.go's addSession/addMsg). Each message's
 // ts is set to now - offset_days*86400.
-func loadCorpus(database *db.DB) error {
-	raw, err := testdataFS.ReadFile("testdata/corpus/sessions.jsonl")
+func loadCorpus(database *db.DB, name string) error {
+	raw, err := testdataFS.ReadFile("testdata/corpus/" + name)
 	if err != nil {
 		return fmt.Errorf("read corpus fixture: %w", err)
 	}
