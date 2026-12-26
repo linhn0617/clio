@@ -22,7 +22,7 @@ func seedFallback(t *testing.T) (context.Context, Options, func(q string) ([]str
 	ctx := context.Background()
 	run := func(q string) ([]string, bool) {
 		t.Helper()
-		res, relaxed, err := SearchRelaxed(ctx, d, Options{Query: q})
+		res, relaxed, _, err := SearchRelaxed(ctx, d, Options{Query: q})
 		if err != nil {
 			t.Fatalf("%q: %v", q, err)
 		}
@@ -107,7 +107,7 @@ func TestSearchRelaxedMatchesSearchWhenStrictHits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, relaxed, err := SearchRelaxed(context.Background(), d, Options{Query: "walrus pelican"})
+	res, relaxed, _, err := SearchRelaxed(context.Background(), d, Options{Query: "walrus pelican"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestSearchRelaxedLimitKeepsBestCoverage(t *testing.T) {
 		addMsg(t, d, "s1", i, "user", "walrus walrus walrus", now)
 	}
 	addMsg(t, d, "s1", 30, "user", "walrus and pelican in a long message about many other unrelated things entirely", now-400*86400)
-	res, relaxed, err := SearchRelaxed(context.Background(), d, Options{Query: "walrus pelican zebra", Limit: 1})
+	res, relaxed, _, err := SearchRelaxed(context.Background(), d, Options{Query: "walrus pelican zebra", Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

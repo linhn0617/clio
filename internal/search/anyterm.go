@@ -29,12 +29,14 @@ const (
 	// anyCandidates hits with equal long-term coverage, one that also holds a
 	// short term can be missed.
 	anyCandidates = 1000
-	// recentShortScan is how many of the newest messages passing the filters are
-	// scanned for short terms, which the trigram index cannot look up.
-	// debt: an older message matching only short terms is not found by the
-	// any-term path (strict search still scans everything).
-	recentShortScan = 5000
 )
+
+// recentShortScan is how many of the newest messages passing the filters are
+// scanned for short terms, which the trigram index cannot look up. Tests lower it.
+// debt: an older message matching only short terms is not found by the any-term
+// path (strict search still scans everything); callers are only told that the
+// cap was hit, and the TUI is not told at all.
+var recentShortScan = 5000
 
 // fallbackSearch is SearchRelaxed's retry; tests replace it to make it fail.
 var fallbackSearch = searchAny
@@ -48,7 +50,9 @@ func capTerms(ts []string) (long, short []string) {
 // searchAny returns messages containing any of ts, those matching more distinct
 // terms first. Among equals, full-term index hits precede short-term-only hits
 // (their scores are not comparable, as in Retrieve), then the usual score.
-func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) ([]Result, error) {
+// capped reports that older messages passing the filters were left unscanned for
+// short terms, so the results may be incomplete.
+func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (results []Result, capped bool, err error) {
 	long, short := capTerms(distinctTerms(ts))
 	ts = append(append([]string(nil), long...), short...)
 
@@ -57,7 +61,7 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 	if len(long) > 0 {
 		cands, err := anyFTSCandidates(ctx, database, opt, long)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, c := range cands {
 			bm25s[c.id] = c.bm25
@@ -78,11 +82,19 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		q, args = olderThanShortScan(opt)
+		err = eachRow(ctx, database, q, args, func(*sql.Rows) error {
+			capped = true
+			return nil
+		})
+		if err != nil {
+			return nil, false, err
 		}
 	}
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, capped, nil
 	}
 
 	type hit struct {
@@ -102,7 +114,7 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 		FROM messages m
 		LEFT JOIN sessions s ON s.uuid = m.session_uuid
 		WHERE m.id IN (` + placeholders(len(ids)) + `)` + filt
-	err := eachRow(ctx, database, q, args, func(rows *sql.Rows) error {
+	err = eachRow(ctx, database, q, args, func(rows *sql.Rows) error {
 		var h hit
 		r := &h.Result
 		if err := rows.Scan(&r.MessageID, &r.Seq, &r.SessionUUID, &r.ProjectPath, &r.ParentSession, &r.AgentType, &r.Source, &r.Role, &r.TS, &h.matched); err != nil {
@@ -115,7 +127,7 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	sort.Slice(hits, func(i, j int) bool {
@@ -134,7 +146,6 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 	hits = hits[:min(len(hits), opt.Limit)]
 
 	// Snippets are built only for the hits that are returned.
-	var results []Result
 	var ftsIDs, likeIDs []any
 	for _, h := range hits {
 		results = append(results, h.Result)
@@ -164,19 +175,19 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 		q := `SELECT rowid, snippet(messages_fts,0,'[',']','…',64) FROM messages_fts
 			WHERE messages_fts MATCH ? AND +rowid IN (` + placeholders(len(ftsIDs)) + `)`
 		if err := addSnippets(q, slices.Concat([]any{buildAnyMatchQuery(long)}, ftsIDs), false); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if len(likeIDs) > 0 {
 		q := `SELECT id, content FROM messages WHERE id IN (` + placeholders(len(likeIDs)) + `)`
 		if err := addSnippets(q, likeIDs, true); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	for i := range results {
 		results[i].Snippet = snippets[results[i].MessageID]
 	}
-	return results, nil
+	return results, capped, nil
 }
 
 type ftsCandidate struct {
@@ -248,20 +259,42 @@ func anyFTSCandidates(ctx context.Context, database *db.DB, opt Options, long []
 	return out[:min(len(out), max(anyCandidates, opt.Limit*overscan))], nil
 }
 
+// newestFirst selects the ids passing the filters, newest timestamp first and
+// untimestamped messages last. Write order (id) is not time order: a full reindex
+// inserts file by file in path order.
+func newestFirst(opt Options) (string, []any) {
+	include, iargs, exclude, eargs := filterIDSets(opt)
+	// Walking idx_messages_ts yields the order without a sort and stops at the
+	// limit; the + keeps the id lists as mere membership tests.
+	q := `SELECT id FROM messages INDEXED BY idx_messages_ts`
+	var conds []string
+	var args []any
+	if include != "" {
+		conds = append(conds, `+id IN (`+include+`)`)
+		args = append(args, iargs...)
+	}
+	if exclude != "" {
+		conds = append(conds, `+id NOT IN (`+exclude+`)`)
+		args = append(args, eargs...)
+	}
+	if len(conds) > 0 {
+		q += ` WHERE ` + strings.Join(conds, " AND ")
+	}
+	return q + ` ORDER BY ts DESC, id DESC`, args
+}
+
+// olderThanShortScan returns a row only if the filters pass more messages than
+// the short-term scan reads.
+func olderThanShortScan(opt Options) (string, []any) {
+	q, args := newestFirst(opt)
+	return q + ` LIMIT 1 OFFSET ?`, append(args, recentShortScan)
+}
+
 // anyShortCandidates selects, among the newest messages passing the filters,
 // those containing any short term, best covered first.
 func anyShortCandidates(opt Options, short, all []string) (string, []any) {
-	include, iargs, exclude, eargs := filterIDSets(opt)
-	if include == "" {
-		include = `SELECT id FROM messages`
-	}
-	recent := `SELECT id FROM (` + include + `)`
-	args := append([]any(nil), iargs...)
-	if exclude != "" {
-		recent += ` WHERE id NOT IN (` + exclude + `)`
-		args = append(args, eargs...)
-	}
-	recent += ` ORDER BY id DESC LIMIT ?`
+	recent, args := newestFirst(opt)
+	recent += ` LIMIT ?`
 	args = append(args, recentShortScan)
 
 	shortConds, shortArgs := likeConds(short)

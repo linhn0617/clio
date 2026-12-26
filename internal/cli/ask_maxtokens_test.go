@@ -2,11 +2,15 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/linhn0617/clio/internal/ask"
 	"github.com/linhn0617/clio/internal/config"
@@ -50,6 +54,12 @@ func runAskJSONCapturingStdout(t *testing.T, seed func(d *db.DB), question strin
 // and returns what it wrote to stdout.
 func runAskCapturingStdout(t *testing.T, seed func(d *db.DB), args ...string) []byte {
 	t.Helper()
+	return runSeededCapturingStdout(t, newAskCmd(), seed, args...)
+}
+
+// runSeededCapturingStdout is runAskCapturingStdout for any command that reads the index.
+func runSeededCapturingStdout(t *testing.T, cmd *cobra.Command, seed func(d *db.DB), args ...string) []byte {
+	t.Helper()
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	if _, err := config.EnsureDataDir(); err != nil {
 		t.Fatal(err)
@@ -88,7 +98,6 @@ func runAskCapturingStdout(t *testing.T, seed func(d *db.DB), args ...string) []
 	os.Stdout = w
 	defer func() { os.Stdout = origStdout }()
 
-	cmd := newAskCmd()
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	cmd.SetArgs(args)
@@ -98,7 +107,7 @@ func runAskCapturingStdout(t *testing.T, seed func(d *db.DB), args ...string) []
 
 	raw, readErr := io.ReadAll(r)
 	if execErr != nil {
-		t.Fatalf("ask: %v", execErr)
+		t.Fatalf("%s: %v", cmd.Name(), execErr)
 	}
 	if readErr != nil {
 		t.Fatal(readErr)
@@ -134,18 +143,39 @@ func TestAskTextAndJSONReturnSameSessions(t *testing.T) {
 			addAskMsg(t, d, uuid, 0, "user", content)
 		}
 	}
+	// One "session excerpts hits" entry per session, in output order.
 	var want []string
 	for _, g := range runAskJSONCapturingStdout(t, seed, "資料庫遷移").Groups {
-		want = append(want, g.SessionUUID)
+		hits := 0
+		for _, e := range g.Excerpts {
+			if e.IsHit {
+				hits++
+			}
+		}
+		want = append(want, fmt.Sprintf("%s %d %d", g.SessionUUID, len(g.Excerpts), hits))
 	}
 	var got []string
+	var id string
+	var excerpts, hits int
+	flush := func() {
+		if id != "" {
+			got = append(got, fmt.Sprintf("%s %d %d", id, excerpts, hits))
+		}
+		id, excerpts, hits = "", 0, 0
+	}
 	for _, line := range strings.Split(string(runAskCapturingStdout(t, seed, "資料庫遷移")), "\n") {
-		if id, _, ok := strings.Cut(line, "]"); ok && strings.HasPrefix(id, "[") {
-			got = append(got, id[1:])
+		if head, _, ok := strings.Cut(line, "]"); ok && strings.HasPrefix(head, "[") {
+			flush()
+			id = head[1:]
+		} else if strings.HasPrefix(line, "  » ") {
+			excerpts, hits = excerpts+1, hits+1
+		} else if strings.HasPrefix(line, "    ") {
+			excerpts++
 		}
 	}
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("text view sessions %v, --json %v", got, want)
+	flush()
+	if len(want) == 0 || !slices.Equal(got, want) {
+		t.Fatalf("text view %v, --json %v", got, want)
 	}
 }
 

@@ -45,6 +45,9 @@ const (
 // relaxedNote tells the model the hits are weaker than it asked for.
 const relaxedNote = "no message contains all the terms; showing partial matches, messages matching more of the terms first"
 
+// cappedNote tells the model that a miss does not mean the text is not there.
+const cappedNote = "results may be incomplete: terms under 3 characters were matched only against the newest messages passing the filters; narrow with since or project, or use terms of 3 or more characters"
+
 // sessionIDParams are the names read_session accepts for its id: search and ask
 // return it as session_uuid, and callers carry that name over.
 var sessionIDParams = []string{"uuid", "session_uuid", "session_id"}
@@ -112,7 +115,7 @@ func handleSearch(database *db.DB, beforeRead func(context.Context)) func(contex
 		if err != nil {
 			return mcp.NewToolResultError("query is required"), nil
 		}
-		res, relaxed, err := search.SearchRelaxed(ctx, database, search.Options{
+		res, relaxed, capped, err := search.SearchRelaxed(ctx, database, search.Options{
 			Query:             query,
 			Since:             parseSince(req.GetString("since", "")),
 			ProjectPrefix:     req.GetString("project", ""),
@@ -143,9 +146,16 @@ func handleSearch(database *db.DB, beforeRead func(context.Context)) func(contex
 			func(r *hit, c int) { r.Snippet = capText(r.Snippet, c) },
 			func(rows []hit) map[string]any {
 				m := map[string]any{"results": rows, "count": len(rows)}
+				var notes []string
 				if relaxed {
 					m["relaxed"] = true
-					m["note"] = relaxedNote
+					notes = append(notes, relaxedNote)
+				}
+				if capped {
+					notes = append(notes, cappedNote)
+				}
+				if len(notes) > 0 {
+					m["note"] = strings.Join(notes, ". ")
 				}
 				return m
 			},

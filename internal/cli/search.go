@@ -43,7 +43,7 @@ func newSearchCmd() *cobra.Command {
 			}
 			defer database.Close()
 
-			results, relaxed, err := search.SearchRelaxed(cmd.Context(), database, search.Options{
+			results, relaxed, capped, err := search.SearchRelaxed(cmd.Context(), database, search.Options{
 				Query:             strings.Join(args, " "),
 				Since:             sinceTS,
 				ProjectPrefix:     project,
@@ -59,7 +59,7 @@ func newSearchCmd() *cobra.Command {
 				return err
 			}
 
-			return printSearchResults(os.Stdout, os.Stderr, results, relaxed, asJSON)
+			return printSearchResults(os.Stdout, os.Stderr, results, relaxed, capped, asJSON)
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "", "Only results since this time (e.g. 7d, 2026-05-01)")
@@ -77,13 +77,22 @@ func newSearchCmd() *cobra.Command {
 
 const relaxedNotice = "no message contains all the terms; showing partial matches"
 
+const cappedNotice = "results may be incomplete: words under 3 characters were matched only in the newest messages; add --since or --project, or use words of 3+ characters"
+
 // printSearchResults keeps --json output a bare array, as scripts expect, so
-// there the partial-match notice goes to errOut.
-func printSearchResults(out, errOut io.Writer, results []search.Result, relaxed, asJSON bool) error {
+// there the notices go to errOut.
+func printSearchResults(out, errOut io.Writer, results []search.Result, relaxed, capped, asJSON bool) error {
+	notices := out
 	if asJSON {
-		if relaxed {
-			fmt.Fprintln(errOut, relaxedNotice)
-		}
+		notices = errOut
+	}
+	if relaxed {
+		fmt.Fprintln(notices, relaxedNotice)
+	}
+	if capped {
+		fmt.Fprintln(notices, cappedNotice)
+	}
+	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(results)
@@ -91,9 +100,6 @@ func printSearchResults(out, errOut io.Writer, results []search.Result, relaxed,
 	if len(results) == 0 {
 		fmt.Fprintln(out, "no results")
 		return nil
-	}
-	if relaxed {
-		fmt.Fprintln(out, relaxedNotice)
 	}
 	for _, r := range results {
 		fmt.Fprintln(out, formatSearchResult(r))

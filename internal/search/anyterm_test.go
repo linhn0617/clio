@@ -89,7 +89,7 @@ func TestSearchAnyTermCoverageBeyondCandidates(t *testing.T) {
 		3*anyCandidates, now); err != nil {
 		t.Fatal(err)
 	}
-	res, relaxed, err := SearchRelaxed(context.Background(), d, Options{Query: "walrus pelican zebra", Limit: 1})
+	res, relaxed, _, err := SearchRelaxed(context.Background(), d, Options{Query: "walrus pelican zebra", Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,11 +139,77 @@ func TestSearchRelaxedFallbackError(t *testing.T) {
 	addMsg(t, d, "s1", 0, "user", "walrus", time.Now().Unix())
 	orig := fallbackSearch
 	t.Cleanup(func() { fallbackSearch = orig })
-	fallbackSearch = func(context.Context, *db.DB, Options, []string) ([]Result, error) {
-		return nil, errors.New("boom")
+	fallbackSearch = func(context.Context, *db.DB, Options, []string) ([]Result, bool, error) {
+		return nil, false, errors.New("boom")
 	}
-	res, relaxed, err := SearchRelaxed(context.Background(), d, Options{Query: "walrus zebra"})
+	res, relaxed, _, err := SearchRelaxed(context.Background(), d, Options{Query: "walrus zebra"})
 	if err != nil || relaxed || len(res) != 0 {
 		t.Fatalf("res=%v relaxed=%v err=%v", res, relaxed, err)
+	}
+}
+
+func lowerShortScan(t *testing.T, n int) {
+	orig := recentShortScan
+	t.Cleanup(func() { recentShortScan = orig })
+	recentShortScan = n
+}
+
+// The short-term scan keeps the newest messages by timestamp, whatever order a
+// reindex wrote them in; untimestamped ones come last.
+func TestSearchShortScanNewestByTime(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s1", "/p")
+	now := time.Now().Unix()
+	addMsg(t, d, "s1", 0, "user", "庫房", now)
+	addMsg(t, d, "s1", 1, "user", "庫房", now-10)
+	addMsg(t, d, "s1", 2, "user", "庫房", now-1000)
+	if _, err := d.Exec(`INSERT INTO messages(session_uuid, seq, ts, role, content, raw_json) VALUES ('s1',3,NULL,'user','庫房','{}')`); err != nil {
+		t.Fatal(err)
+	}
+	for scan, want := range map[int][]int{2: {0, 1}, 3: {0, 1, 2}} {
+		lowerShortScan(t, scan)
+		res, err := Search(context.Background(), d, Options{Query: "庫房 OR 冰箱"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int
+		for _, r := range res {
+			got = append(got, r.Seq)
+		}
+		sort.Ints(got)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("scan %d: got seq %v want %v", scan, got, want)
+		}
+	}
+}
+
+// capped is reported exactly when a short-term scan left messages unread.
+func TestSearchRelaxedCapped(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s1", "/p")
+	addSession(t, d, "s2", "/other")
+	now := time.Now().Unix()
+	addMsg(t, d, "s1", 0, "user", "walrus 庫房", now-100)
+	addMsg(t, d, "s1", 1, "user", "filler", now-10)
+	addMsg(t, d, "s2", 0, "user", "filler", now)
+	for _, c := range []struct {
+		name            string
+		scan            int
+		opt             Options
+		relaxed, capped bool
+		results         int
+	}{
+		{"OR, older unread", 2, Options{Query: "庫房 OR 冰箱"}, false, true, 0},
+		{"OR, all read", 3, Options{Query: "庫房 OR 冰箱"}, false, false, 1},
+		{"OR, long terms only", 2, Options{Query: "walrus OR zebra"}, false, false, 1},
+		{"filters narrow the scan", 2, Options{Query: "庫房 OR 冰箱", ProjectPrefix: "/p"}, false, false, 1},
+		{"fallback and capped", 2, Options{Query: "walrus zebra 冰"}, true, true, 1},
+		{"strict hit", 2, Options{Query: "filler"}, false, false, 2},
+	} {
+		lowerShortScan(t, c.scan)
+		res, relaxed, capped, err := SearchRelaxed(context.Background(), d, c.opt)
+		if err != nil || relaxed != c.relaxed || capped != c.capped || len(res) != c.results {
+			t.Errorf("%s: relaxed=%v capped=%v results=%d err=%v", c.name, relaxed, capped, len(res), err)
+		}
 	}
 }

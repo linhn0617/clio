@@ -23,7 +23,7 @@ func BenchmarkSearchAnyTerm(b *testing.B) {
 	for name, q := range map[string]string{"long": "how to fix the zzzznotexist", "mixed": "the error is in go to id zzzznotexist"} {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
-				res, relaxed, err := SearchRelaxed(context.Background(), d, Options{Query: q})
+				res, relaxed, _, err := SearchRelaxed(context.Background(), d, Options{Query: q})
 				if err != nil || !relaxed || len(res) == 0 {
 					b.Fatalf("relaxed=%v n=%d err=%v", relaxed, len(res), err)
 				}

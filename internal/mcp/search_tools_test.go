@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/linhn0617/clio/internal/db"
 )
@@ -107,5 +108,31 @@ func TestReadSessionIDAliases(t *testing.T) {
 	text, isErr = callTool(t, d, "read_session", map[string]any{"id": "sess-aaaa"})
 	if !isErr || !strings.Contains(text, `"uuid"`) {
 		t.Fatalf("missing: error=%v %s", isErr, text)
+	}
+}
+
+func TestHandleSearchCappedNote(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s1", "/p")
+	addMsg(t, d, "s1", 0, "user", "walrus")
+	// More than the short-term scan reads (5,000).
+	if _, err := d.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 5000)
+		INSERT INTO messages(session_uuid, seq, ts, role, content, raw_json)
+		SELECT 's1', i, ?, 'user', 'filler', '{}' FROM n`, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	note := func(q string) (map[string]any, string) {
+		m := resultJSON(t, call(t, handleSearch(d, nil), map[string]any{"query": q}))
+		n, _ := m["note"].(string)
+		return m, n
+	}
+	if m, n := note("庫房 OR 冰箱"); !strings.Contains(n, "may be incomplete") || strings.Contains(n, "partial matches") || m["relaxed"] != nil {
+		t.Fatalf("OR: %v", m)
+	}
+	if m, n := note("walrus zebra 冰"); m["relaxed"] != true || !strings.Contains(n, "partial matches") || !strings.Contains(n, "may be incomplete") {
+		t.Fatalf("relaxed and capped: %v", m)
+	}
+	if m, n := note("walrus OR zebra"); n != "" {
+		t.Fatalf("no short scan, no note: %v", m)
 	}
 }
