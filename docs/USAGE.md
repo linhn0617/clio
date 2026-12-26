@@ -450,6 +450,89 @@ clio mcp              # run the stdio MCP server (Claude Code launches this) / �
 [ok  ] db size                db 342.0 MB, ~2.5x source
 ```
 
+### Antigravity CLI (agy)
+
+EN:
+`--source antigravity` searches and browses Google Antigravity CLI history. It is
+opt-in for display: without `--source`, searches and listings return no Antigravity
+session (`clio show` and the MCP `read_session` still open one when given its full
+id). Indexing is automatic: when `~/.gemini/antigravity-cli/brain` exists, clio
+indexes it on the next command, with or without `--source`. The source is looked for
+once when a clio process starts, so after installing `agy` restart Claude Code (or
+any running `clio mcp`) before expecting its history. clio reads each conversation's
+`.system_generated/logs/transcript_full.jsonl` there, plus a temporary copy of
+`~/.gemini/antigravity-cli/conversation_summaries.db` (and its `-wal`) for the
+project path and title; it writes to neither. `clio recall` and
+`clio file-history` cover Claude Code only.
+
+```bash
+clio search "race" --source antigravity
+clio list --source antigravity
+clio activity --by file --source antigravity
+clio usage --source antigravity
+```
+
+Token usage is the sum of `input_tokens`, `cache_read_tokens` and
+`output_tokens` over the model's response steps, counted once per `response_id`
+(the later one wins) and grouped by model. `input_tokens` does not include cache
+reads, so the total is input + output + cache read; `agy` reports no cache
+creation. Whether `output_tokens` includes thinking tokens is not known.
+
+Known limits:
+
+- Tested only on macOS with `agy` 1.6.4. Windows and Linux are untested; on
+  Windows the project path stays empty.
+- `agy` shortens long tool outputs in the transcript, so their middle cannot be
+  searched. Its notice in the stored result (`clio show`) names the file that
+  holds the full output, under the conversation's `.system_generated/steps/`.
+  clio does not read that file, and not every step has one.
+- Subagent conversations are not linked to their parent.
+- Image attachments, conversations longer than the captured samples (about
+  280 KB of transcript) and conversations `agy` has compacted have not been tested.
+- The project path is empty when the summaries database has no row for the
+  conversation, or cannot be read (including when it and its `-wal` exceed 64 MiB).
+- While a conversation is running, the index lags behind it. The target is within
+  45 seconds when the transcript changes every 2 seconds or less often. With
+  continuous writes several times a second, a long transcript is indexed only
+  once the writing pauses.
+- Results of clio's own MCP calls made from `agy` are not indexed.
+- The title written by the model is not used when the conversation contains
+  `<private>`, has a line clio could not read, is missing its beginning, or ends
+  in a line still being written. The title then comes from your first message.
+
+中文：
+`--source antigravity` 用來搜尋、瀏覽 Google Antigravity CLI 的歷史。它在顯示上是
+opt-in：不帶 `--source` 時，搜尋與列表不會回傳 Antigravity session（`clio show` 與
+MCP 的 `read_session` 拿到完整 id 時仍會打開它）。索引則是自動的：只要
+`~/.gemini/antigravity-cli/brain` 存在，clio 下一次執行指令時就會索引它，不論有沒有帶
+`--source`。clio 只在行程啟動時找一次這個來源，所以裝好 `agy` 之後，要先重開 Claude
+Code（或任何執行中的 `clio mcp`）才會看到它的歷史。clio 讀取其中每段對話的
+`.system_generated/logs/transcript_full.jsonl`，專案路徑與標題則來自
+`~/.gemini/antigravity-cli/conversation_summaries.db`（含 `-wal`）的暫時副本；兩者
+都不寫入。`clio recall` 與 `clio file-history` 只涵蓋 Claude Code。
+
+token 用量是模型回覆步驟的 `input_tokens`、`cache_read_tokens`、`output_tokens`
+加總，同一個 `response_id` 只算一次（取較後者），按模型分組。`input_tokens` 不含
+cache read，所以總量是 input + output + cache read；`agy` 不回報 cache creation。
+`output_tokens` 是否包含 thinking token 不明。
+
+已知限制：
+
+- 只在 macOS 與 `agy` 1.6.4 實測。Windows 與 Linux 未測試；Windows 上專案路徑會是
+  空的。
+- `agy` 會在逐字稿裡截短很長的工具輸出，中段搜尋不到。儲存的結果（`clio show`）
+  保留它的提示，指出完整輸出的檔案在該對話的 `.system_generated/steps/` 之下。
+  clio 不讀那個檔，而且不是每個步驟都有。
+- subagent 對話不會連結到父對話。
+- 圖片附件、比擷取樣本更長（逐字稿約 280 KB 以上）或被 `agy` 壓縮過的對話未測試。
+- 摘要資料庫沒有該對話的列、或資料庫讀不到（含它與 `-wal` 合計超過 64 MiB）時，
+  專案路徑為空。
+- 對話進行中索引會落後。目標是逐字稿每 2 秒或更久變動一次時在 45 秒內；每秒多次
+  持續寫入時，長逐字稿要等寫入停下才會索引。
+- 從 `agy` 呼叫 clio 自己的 MCP 查詢，結果不索引。
+- 對話含 `<private>`、有 clio 讀不懂的行、開頭遺失、或檔尾有還沒寫完的行時，不採用
+  模型寫的標題，改用你的第一則訊息。
+
 ---
 
 ## 5. How indexing stays current / 索引如何保持最新
@@ -496,6 +579,7 @@ EN:
 - DB at `~/Library/Application Support/clio/db.sqlite` (macOS) or
   `~/.local/share/clio/db.sqlite` (Linux), `0600` permissions.
 - Read-only against `~/.claude/projects/`; your original files are never modified.
+  The same holds for Codex and [Antigravity CLI](#antigravity-cli-agy) files.
 - Secret patterns (API keys, tokens, private keys, `.env` lines) are redacted at
   ingest, in both searchable text and the stored raw event.
 - `<private>…</private>` in a prompt or a file Claude reads removes the whole
@@ -518,7 +602,8 @@ EN:
 中文：
 - DB 位於 `~/Library/Application Support/clio/db.sqlite`（macOS）或
   `~/.local/share/clio/db.sqlite`（Linux），權限 `0600`。
-- 對 `~/.claude/projects/` 唯讀；絕不修改你的原始檔。
+- 對 `~/.claude/projects/` 唯讀；絕不修改你的原始檔。Codex 與
+  [Antigravity CLI](#antigravity-cli-agy) 的檔案也一樣。
 - ingest 時遮蔽機密（API key、token、private key、`.env` 行），可搜尋文字與儲存的
   原始事件都會處理。
 - prompt 或 Claude 讀到的檔案裡的 `<private>…</private>` 會把整個元素（含內容）從索引

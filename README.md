@@ -11,6 +11,8 @@ clio indexes Claude Code's session files (`~/.claude/projects/*.jsonl`) into a l
 
 It is local-first, read-only against your `.claude` data, and never writes to your original session files.
 
+It can also index OpenAI Codex CLI (`~/.codex/sessions/`) and Google Antigravity CLI (`agy`) history. Both are opt-in for display: they appear in results only when you pass `--source`. Indexing is automatic: when the directory exists, clio indexes it on the next command, with or without `--source`. For `agy`, clio reads `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` and `~/.gemini/antigravity-cli/conversation_summaries.db` (with its `-wal` file), and writes to neither; it reads a temporary copy of the database that it keeps in its own data directory. See [what is and is not covered](./docs/USAGE.md#antigravity-cli-agy).
+
 📖 **Full usage guide (bilingual):** [docs/USAGE.md](./docs/USAGE.md)
 
 ## Why not just `grep`?
@@ -71,6 +73,7 @@ clio show <id> --include-subagents         # ...and inline its Claude Code subag
 clio activity --by file --since 7d         # files touched / commands run / tools used
 clio search "race" --source codex          # also index & search OpenAI Codex CLI history (opt-in; default: Claude Code only)
 clio activity --by command --source codex  # ...and break down Codex commands / files / tools too
+clio search "race" --source antigravity    # Google Antigravity CLI history (opt-in; known limits in docs/USAGE.md)
 clio usage --since 30d                     # token usage by session / project / model
 clio recall                                # recent-activity digest for the current project (opens with where the last session left off)
 clio file-history internal/search/rank.go  # which past sessions read/edited this file, newest first
@@ -118,7 +121,7 @@ Retrieval quality (ranking, FTS/LIKE tiering, `ask` grouping and windowing) is p
 
 ## Privacy
 
-- Read-only access to `~/.claude/projects/`; original files are never modified.
+- Read-only access to `~/.claude/projects/`; original files are never modified. The same holds for the Codex and Antigravity files listed above.
 - Secret redaction is pattern-based and best-effort: high-signal shapes (API keys, tokens, private keys, `.env` lines) are redacted at ingest time, in both the searchable text and the stored raw event. Free-form secrets that match no known pattern are not caught.
 - **`<private>…</private>` opt-out**: wrap any span of a prompt (or of a file Claude reads) in a literal `<private>` … `</private>` pair and clio drops the whole element, content included, from the searchable text, the stored raw event and the session title. Claude Code itself still saw it; only clio's index is affected, and the original transcript file is never edited. Supported form: literal open/close pairs inside one message, nesting allowed (an element split across two message blocks, an HTML-escaped tag, or `<private/>` is left as-is). Sessions indexed by an older clio keep their text until `clio index --full`.
 - **Claude Code harness text is not indexed as yours**: `<system-reminder>`, `<task-notification>`, relayed `<agent-message>` and `<local-command-caveat>` elements that Claude Code writes into user messages are dropped from the searchable text and the session title (the stored raw event keeps them). Only whole elements whose tags start and end a line are removed, so a tag you mention in a sentence stays. Sessions indexed by an older clio keep that text until `clio index --full`.

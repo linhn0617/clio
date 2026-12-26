@@ -27,9 +27,8 @@ type Source interface {
 	// WholeFileReplay reports whether this source's files must be reconstructed by a
 	// full replay from offset 0 rather than resumed from a stored byte offset (e.g. an
 	// op-log format where a later record can overwrite earlier state). Claude Code and
-	// Codex are true append-only event streams and return false. No built-in source
-	// returns true today (the Gemini adapter that did was removed); the mechanism is kept
-	// as generic SPI.
+	// Codex are true append-only event streams and return false. Antigravity returns
+	// true: that agy only ever appends to a transcript has been seen but not established.
 	WholeFileReplay() bool
 }
 
@@ -251,4 +250,19 @@ func (ing *Ingester) addCodexSource() {
 		return
 	}
 	ing.AddSource(codexSource{root: root})
+}
+
+// addAntigravitySource registers the Antigravity CLI source rooted at
+// ~/.gemini/antigravity-cli/brain, on the same terms as addCodexSource: a missing
+// directory means the source is not registered, silently.
+func (ing *Ingester) addAntigravitySource() {
+	root, err := config.AntigravityBrainDir()
+	if err != nil {
+		ing.log.Warn("antigravity brain dir unavailable", "err", err)
+		return
+	}
+	if fi, statErr := os.Stat(root); statErr != nil || !fi.IsDir() {
+		return
+	}
+	ing.AddSource(antigravitySource{root: root})
 }

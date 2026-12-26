@@ -43,7 +43,8 @@ type agySummary struct {
 }
 
 // agySummaries is the summaries database as seen by one ingest pass: copied at most
-// once, on the first lookup, and removed by close. Every failure reads as "no row".
+// once, on the first lookup, and removed by close. find tells a missing row, or no
+// database at all, from a database that is there and cannot be read.
 type agySummaries struct {
 	src       string // agy's database; "" when the source has no root
 	log       *slog.Logger
@@ -52,6 +53,7 @@ type agySummaries struct {
 	mu      sync.Mutex
 	swept   bool
 	tried   bool
+	absent  bool // there is no database file
 	dir     string
 	db      *sql.DB
 	copied  agyFiles // the source files' state the copy was made from
@@ -169,10 +171,15 @@ func (s *agySummaries) find(id string) (agySummary, error) {
 			if err := s.open(); err != nil {
 				s.log.Debug("antigravity summaries unavailable", "path", s.src, "err", err)
 				s.remove()
+				_, serr := os.Stat(s.src)
+				s.absent = errors.Is(serr, fs.ErrNotExist)
 			}
 		}
 	}
 	if s.db == nil {
+		if s.absent {
+			return agySummary{}, errAgyNoRow
+		}
 		return agySummary{}, errAgyUnavailable
 	}
 	var got string

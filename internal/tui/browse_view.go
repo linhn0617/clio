@@ -29,7 +29,7 @@ type browseView struct {
 	ctx           context.Context
 	width, height int
 	project       string // optional project-path prefix filter
-	source        string // source filter: "" / "claude-code" | "codex" | "all"
+	source        string // source filter: "" / "claude-code" | "codex" | "antigravity" | "all"
 	sessions      []sessions.Session
 	expanded      map[string]bool               // parent uuid -> expanded in the list
 	kids          map[string][]sessions.Session // parent uuid -> its subagents (lazy)

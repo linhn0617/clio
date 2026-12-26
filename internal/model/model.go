@@ -7,8 +7,7 @@ import "encoding/json"
 const (
 	SourceClaudeCode = "claude-code"
 	SourceCodex      = "codex"
-	// SourceAntigravity is Google Antigravity CLI. Not in registry.Seed yet, so it
-	// is not exposed on any surface.
+	// SourceAntigravity is Google Antigravity CLI (agy).
 	SourceAntigravity = "antigravity"
 )
 
@@ -33,7 +32,7 @@ type Session struct {
 	Title         string
 	ParentSession string
 	AgentType     string
-	Source        string // originating tool, e.g. "claude-code" | "codex"
+	Source        string // originating tool, e.g. "claude-code" | "codex" | "antigravity"
 }
 
 // Message is one indexable unit derived from an event's content block.

@@ -110,7 +110,7 @@ func TestAntigravityNoDatabaseTitleWhenALineWasSkipped(t *testing.T) {
 			if got := agySessionMeta(t, e); got != "|about hunter2" {
 				t.Fatalf("setup: session = %q", got)
 			}
-			if err := os.Remove(path); err != nil {
+			if err := os.WriteFile(path, []byte("not a database"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := e.ingest(t, first+bad, false); err != nil {

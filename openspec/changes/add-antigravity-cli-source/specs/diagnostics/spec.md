@@ -6,8 +6,8 @@
 from the source registry**, not by special-casing any source by name, distinguishing a
 source that is healthy and reconciled from one whose rows are preserved because its root is
 currently unavailable (purge skipped). A source whose root is optional and absent (for
-example a tool that is not installed) SHALL be reported as not-installed, never as a
-failure. It SHALL report any cross-source uuid conflicts recorded in `source_conflicts`,
+example a tool that is not installed) SHALL NOT be reported as a failure, and `doctor` SHALL
+print no root line for it. It SHALL report any cross-source uuid conflicts recorded in `source_conflicts`,
 and SHALL report files found under a registered source root that no adapter owns. For a
 source whose registry entry declares which files are transcripts, ingest coverage SHALL
 compare only those files with the tracked ones; other `.jsonl` files below that root SHALL be

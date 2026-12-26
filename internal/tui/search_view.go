@@ -33,7 +33,7 @@ type searchHit struct {
 	snippet       string
 	parentSession string // non-empty when the hit comes from a subagent transcript
 	agentType     string // the subagent's type, when it is a subagent
-	source        string // originating tool: "claude-code" | "codex"
+	source        string // originating tool: "claude-code" | "codex" | "antigravity"
 }
 
 // searchView is the live-search tab: a query, its results, the selection, and a
@@ -41,7 +41,7 @@ type searchHit struct {
 type searchView struct {
 	db            *db.DB
 	ctx           context.Context
-	source        string // source filter: "" / "claude-code" | "codex" | "all"
+	source        string // source filter: "" / "claude-code" | "codex" | "antigravity" | "all"
 	width, height int
 	query         string
 	gen           int  // bumps on each query change; stale ticks/results are dropped

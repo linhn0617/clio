@@ -145,4 +145,6 @@ segments that rewrites leave behind (nothing on this path runs `optimize`); that
 | (c) the final index equals a from-scratch ingest | Simulated clock | Held in runs 5 to 7 with the full comparison. Not compared after the concurrent-writer runs |
 | (d) `fts bloat` under 2.0 | Sampled after every replay, runs 5 to 7 and the append run | Held, peak 1.95, on this synthetic transcript. The margin is small and other content was not measured, so it is not a guarantee |
 
-`tasks.md` 7.4 is left unticked because (b) does not hold for every append rate.
+On 2026-12-26 the maintainer decided the gate: (b) is required at one append per 2 s or slower,
+and the lag under faster continuous appends is a known limit (`design.md` §4). `tasks.md` 7.4 is
+ticked on that basis; the results above are unchanged.

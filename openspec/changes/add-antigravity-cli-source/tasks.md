@@ -118,13 +118,15 @@ section 8.
   conversation is ingested by the watcher; raw retention blanks an old session's `raw_json` and
   a full reindex restores it with retention off.
 - [x] 7.3 A uuid already owned by another source is refused and recorded in `source_conflicts`.
-- [ ] 7.4 Measure replay cost on a synthetic 5,000-step transcript, then continuous appending
+- [x] 7.4 Measure replay cost on a synthetic 5,000-step transcript, then continuous appending
   under the watcher's replay limit (`design.md` §4): 200 appends, one every 2 s. Record the
-  results and the hardware in `measurements.md`. *Proposed gate, for the maintainer:*
-  (a) watcher replays take at most 20% of the session's wall time (the factor of 5 gives about
-  a sixth); (b) every appended step is indexed within 45 s (the 30 s cap plus replays);
-  (c) the final index equals a from-scratch ingest; (d) `fts bloat` stays under `doctor`'s 2.0.
-  The full 60 s backstop passes are reported beside (a), not counted in it.
+  results and the hardware in `measurements.md`. Gate, as decided by the maintainer on
+  2026-12-26: (a) watcher replays take at most 20% of the session's wall time; (b) every
+  appended step is indexed within 45 s at one append per 2 s or slower; (c) the final index
+  equals a from-scratch ingest; (d) `fts bloat` ends under `doctor`'s 2.0. Each holds only under
+  the conditions `measurements.md` states. A writer that appends several times a second without
+  pausing is indexed only when it pauses (1 m 55 s behind at one append per 200 ms); the
+  maintainer accepted this as a known limit (`design.md` §4), not a failure of the gate.
 - [x] 7.5 `gofmt -l .` is empty; `go vet ./...` and `go test -race -timeout 20m ./...` pass;
   `openspec validate add-antigravity-cli-source --strict` passes.
 
@@ -151,34 +153,34 @@ parser. Add a cleaned fixture (rules of 1.1) for each shape.
 - [x] 8.7 MCP calls are `call_mcp_tool` with `ServerName`, `ToolName`, `Arguments`: `ca1373b0`.
 - [x] 8.8 A conversation with three chunk files: `04458ac0`. Chunks are 102,400-byte slices; joined,
   they equal the main file, which starts at step 0 and keeps growing.
-- [ ] 8.9 Compare 8.1–8.8 with the specs, correct specs and code where they differ, and confirm
+- [x] 8.9 Compare 8.1–8.8 with the specs, correct specs and code where they differ, and confirm
   that all samples give zero unexplained unparsed lines.
 - [ ] 8.10 (does not block) A subagent conversation, an image attachment, another `agy` version,
   Windows or Linux. Record what is found; anything beyond v1 is a new change.
 
 ## 9. Expose the source
 
-- [ ] 9.1 In one commit, add the `registry.Seed` entry (`Label` `[antigravity]`, `RootLabel`
+- [x] 9.1 In one commit, add the `registry.Seed` entry (`Label` `[antigravity]`, `RootLabel`
   `antigravity brain dir`) and the registration in `NewWithBuiltinSources`.
-- [ ] 9.2 Update tests that pin the two-source list: `internal/registry/registry_test.go`,
+- [x] 9.2 Update tests that pin the two-source list: `internal/registry/registry_test.go`,
   `internal/cli/common_test.go`, `internal/mcp/server_test.go`. Check that the CLI help, all five
   MCP `source` enums, the TUI label and the `doctor` root line include the source with no
   per-surface edits.
-- [ ] 9.3 End to end, with `HOME` and `XDG_DATA_HOME` pointing at a scratch directory holding
+- [x] 9.3 End to end, with `HOME` and `XDG_DATA_HOME` pointing at a scratch directory holding
   copied transcripts: `clio index`, `search`, `list`, `show`, `activity --by file`, `usage` and
   `doctor`, each with `--source antigravity` where accepted. Default commands show no
   Antigravity rows.
 
 ## 10. Documentation
 
-- [ ] 10.1 `README.md` and `README_zh-TW.md`, kept in sync: the opt-in `--source antigravity`
+- [x] 10.1 `README.md` and `README_zh-TW.md`, kept in sync: the opt-in `--source antigravity`
   example, the paths clio reads, and that it never writes there.
-- [ ] 10.2 `docs/USAGE.md` (bilingual): the usage definition, and the known limits: tested on
+- [x] 10.2 `docs/USAGE.md` (bilingual): the usage definition, and the known limits: tested on
   macOS with the versions from section 8, the middle of long tool outputs not searchable (and
   where `agy` keeps the full text), subagents not linked, project path empty when the
   summaries database has no row.
-- [ ] 10.3 `CHANGELOG.md`: the new source, the Codex stray-file change (§3.1), and that no
+- [x] 10.3 `CHANGELOG.md`: the new source, the Codex stray-file change (§3.1), and that no
   reindex is needed.
-- [ ] 10.4 Update comments that list the sources as Claude Code and Codex only:
+- [x] 10.4 Update comments that list the sources as Claude Code and Codex only:
   `internal/model/model.go`, `internal/ingest/source.go` (including the note that no built-in
   source uses `WholeFileReplay`) and `internal/ingest/ingest.go`.

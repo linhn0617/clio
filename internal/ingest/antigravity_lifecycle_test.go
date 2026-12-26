@@ -51,9 +51,6 @@ func TestAntigravityReplayEqualsFromScratch(t *testing.T) {
 	tail := agyLine(len(lines), agyPlannerResponse, map[string]any{"content": "trailingmarker", "model": "m", "response_id": "tail", "input_tokens": 7})
 
 	e := newAgyEnv(t)
-	// A database that answers, without this conversation: titles come from the
-	// transcript. (One that cannot be asked leaves the stored title alone.)
-	agySummariesFor(t, e.root, "another", "t", "[]")
 	for _, step := range []struct {
 		name, transcript string
 		gone, present    string

@@ -428,7 +428,7 @@ func TestAntigravityStoredProjectPathSurvivesALostDatabase(t *testing.T) {
 	if got := agySessionMeta(t, e); got != "/Users/dev/p|p title" {
 		t.Fatalf("session = %q", got)
 	}
-	if err := os.Remove(path); err != nil {
+	if err := os.WriteFile(path, []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.ingest(t, first+agyContent(1, agyPlannerResponse, "hi"), false); err != nil {
@@ -441,6 +441,9 @@ func TestAntigravityStoredProjectPathSurvivesALostDatabase(t *testing.T) {
 		t.Errorf("session = %q, want the stored path and title kept", got)
 	}
 	// A row without a usable workspace does not erase it either.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
 	agySummariesFor(t, e.root, agyTestConv, "", `[]`)
 	if err := e.ingest(t, first, true); err != nil {
 		t.Fatal(err)

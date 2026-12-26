@@ -312,11 +312,18 @@ is ignored for the same reason when any line of the transcript was skipped or no
 (the lines counted as unparsed), since that line may have held one. In both cases a stored title
 is not kept either, because it may be an earlier database title.
 
-Otherwise, when the database cannot be asked, the stored title is kept, so that a failed copy
-does not rename sessions and a later pass rename them back. "No row" is an answer: the title is
-then derived from the first user message. One consequence: while the database is unavailable,
-rewriting the first message does not retitle the session, and a replay no longer equals a
-from-scratch ingest in that one column. A
+The database title is likewise not used, fresh or stored, when the file ends in a line still
+being written, or its first readable step is not step 0 (or no line has a `step_index`): what
+was not read may have held a `<private>` element. An unfinished line is not counted as
+unparsed, or `doctor` would report every conversation in progress.
+
+Otherwise, when the database is there but cannot be read (the copy failed, it is over the size
+limit, or opening or querying it failed), the stored title is kept, redacted again, so that a
+failed copy does not rename sessions and a later pass rename them back. "No row" is an answer,
+and so is no database file: the title is then derived from the first user message. Keeping a
+stored title without a database would also keep text the user has since removed from that
+message, or that newer redaction rules cover, and no `index --full` would clear it. While a
+database is unreadable the title does not follow a rewritten first message. A
 title that changes without a transcript change is picked up on the next change or by
 `clio index --full`.
 
@@ -425,7 +432,9 @@ is not recognised; and before its first MCP call `agy` reads
 `~/.gemini/antigravity-cli/mcp/<server>/instructions.md` and `<tool>.json` with `read_file`,
 which are indexed like any other file read. They hold clio's tool descriptions, not search
 results. Known limit: what is dropped for clio's sake is not counted anywhere, so `doctor` does
-not show how far the dropping reached.
+not show how far the dropping reached. Known limit: when both the line of a clio call and the
+task notice right after it cannot be read, nothing says a clio call was made, so the later
+report of clio's background call can be indexed.
 
 ## 9. Other platforms
 

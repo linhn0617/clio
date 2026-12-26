@@ -578,4 +578,15 @@ func TestAntigravityUsageEdges(t *testing.T) {
 	if skipped != 2 || unmapped != 1 {
 		t.Errorf("skipped=%d unmapped=%d, want 2 and 1", skipped, unmapped)
 	}
+	// A replay replaces the counters with its own result rather than adding to them.
+	grown := string(readFixture(t, e.path)) + step(7, tokens("a", "r6", 1, 1, 1))
+	if err := e.ingest(t, grown, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.QueryRow(`SELECT usage_skipped, usage_unmapped FROM ingest_state`).Scan(&skipped, &unmapped); err != nil {
+		t.Fatal(err)
+	}
+	if skipped != 2 || unmapped != 1 {
+		t.Errorf("after a replay skipped=%d unmapped=%d, want 2 and 1", skipped, unmapped)
+	}
 }

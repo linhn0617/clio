@@ -78,6 +78,14 @@ var Seed = []Entry{
 
 		IsTranscript: IsCodexTranscript,
 	},
+	{
+		Name:      model.SourceAntigravity,
+		Label:     "[antigravity]",
+		RootLabel: "antigravity brain dir",
+		RootDir:   config.AntigravityBrainDir,
+
+		IsTranscript: IsAntigravityTranscript,
+	},
 }
 
 // Names returns the registered source names, in Seed order.
@@ -218,13 +226,19 @@ func NonDefaultRootLabelsProse() string {
 		if e.Name == def {
 			continue
 		}
-		labels = append(labels, "a "+capitalize(e.RootLabel))
+		article := "a "
+		if strings.ContainsAny(e.RootLabel[:min(1, len(e.RootLabel))], "aeiouAEIOU") {
+			article = "an "
+		}
+		labels = append(labels, article+capitalize(e.RootLabel))
 	}
 	switch len(labels) {
 	case 0:
 		return ""
 	case 1:
 		return labels[0]
+	case 2:
+		return labels[0] + " or " + labels[1]
 	default:
 		return strings.Join(labels[:len(labels)-1], ", ") + ", or " + labels[len(labels)-1]
 	}

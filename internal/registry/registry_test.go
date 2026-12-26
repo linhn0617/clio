@@ -9,12 +9,12 @@ import (
 	"github.com/linhn0617/clio/internal/model"
 )
 
-// TestNamesMatchesTwoSourceSeed pins the registry's helper outputs for the
-// current two-source seed (claude-code, codex) to the expected
+// TestNamesMatchesThreeSourceSeed pins the registry's helper outputs for the
+// current three-source seed (claude-code, codex, antigravity) to the expected
 // values (tasks.md §1.1/§1.2 acceptance).
-func TestNamesMatchesTwoSourceSeed(t *testing.T) {
+func TestNamesMatchesThreeSourceSeed(t *testing.T) {
 	got := Names()
-	want := []string{model.SourceClaudeCode, model.SourceCodex}
+	want := []string{model.SourceClaudeCode, model.SourceCodex, model.SourceAntigravity}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Names() = %v, want %v", got, want)
 	}
@@ -22,7 +22,7 @@ func TestNamesMatchesTwoSourceSeed(t *testing.T) {
 
 func TestEnumValuesAppendsAll(t *testing.T) {
 	got := EnumValues()
-	want := []string{model.SourceClaudeCode, model.SourceCodex, All}
+	want := []string{model.SourceClaudeCode, model.SourceCodex, model.SourceAntigravity, All}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("EnumValues() = %v, want %v", got, want)
 	}
@@ -41,6 +41,7 @@ func TestIsValid(t *testing.T) {
 	}{
 		{model.SourceClaudeCode, true},
 		{model.SourceCodex, true},
+		{model.SourceAntigravity, true},
 		{"all", false}, // "all" is a filter-only pseudo-value, not a registered source
 		{"", false},
 		{"bogus", false},
@@ -58,6 +59,7 @@ func TestLabel(t *testing.T) {
 		want string
 	}{
 		{model.SourceCodex, "[codex]"},
+		{model.SourceAntigravity, "[antigravity]"},
 		{model.SourceClaudeCode, ""},
 		{"", ""},
 		{"bogus", ""},
@@ -74,8 +76,8 @@ func TestLabel(t *testing.T) {
 // filesystem state (Present/Dir/Err vary by host).
 func TestRootsReflectsSeedOrderAndDefault(t *testing.T) {
 	roots := Roots()
-	if len(roots) != 2 {
-		t.Fatalf("Roots() len = %d, want 2", len(roots))
+	if len(roots) != 3 {
+		t.Fatalf("Roots() len = %d, want 3", len(roots))
 	}
 	if roots[0].Name != model.SourceClaudeCode || !roots[0].IsDefault {
 		t.Errorf("Roots()[0] = %+v, want claude-code/IsDefault=true", roots[0])
@@ -85,6 +87,9 @@ func TestRootsReflectsSeedOrderAndDefault(t *testing.T) {
 	}
 	if roots[1].Label != "codex sessions dir" {
 		t.Errorf("Roots()[1].Label = %q, want %q", roots[1].Label, "codex sessions dir")
+	}
+	if roots[2].Name != model.SourceAntigravity || roots[2].IsDefault || roots[2].Label != "antigravity brain dir" || roots[2].IsTranscript == nil {
+		t.Errorf("Roots()[2] = %+v, want antigravity/IsDefault=false/%q with IsTranscript", roots[2], "antigravity brain dir")
 	}
 	if roots[0].Label != "claude projects dir" {
 		t.Errorf("Roots()[0].Label = %q, want %q", roots[0].Label, "claude projects dir")
@@ -112,10 +117,10 @@ func TestFakeSeedEntryAppearsInHelpersWithoutCodeEdits(t *testing.T) {
 		},
 	})
 
-	if got, want := Names(), []string{model.SourceClaudeCode, model.SourceCodex, "fake-tool"}; !reflect.DeepEqual(got, want) {
+	if got, want := Names(), []string{model.SourceClaudeCode, model.SourceCodex, model.SourceAntigravity, "fake-tool"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Names() with fake entry = %v, want %v", got, want)
 	}
-	if got, want := EnumValues(), []string{model.SourceClaudeCode, model.SourceCodex, "fake-tool", All}; !reflect.DeepEqual(got, want) {
+	if got, want := EnumValues(), []string{model.SourceClaudeCode, model.SourceCodex, model.SourceAntigravity, "fake-tool", All}; !reflect.DeepEqual(got, want) {
 		t.Errorf("EnumValues() with fake entry = %v, want %v", got, want)
 	}
 	if !IsValid("fake-tool") {
@@ -131,12 +136,12 @@ func TestFakeSeedEntryAppearsInHelpersWithoutCodeEdits(t *testing.T) {
 	}
 
 	roots := Roots()
-	if len(roots) != 3 {
-		t.Fatalf("Roots() with fake entry len = %d, want 3", len(roots))
+	if len(roots) != 4 {
+		t.Fatalf("Roots() with fake entry len = %d, want 4", len(roots))
 	}
-	fake := roots[2]
+	fake := roots[3]
 	if fake.Name != "fake-tool" || fake.IsDefault || fake.Exists || fake.IsDir {
-		t.Errorf("Roots()[2] = %+v, want fake-tool/IsDefault=false/Exists=false/IsDir=false", fake)
+		t.Errorf("Roots()[3] = %+v, want fake-tool/IsDefault=false/Exists=false/IsDir=false", fake)
 	}
 	if !fakeRootCalled {
 		t.Error("Roots() did not call the fake entry's RootDir resolver")

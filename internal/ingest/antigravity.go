@@ -23,7 +23,7 @@ import (
 // antigravitySource ingests Google Antigravity CLI (agy) transcripts:
 // <brain>/<conversation_id>/.system_generated/logs/transcript_full.jsonl. It is a
 // whole-file-replay source, because that agy only ever appends has been seen but not
-// established. Not yet registered by NewWithBuiltinSources.
+// established.
 type antigravitySource struct {
 	root string
 	// summaries is the current pass's view of the summaries database (startPass).
@@ -112,12 +112,14 @@ func (s antigravitySource) backfillProjects(ing *Ingester) error {
 		return nil
 	}
 	answered := true
+	var lacking []string
 	for _, id := range ids {
 		row, err := s.summaries.find(id)
 		if errors.Is(err, errAgyUnavailable) {
 			answered = false
 		}
 		if row.projectPath == "" {
+			lacking = append(lacking, id)
 			continue
 		}
 		if _, err := ing.db.Exec(`UPDATE sessions SET project_path = ?
@@ -127,7 +129,7 @@ func (s antigravitySource) backfillProjects(ing *Ingester) error {
 		}
 	}
 	if answered {
-		ing.agyBackfill.remember(s.summaries.src, s.summaries.copied, ids)
+		ing.agyBackfill.remember(s.summaries.src, s.summaries.copied, lacking)
 	}
 	return nil
 }
@@ -166,10 +168,12 @@ func (m *agyBackfillMemory) remember(src string, state agyFiles, ids []string) {
 // describeSession fills the session's project path and title from the summaries
 // database. sess.Title arrives derived from the private-stripped first message.
 //
-// The database title is not used when a user step carried a <private> element, or
-// when a line was skipped and so may have carried one: a generated title may
-// paraphrase it. Nor is a stored title then, as it may be an earlier database one.
-// Otherwise a database that cannot be asked leaves the stored title as it is.
+// noDBTitle is set when a user step carried a <private> element, or part of the
+// transcript was not read (a skipped line, an unfinished last one, a lost
+// beginning) and may have carried one: a generated title may paraphrase it. A
+// stored title is not used then either, as it may be an earlier database one.
+// Otherwise a database that is there but cannot be read leaves the stored title;
+// with no database at all the title follows the transcript.
 //
 // Without a path, the stored one is kept, because a replay overwrites the row.
 func (s antigravitySource) describeSession(ing *Ingester, sess *model.Session, noDBTitle bool) error {
@@ -198,8 +202,11 @@ func (s antigravitySource) describeSession(ing *Ingester, sess *model.Session, n
 		if title := titleFrom(strings.TrimSpace(redactString(row.title))); title != "" {
 			sess.Title = title
 		}
-	case errors.Is(err, errAgyUnavailable) && storedTitle != "":
-		sess.Title = storedTitle
+	case errors.Is(err, errAgyUnavailable):
+		// Redacted again: the rules may have grown since it was stored.
+		if title := titleFrom(strings.TrimSpace(redactString(storedTitle))); title != "" {
+			sess.Title = title
+		}
 	}
 	return nil
 }
@@ -284,7 +291,8 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 	usageByID := map[string]agyUsage{} // by response_id, later wins
 	var usageOrder []string
 	var usageSkipped int64
-	private := false // a user step carried a <private> element
+	private := false    // a user step carried a <private> element
+	unfinished := false // the file ends in a line still being written
 
 	// Every message of one line shares its timestamp and redacted raw_json.
 	var ts int64
@@ -313,6 +321,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 			return parseResult{}, err
 		}
 		if !terminated {
+			unfinished = n > 0
 			break
 		}
 		consumed += int64(n)
@@ -459,7 +468,7 @@ func (s antigravitySource) ParseFile(ing *Ingester, f *os.File, startOffset int6
 	if len(usage.Rows) == 0 {
 		usage.Outcome = usageDelete
 	}
-	if err := s.describeSession(ing, &sess, private || unparsed > 0); err != nil {
+	if err := s.describeSession(ing, &sess, private || unparsed > 0 || unfinished || firstStep == nil || firstSeen != 0); err != nil {
 		return parseResult{}, err
 	}
 	res := parseResult{Session: sess, Messages: msgs, Consumed: consumed, Unparsed: unparsed, Usage: usage}

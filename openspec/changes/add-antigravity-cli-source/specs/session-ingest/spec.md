@@ -204,10 +204,12 @@ The system SHALL read a conversation's `workspace_uris` and `title` from the
 `conversation_summaries` table of `~/.gemini/antigravity-cli/conversation_summaries.db`. The
 project path SHALL be the first `file://` URI that decodes to an absolute path on the running
 platform. The session title SHALL be the database `title` when it is non-empty and no user
-step of the transcript contains a `<private>` element and no line of the transcript was
-skipped or not understood; otherwise it SHALL be derived from the first user message. When the
-database cannot be read and neither of those two conditions applies, a title already stored for
-the session SHALL be kept. A database title SHALL be redacted before it is stored.
+step of the transcript contains a `<private>` element and the whole transcript was read: no
+line skipped or not understood, no unfinished last line, and the first readable step is step 0.
+Otherwise it SHALL be derived from the first user message. When the database file exists but
+cannot be read and none of those conditions applies, a title already stored for the session
+SHALL be kept, redacted again. When there is no database file the title SHALL be derived from
+the first user message. A database title SHALL be redacted before it is stored.
 
 A session SHALL be indexed even when the database is missing, unreadable, has an unexpected
 schema, or has no row for it. In that case a project path already stored for the session SHALL
@@ -236,6 +238,16 @@ sessions.
 
 - **WHEN** a session titled from the database is replayed while the database cannot be read
 - **THEN** its title SHALL be unchanged
+
+#### Scenario: No database
+
+- **WHEN** there is no database file and the first user message has changed
+- **THEN** the title SHALL follow the message
+
+#### Scenario: Part of the transcript was not read
+
+- **WHEN** the transcript ends in an unfinished line, or does not start at step 0
+- **THEN** neither the database title nor a stored one SHALL be used
 
 #### Scenario: A skipped line rules out the database title
 
