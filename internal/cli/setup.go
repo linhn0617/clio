@@ -23,8 +23,9 @@ func newSetupCmd() *cobra.Command {
 		Long: "Does what `clio install-mcp` and then `clio install-hook` do: indexes your history, " +
 			"registers clio in ~/.claude.json, and adds the SessionStart recall and PreToolUse " +
 			"file-history hooks to ~/.claude/settings.json. The hooks are skipped when ~/.claude does " +
-			"not exist. With no conversation history yet, nothing is indexed; with neither history nor " +
-			"~/.claude, setup changes nothing and fails. Safe to re-run. --uninstall removes the MCP server and the hooks, and keeps " +
+			"not exist. When no history directory exists yet, nothing is indexed; if there is no ~/.claude " +
+			"either, setup changes nothing and fails. Safe to re-run: existing hooks are pointed at this " +
+			"clio binary. --uninstall removes the MCP server and the hooks, and keeps " +
 			"the index.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -62,6 +63,10 @@ func runSetupInstall(cmd *cobra.Command, noFileContext bool) error {
 		rerun += " --no-file-context"
 	}
 	out := cmd.OutOrStdout()
+	// Before step 1, so a refusal leaves nothing half done.
+	if _, err := hookExecutable(); err != nil {
+		return err
+	}
 	missing, err := missingClaudeCodeDir()
 	if err != nil {
 		return err
@@ -129,8 +134,9 @@ func printSetupSummary(out io.Writer, noFileContext bool) error {
 	fmt.Fprintf(out, "\nclio is set up.\n  MCP server %q in %s\n  Hooks in %s:\n    SessionStart: clio recall\n",
 		mcpServerName, cfgPath, settingsPath)
 	if !noFileContext {
-		// An entry the user moved under another matcher is left alone by
-		// install-hook, so report what is in the file, not what was asked for.
+		// An entry the user moved under another matcher stays there, and
+		// installHooks has just warned about it: report what is in the file,
+		// not what was asked for.
 		active, err := claudeconfig.HasPreToolUseReadHook(settingsPath)
 		if err != nil {
 			return err

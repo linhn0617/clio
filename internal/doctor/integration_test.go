@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linhn0617/clio/internal/claudeconfig"
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/lock"
 )
@@ -69,6 +70,20 @@ func TestHookBinaryCheck(t *testing.T) {
 		r := checkHookBinary(settings)
 		if !r.OK || !strings.Contains(r.Detail, good) {
 			t.Fatalf("got %+v", r)
+		}
+	})
+	t.Run("the rerun hint fixes stale and duplicate hooks", func(t *testing.T) {
+		gone := filepath.Join(dir, "gone", "clio-darwin-arm64")
+		writeJSON(t, settings, settingsWith(gone+" recall", gone+" file-history --hook"))
+		want := "recall hook points to missing binary " + gone + "; file-history hook points to missing binary " + gone + "; rerun clio install-hook"
+		if r := checkHookBinary(settings); r.OK || r.Detail != want {
+			t.Fatalf("got %+v, want %q", r, want)
+		}
+		if err := claudeconfig.AddClioHooks(settings, good+" recall", good+" file-history --hook"); err != nil {
+			t.Fatal(err)
+		}
+		if r := checkHookBinary(settings); !r.OK || r.Detail != "recall: "+good+"; file-history: "+good {
+			t.Fatalf("after install: %+v", r)
 		}
 	})
 	t.Run("missing binary warns with reinstall hint", func(t *testing.T) {
