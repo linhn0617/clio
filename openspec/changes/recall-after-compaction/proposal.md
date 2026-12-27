@@ -10,8 +10,8 @@ instructions and prohibitions the user added since.
 - **recall-hook**: when the SessionStart payload says `source: compact`, `clio recall`
   prints, above the digest, the user's own messages from the conversation, verbatim:
   the first one and the latest ones, at most 3,000 characters.
-- They are read from the payload's `transcript_path`, not the index, which can lag and
-  does not hold prompts typed while Claude was working. Each goes through the ingest
+- They are read from the payload's `transcript_path`, not the index, which can lag at
+  that moment. Each goes through the ingest
   parser, so redaction, `<private>` and harness stripping match the index. A message
   with terminal control codes, real or in one of the spelled-out forms the spec lists,
   is left out whole and counted in a notice: such codes defeat the redaction rules, and
