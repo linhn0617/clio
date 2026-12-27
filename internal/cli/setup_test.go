@@ -1,0 +1,189 @@
+package cli
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func setupSetupHome(t *testing.T) (claudeJSON, settings string) {
+	t.Helper()
+	claudeJSON = setupInstallMCPHome(t)
+	stubClioExecutable(t)
+	return claudeJSON, filepath.Join(filepath.Dir(claudeJSON), ".claude", "settings.json")
+}
+
+func runSetup(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	var out strings.Builder
+	cmd := newSetupCmd()
+	cmd.SetArgs(append([]string{}, args...))
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func assertMCPRegistered(t *testing.T, claudeJSON string) {
+	t.Helper()
+	servers, _ := readClaudeJSON(t, claudeJSON)["mcpServers"].(map[string]any)
+	clio, _ := servers["clio"].(map[string]any)
+	args, _ := clio["args"].([]any)
+	if len(servers) != 1 || clio["command"] != "/fake/bin/clio" || len(args) != 1 || args[0] != "mcp" {
+		t.Fatalf("mcpServers = %v", servers)
+	}
+}
+
+func assertHooks(t *testing.T, settings string, recall, fileHistory []string) {
+	t.Helper()
+	root := readSettingsJSON(t, settings)
+	if got := hookCommands(t, root); strings.Join(got, "\n") != strings.Join(recall, "\n") {
+		t.Fatalf("SessionStart commands = %q, want %q", got, recall)
+	}
+	if got := preToolUseCommands(t, root); strings.Join(got, "\n") != strings.Join(fileHistory, "\n") {
+		t.Fatalf("PreToolUse commands = %q, want %q", got, fileHistory)
+	}
+}
+
+var (
+	wantRecall      = []string{"/fake/bin/clio recall"}
+	wantFileHistory = []string{"/fake/bin/clio file-history --hook"}
+)
+
+func TestSetupRegistersBothAndIsIdempotent(t *testing.T) {
+	claudeJSON, settings := setupSetupHome(t)
+	var first [2]string
+	for i := 0; i < 2; i++ {
+		out, err := runSetup(t)
+		if err != nil {
+			t.Fatalf("run %d: %v", i+1, err)
+		}
+		for _, want := range []string{
+			"clio is set up.",
+			`MCP server "clio" in ` + claudeJSON,
+			"Hooks in " + settings,
+			"SessionStart: clio recall",
+			"PreToolUse(Read|Bash): clio file-history --hook",
+			"Next: restart Claude Code.",
+			"To remove: clio setup --uninstall",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("run %d: output lacks %q:\n%s", i+1, want, out)
+			}
+		}
+		assertMCPRegistered(t, claudeJSON)
+		assertHooks(t, settings, wantRecall, wantFileHistory)
+		for j, p := range []string{claudeJSON, settings} {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				first[j] = string(data)
+			} else if string(data) != first[j] {
+				t.Errorf("re-run changed %s:\n%s", p, data)
+			}
+		}
+	}
+}
+
+func TestSetupNoFileContext(t *testing.T) {
+	claudeJSON, settings := setupSetupHome(t)
+	out, err := runSetup(t, "--no-file-context")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "PreToolUse(Read|Bash): ") {
+		t.Errorf("summary lists the skipped hook:\n%s", out)
+	}
+	assertMCPRegistered(t, claudeJSON)
+	assertHooks(t, settings, wantRecall, nil)
+}
+
+func TestSetupReportsMisplacedFileHistoryHook(t *testing.T) {
+	_, settings := setupSetupHome(t)
+	body := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[` + fhEntry + `]}]}}`
+	if err := os.WriteFile(settings, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runSetup(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "PreToolUse(Read|Bash): not active") {
+		t.Errorf("summary claims the misplaced hook is active:\n%s", out)
+	}
+}
+
+func TestSetupUninstallRemovesBoth(t *testing.T) {
+	claudeJSON, settings := setupSetupHome(t)
+	if _, err := runSetup(t); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // a second uninstall has nothing to do and still succeeds
+		if _, err := runSetup(t, "--uninstall"); err != nil {
+			t.Fatalf("uninstall %d: %v", i+1, err)
+		}
+		servers, _ := readClaudeJSON(t, claudeJSON)["mcpServers"].(map[string]any)
+		if _, ok := servers["clio"]; ok {
+			t.Fatal("MCP server still registered")
+		}
+		assertHooks(t, settings, nil, nil)
+	}
+}
+
+func TestSetupRejectsUninstallWithNoFileContext(t *testing.T) {
+	setupSetupHome(t)
+	if _, err := runSetup(t, "--uninstall", "--no-file-context"); err == nil {
+		t.Fatal("want an error for conflicting flags")
+	}
+}
+
+func TestSetupNamesTheFailedStep(t *testing.T) {
+	const bad = `{"truncated":`
+	tests := []struct {
+		name      string
+		args      []string
+		breakHook bool // corrupt settings.json (step 2) instead of .claude.json (step 1)
+		want      []string
+	}{
+		{"install step 1", nil, false, []string{"setup failed at step 1 of 2 (MCP server)", "Step 2 (hooks) was not run"}},
+		{"install step 2", nil, true, []string{"setup failed at step 2 of 2 (hooks)", "Step 1 completed", "clio uninstall-mcp"}},
+		{"uninstall step 1", []string{"--uninstall"}, false, []string{"uninstall failed at step 1 of 2 (MCP server)", "Step 2 (hooks) was not run"}},
+		{"uninstall step 2", []string{"--uninstall"}, true, []string{"uninstall failed at step 2 of 2 (hooks)", "Step 1 completed"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			claudeJSON, settings := setupSetupHome(t)
+			broken := claudeJSON
+			if tc.breakHook {
+				broken = settings
+			}
+			if err := os.WriteFile(broken, []byte(bad), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runSetup(t, tc.args...)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error lacks %q: %v", want, err)
+				}
+			}
+			if strings.Contains(out, "clio is set up") {
+				t.Errorf("success summary printed on failure:\n%s", out)
+			}
+			if tc.name == "install step 1" {
+				if _, err := os.Stat(settings); !os.IsNotExist(err) {
+					t.Errorf("step 2 ran after step 1 failed: %v", err)
+				}
+			}
+			if tc.name == "install step 2" {
+				assertMCPRegistered(t, claudeJSON)
+			}
+		})
+	}
+}

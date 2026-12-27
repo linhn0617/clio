@@ -47,17 +47,20 @@ clio --help
 ## 2. Quick start / 快速開始
 
 ```bash
-clio install-mcp
+clio setup
 ```
 
 EN: Builds the full index from `~/.claude/projects/` (with progress), then — only
 if indexing succeeds — registers clio in `~/.claude.json` atomically (preserving
 your other MCP servers, and leaving a `.bak` of the previous version for manual
-recovery). Then **restart Claude Code**.
+recovery), then adds the SessionStart and PreToolUse hooks to
+`~/.claude/settings.json`. Then **restart Claude Code**. To install the parts
+separately, use `clio install-mcp` and `clio install-hook`.
 
 中文：從 `~/.claude/projects/` 建立完整索引（顯示進度），**只有索引成功**才把 clio
 atomic 寫進 `~/.claude.json`（保留你其他的 MCP server，並留下改寫前版本的 `.bak`
-供手動復原）。接著**重開 Claude Code**。
+供手動復原），接著在 `~/.claude/settings.json` 加入 SessionStart 與 PreToolUse hook。
+然後**重開 Claude Code**。想分開安裝用 `clio install-mcp` 和 `clio install-hook`。
 
 ---
 
@@ -429,6 +432,9 @@ payload、以 hook JSON 回答——`install-hook` 註冊的就是這個形式�
 ### Other commands / 其他指令
 
 ```bash
+clio setup            # install-mcp + install-hook in one step / 一步完成 install-mcp ＋ install-hook
+clio setup --no-file-context   # ...with the recall hook only / 只裝 recall hook
+clio setup --uninstall         # remove the MCP server and both hooks (keeps your data) / 移除 MCP 與兩個 hook（不刪資料）
 clio install-mcp      # index + register MCP in ~/.claude.json / 索引並註冊 MCP
 clio uninstall-mcp    # remove clio from ~/.claude.json (keeps your data) / 移除整合（不刪資料）
 clio recall           # recent-activity digest, headed by the last session's closing message / 近況摘要，開頭是上一個 session 的收尾訊息
@@ -621,7 +627,7 @@ EN:
   After a compaction the SessionStart hook also quotes your own messages from that
   conversation's transcript, redacted as at ingest.
 - All local; no telemetry, no cloud sync.
-- `install-mcp`/`install-hook`/`uninstall-*` *do* rewrite `~/.claude.json` /
+- `setup`/`install-mcp`/`install-hook`/`uninstall-*` *do* rewrite `~/.claude.json` /
   `~/.claude/settings.json` (read-modify-atomic-write, with a `.bak` of the
   pre-mutation content — see above). Values are preserved exactly, including
   integers and decimals written by other tools, but re-serializing a JSON
@@ -644,7 +650,7 @@ EN:
   的索引。
   壓縮後 SessionStart hook 另外會引用該對話逐字稿裡你自己打的訊息，遮蔽方式同 ingest。
 - 全部本機；無遙測、無雲端同步。
-- `install-mcp`/`install-hook`/`uninstall-*` **會**改寫 `~/.claude.json` /
+- `setup`/`install-mcp`/`install-hook`/`uninstall-*` **會**改寫 `~/.claude.json` /
   `~/.claude/settings.json`（read-modify-atomic-write，並保留改動前內容的
   `.bak`，見上）。數值本身會完整保留（含其他工具寫入的大整數與小數），但
   re-serialize JSON object 時 key 一律按字母排序，所以改動後不相關的
@@ -665,7 +671,8 @@ EN:
 ## 9. Cheat sheet / 速查表
 
 ```bash
-clio install-mcp                                  # set up (index + register MCP)
+clio setup [--no-file-context | --uninstall]      # set up or remove everything (index + MCP + hooks)
+clio install-mcp                                  # index + register MCP only
 clio search "<query>" [--since 7d] [--project X] [--role user|assistant] [--touched P] [--tool T] [--ran S] [--limit N] [--json]
 clio ask "<question>" [--since 7d] [--project X] [--limit N] [--window N] [--max-tokens N] [--json]
 clio list [--since 7d] [--project X] [--min-turns N] [--touched P] [--tool T] [--ran S] [--limit N] [--json]

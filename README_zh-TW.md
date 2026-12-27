@@ -63,15 +63,20 @@ go install github.com/linhn0617/clio/cmd/clio@v0.24.0   # 或用 @latest 取得�
 
 這會把 `clio` 放進 `$(go env GOPATH)/bin`，確認該目錄在 `PATH` 裡。
 
-**2. 索引歷史並註冊 MCP server**
+**2. 設定 clio**
 
 ```
-clio install-mcp
+clio setup
 ```
 
-它依序做兩件事：
+它依序做三件事：
 1. 從 `~/.claude/projects/` 建立完整索引（顯示進度）。
 2. 只有索引成功後，才把 clio 註冊進 `~/.claude.json` —— 採 atomic 寫入、保留你其他的 MCP server，並留下改寫前版本的 `.bak` 供手動復原。
+3. 在 `~/.claude/settings.json` 加入兩個 Claude Code hook（說明見下方）。只要 recall hook 的話用 `clio setup --no-file-context`。
+
+重跑是安全的。`clio setup --uninstall` 會移除 MCP server 和 hook，索引保留。
+
+想分開安裝的話，執行 `clio install-mcp`（第 1、2 步），需要 hook 再執行 `clio install-hook`（第 3 步）。`clio setup` 在 v0.24.0 之後才加入；用該版本請執行這兩個指令。
 
 **3. 重開 Claude Code**
 
@@ -105,9 +110,9 @@ clio prune-raw --older-than 30d --vacuum   # 回收空間：清空可還原的�
 clio config raw-retention 14d   # 之後只保留最近 14 天內有活動的 session 的 raw_json，沒有時間戳的 session 也保留（還原：clio config raw-retention off，再 clio index --full）
 ```
 
-之後要移除整合：`clio uninstall-mcp`。
+之後要移除整合：`clio setup --uninstall`；只移除 MCP server 用 `clio uninstall-mcp`。
 
-想讓 Claude 自動在 session 之間帶上下文？用 `clio install-hook` 啟用（`clio uninstall-hook` 移除）。它會在 `~/.claude/settings.json` 註冊兩個 Claude Code hook：
+hook 讓 Claude 自動在 session 之間帶上下文。`clio setup` 會一併安裝；單獨安裝用 `clio install-hook`（`clio uninstall-hook` 移除）。兩個 hook 都註冊在 `~/.claude/settings.json`：
 
 - **SessionStart → `clio recall`**：每個新 session 開場給專案的近期 session、檔案與指令，最前面是*上一個 session 的收尾訊息*（Claude 自己的最後一段話，原文照登、不是摘要，可能引述那個 session 當時在讀的東西；`--tail-runes 0` 可關掉這一節）。子代理做的事列在派它的主對話底下（主對話開在專案外時標「started in <路徑>」）；雜訊指令不列；以 slash command 開頭的 session 用第一句實際提問當標題，沒有再打字時用第一個帶參數的指令加參數（都沒帶參數就用指令名）。對話壓縮後，SessionStart hook 會另外逐字引用你在這個對話裡打的訊息（第一則請求與最近幾則，最多 3,000 字），讓你下過的指示不會只剩摘要。
 - **PreToolUse(Read|Bash) → `clio file-history --hook`**：Claude 讀某個檔之前，先看到哪些過去的 session 動過它、什麼時候、用什麼工具。Bash 分支只在指令裡含有工作目錄底下既存的一般檔案時才觸發（最多 3 個檔，帶引號且含空白的路徑也認得；相對路徑以指令開始時的工作目錄解析，所以指令本身含 `cd` 時只認絕對路徑）；其餘 Bash 呼叫立刻退出、不開索引，除了行程啟動外零成本。檔案沒有索引紀錄、或檔案在最後一次索引紀錄之後又被改過就不注入；同一對話同一檔只注入一次；永遠不會擋住呼叫；索引暖的時候約 10 ms。重跑 `clio install-hook` 會把舊的只掛 `Read` 的安裝升級。
