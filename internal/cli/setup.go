@@ -137,12 +137,14 @@ func printSetupSummary(out io.Writer, noFileContext bool) error {
 		// An entry the user moved under another matcher stays there, and
 		// installHooks has just warned about it: report what is in the file,
 		// not what was asked for.
-		active, err := claudeconfig.HasPreToolUseReadHook(settingsPath)
+		active, limited, err := claudeconfig.FileHistoryCoverage(settingsPath)
 		if err != nil {
 			return err
 		}
 		if active {
 			fmt.Fprintln(out, "    PreToolUse(Read|Bash): clio file-history --hook")
+		} else if limited {
+			fmt.Fprintln(out, "    PreToolUse(Read|Bash): limited by an \"if\" condition (see the warning above)")
 		} else {
 			fmt.Fprintln(out, "    PreToolUse(Read|Bash): not active (see the warning above)")
 		}

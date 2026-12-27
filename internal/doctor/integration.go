@@ -90,6 +90,9 @@ func checkHookBinary(settingsPath string) Result {
 			if note := hook.kind + " hook matcher " + e.Uncovered + " does not cover Read|Bash"; e.Uncovered != "" && !slices.Contains(notes, note) {
 				notes = append(notes, note)
 			}
+			if note := hook.kind + ` hook has an "if" condition and does not run on every Read and Bash`; e.Conditional && !slices.Contains(notes, note) {
+				notes = append(notes, note)
+			}
 		}
 		good = append(good, hook.kind+": "+strings.Join(bins, ", "))
 	}

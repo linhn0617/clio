@@ -3,8 +3,8 @@ package claudeconfig
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/linhn0617/clio/internal/shellwords"
@@ -29,8 +29,8 @@ const recallTimeout = 10
 // fileHistoryTimeout (seconds): the hook runs on every Read and Bash.
 const fileHistoryTimeout = 10
 
-// What an entry must fire on to be complete; dropDuplicates compares entries by
-// these. `fork` is not listed (see recallMatcher).
+// What an entry must fire on to be complete. `fork` is not listed (see
+// recallMatcher).
 var (
 	recallSources    = []string{"startup", "resume", "clear", "compact"}
 	fileHistoryTools = []string{"Read", "Bash"}
@@ -42,7 +42,8 @@ type FileHistoryInstall struct {
 	Added     bool   // no clio file-history entry existed; a Read|Bash group was added
 	Upgraded  bool   // an older matcher:"Read" entry was retargeted or moved to Read|Bash
 	Collapsed int    // duplicate clio file-history entries removed
-	Misplaced string // matcher of a clio entry left in place because it does not cover both Read and Bash
+	Misplaced string // matcher of a clio entry left in place, when the entries together miss Read or Bash
+	Limited   bool   // Read or Bash is missed (instead of Misplaced) and an entry has an "if"
 	Refresh
 }
 
@@ -135,7 +136,7 @@ func installRecall(root map[string]any, command string) (res RecallInstall, err 
 		ss = append(ss, clioGroup(recallMatcher, command, recallTimeout))
 		res.Added = true
 	}
-	ss = dropDuplicates(ss, isClioRecall, recallSources)
+	ss = dropDuplicates(ss, isClioRecall)
 	if !res.Added {
 		res.Collapsed = before - countEntries(ss, isClioRecall)
 	}
@@ -156,63 +157,70 @@ func clioGroup(matcher, command string, timeout int) map[string]any {
 	}
 }
 
-func countEntries(groups []any, match func(string) bool) int {
-	n := 0
-	for _, g := range groups {
-		_, hs, _ := groupHooks(g)
-		for _, h := range hs {
-			if hookCommandMatches(h, match) {
-				n++
-			}
-		}
-	}
-	return n
+// clioEntry is one hook entry the recognisers accept, with its place in the file.
+type clioEntry struct {
+	group, hook int
+	matcher     any
+	fields      map[string]any
 }
 
-// dropDuplicates removes the clio entries (those match accepts) that would only
-// repeat another one: every event their group's matcher covers is covered by an
-// entry that stays. The entry covering most events stays, the first one on a tie.
-// Entries the user split over different matchers therefore all stay, as does one
-// whose matcher covers none of events, unless another has that same matcher.
-// Foreign hooks stay; a group left empty is removed.
-func dropDuplicates(groups []any, match func(string) bool, events []string) []any {
-	type entry struct {
-		group, hook int
-		covers      []string
-	}
-	var entries []entry
+func clioEntries(groups []any, match func(string) bool) []clioEntry {
+	var out []clioEntry
 	for i, g := range groups {
 		gm, hs, _ := groupHooks(g)
 		for j, h := range hs {
-			if !hookCommandMatches(h, match) {
-				continue
+			if hookCommandMatches(h, match) {
+				out = append(out, clioEntry{group: i, hook: j, matcher: gm["matcher"], fields: h.(map[string]any)})
 			}
-			e := entry{group: i, hook: j}
-			for _, ev := range events {
-				if matcherCoversTool(gm["matcher"], ev) {
-					e.covers = append(e.covers, ev)
-				}
-			}
-			if len(e.covers) == 0 {
-				e.covers = []string{fmt.Sprintf("matcher %v", gm["matcher"])}
-			}
+		}
+	}
+	return out
+}
+
+func countEntries(groups []any, match func(string) bool) int {
+	return len(clioEntries(groups, match))
+}
+
+// isUserEntry reports whether a clio entry carries a field clio never writes, such
+// as "if". Such a field can narrow when the entry fires in ways clio does not
+// evaluate, so install only updates its command: it is neither merged with nor
+// counted as covering another entry, and its matcher stays.
+func isUserEntry(fields map[string]any) bool {
+	for k := range fields {
+		if k != "type" && k != "command" && k != "timeout" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasCondition(fields map[string]any) bool {
+	_, has := fields["if"]
+	return has
+}
+
+// dropDuplicates removes the clio entries (those match accepts) that would only
+// repeat another one, whose matcher fires on everything theirs does. Of two equal
+// ones the first stays. Entries that each fire on something of their own all stay,
+// as do the user's (isUserEntry) and foreign hooks; a group left empty is removed.
+func dropDuplicates(groups []any, match func(string) bool) []any {
+	var entries []clioEntry
+	for _, e := range clioEntries(groups, match) {
+		if !isUserEntry(e.fields) {
 			entries = append(entries, e)
 		}
 	}
-	sort.SliceStable(entries, func(a, b int) bool { return len(entries[a].covers) > len(entries[b].covers) })
-	covered := map[string]bool{}
 	drop := map[int]map[int]bool{} // group index → hook indexes
-	for _, e := range entries {
-		adds := false
-		for _, ev := range e.covers {
-			adds = adds || !covered[ev]
-			covered[ev] = true
-		}
-		if !adds {
+	for i, e := range entries {
+		for j, other := range entries {
+			if i == j || !matcherWithin(e.matcher, other.matcher) || (i < j && matcherWithin(other.matcher, e.matcher)) {
+				continue
+			}
 			if drop[e.group] == nil {
 				drop[e.group] = map[int]bool{}
 			}
 			drop[e.group][e.hook] = true
+			break
 		}
 	}
 	out := make([]any, 0, len(groups))
@@ -267,9 +275,10 @@ func isUnmatchedGroup(gm map[string]any) bool {
 
 // upgradeLegacyRecall rewrites clio recall entries in unmatched groups: a group
 // holding only clio entries gains the matcher (and the timeout, unless one is
-// set) in place; from a group shared with foreign hooks the clio entries are
-// removed, leaving the foreign hooks firing exactly as before, and move to a
-// matched group of their own unless another entry already covers every source.
+// set) in place; from a group shared with foreign hooks, or with a clio entry the
+// user customised (isUserEntry), the other clio entries are removed, leaving the
+// rest firing exactly as before, and move to a matched group of their own unless
+// another entry already covers every source.
 // Commands are left to refreshCommands.
 func upgradeLegacyRecall(ss []any) (out []any, upgraded bool) {
 	moved := ""
@@ -280,7 +289,7 @@ func upgradeLegacyRecall(ss []any) (out []any, upgraded bool) {
 		}
 		var foreign, clio []any
 		for _, h := range hs {
-			if hookIsClioRecall(h) {
+			if hookIsClioRecall(h) && !isUserEntry(h.(map[string]any)) {
 				clio = append(clio, h)
 			} else {
 				foreign = append(foreign, h)
@@ -418,15 +427,16 @@ func hookIsClioRecall(h any) bool {
 
 // installFileHistory makes one clio file-history entry fire for both Read and Bash,
 // running command.
-//   - A clio entry in a group whose matcher covers both counts as installed.
+//   - Clio entries whose matchers cover both between them count as installed.
 //   - The shape an older clio wrote, matcher exactly "Read", is upgraded when no
 //     entry covers both: a clio-only group is retargeted in place (position and
 //     other fields kept); from a group shared with foreign hooks only clio's entry
 //     moves, to a new Read|Bash group (Upgraded).
 //   - Entries that then only repeat another one are removed (Collapsed).
-//   - With no entry covering both, one under any other matcher is the user's
-//     placement: its matcher stays, it is reported in Misplaced, and no second
-//     group is added (it would fire twice on the tool it already covers).
+//   - Entries that still miss one of the two are the user's placement: their
+//     matchers stay, the gap is reported (Misplaced or Limited), and no second
+//     group is added (it would fire twice on the tool they already cover).
+//   - An entry with a field clio does not write (isUserEntry) is left as it is.
 //   - With no clio entry at all, a Read|Bash group is added (Added).
 func installFileHistory(root map[string]any, command string) (res FileHistoryInstall, err error) {
 	hooks, err := objKey(root, "hooks")
@@ -445,10 +455,12 @@ func installFileHistory(root map[string]any, command string) (res FileHistoryIns
 		if !hasFullEntry(pt, isClioFileHistory, fileHistoryTools) {
 			pt, res.Upgraded = upgradeReadOnly(pt)
 		}
-		pt = dropDuplicates(pt, isClioFileHistory, fileHistoryTools)
+		pt = dropDuplicates(pt, isClioFileHistory)
 		res.Collapsed = before - countEntries(pt, isClioFileHistory)
-		if !hasFullEntry(pt, isClioFileHistory, fileHistoryTools) {
-			res.Misplaced = firstFileHistoryMatcher(pt)
+		if covered, limited := fileHistoryCoverage(pt); limited {
+			res.Limited = true
+		} else if !covered {
+			res.Misplaced = fmt.Sprint(clioEntries(pt, isClioFileHistory)[0].matcher)
 		}
 	}
 	res.Refresh = refreshCommands(pt, fileHistoryBinary, command)
@@ -459,7 +471,7 @@ func installFileHistory(root map[string]any, command string) (res FileHistoryIns
 
 // upgradeReadOnly turns one clio entry under the older "Read" matcher into a
 // Read|Bash one, preferring a group it can retarget in place over moving the entry
-// out of a group shared with foreign hooks.
+// out of a group shared with foreign hooks or entries the user customised.
 func upgradeReadOnly(pt []any) (out []any, upgraded bool) {
 	sharedGroup, sharedHook := -1, -1
 	for i, g := range pt {
@@ -469,7 +481,7 @@ func upgradeReadOnly(pt []any) (out []any, upgraded bool) {
 		}
 		first, clio := -1, 0
 		for j, h := range hs {
-			if hookCommandMatches(h, isClioFileHistory) {
+			if hookCommandMatches(h, isClioFileHistory) && !isUserEntry(h.(map[string]any)) {
 				if clio++; first < 0 {
 					first = j
 				}
@@ -496,17 +508,13 @@ func upgradeReadOnly(pt []any) (out []any, upgraded bool) {
 	return append(pt, clioGroup(fileHistoryMatcher, moved, fileHistoryTimeout)), true
 }
 
-// hasFullEntry reports whether an entry match accepts sits in a group whose
-// matcher covers all of events.
+// hasFullEntry reports whether one entry match accepts, not customised by the user
+// (isUserEntry), sits under a matcher covering all of events.
 func hasFullEntry(groups []any, match func(string) bool, events []string) bool {
-	for _, g := range groups {
-		gm, _, ok := groupHooks(g)
-		if !ok || !groupsHave([]any{g}, match) {
-			continue
-		}
-		full := true
+	for _, e := range clioEntries(groups, match) {
+		full := !isUserEntry(e.fields)
 		for _, ev := range events {
-			full = full && matcherCoversTool(gm["matcher"], ev)
+			full = full && matcherCoversTool(e.matcher, ev)
 		}
 		if full {
 			return true
@@ -515,18 +523,22 @@ func hasFullEntry(groups []any, match func(string) bool, events []string) bool {
 	return false
 }
 
-func firstFileHistoryMatcher(pt []any) string {
-	for _, g := range pt {
-		if gm, _, ok := groupHooks(g); ok && groupsHave([]any{g}, isClioFileHistory) {
-			return fmt.Sprint(gm["matcher"])
+// fileHistoryCoverage reports whether the clio file-history entries fire on every
+// Read and Bash between them. An entry with an "if" does not count, since it fires
+// only when that matches; limited reports that one exists while the others leave
+// Read or Bash uncovered.
+func fileHistoryCoverage(pt []any) (covered, limited bool) {
+	entries := clioEntries(pt, isClioFileHistory)
+	covered = true
+	for _, tool := range fileHistoryTools {
+		found := false
+		for _, e := range entries {
+			found = found || (!hasCondition(e.fields) && matcherCoversTool(e.matcher, tool))
+			limited = limited || hasCondition(e.fields)
 		}
+		covered = covered && found
 	}
-	return ""
-}
-
-func groupCoversReadAndBash(gm map[string]any) bool {
-	m := gm["matcher"]
-	return matcherCoversTool(m, "Read") && matcherCoversTool(m, "Bash")
+	return covered, limited && !covered
 }
 
 // exactListRe is Claude Code's "exact string / list" matcher alphabet: letters,
@@ -572,6 +584,25 @@ func matcherCoversTool(matcher any, tool string) bool {
 	return err == nil && re.MatchString(tool)
 }
 
+// matcherWithin reports whether matcher b fires on everything a does. What a
+// pattern matches is not enumerated, so a pattern is only within itself or a
+// matcher that matches everything: when unsure the answer is no.
+func matcherWithin(a, b any) bool {
+	if b == nil || b == "" || b == "*" || reflect.DeepEqual(a, b) {
+		return true
+	}
+	m, ok := a.(string)
+	if !ok || !exactListRe.MatchString(m) {
+		return false
+	}
+	for _, item := range matcherList(m) {
+		if !matcherCoversTool(b, item) {
+			return false
+		}
+	}
+	return true
+}
+
 // isExactReadMatcher reports the shape an older clio wrote: an exact-list matcher
 // whose every item is "Read" (so `Read` and ` Read `, but not `Read|Bash`).
 func isExactReadMatcher(matcher any) bool {
@@ -599,16 +630,24 @@ func groupHooks(g any) (gm map[string]any, hs []any, ok bool) {
 }
 
 // HasPreToolUseReadHook reports whether clio's file-context hook is fully
-// registered: a clio entry sits in a group whose matcher covers both Read and
-// Bash. An older Read-only entry is not (install-hook upgrades it).
+// registered: its entries fire on every Read and Bash between them. An older
+// Read-only entry is not (install-hook upgrades it).
 func HasPreToolUseReadHook(settingsPath string) (bool, error) {
+	covered, _, err := FileHistoryCoverage(settingsPath)
+	return covered, err
+}
+
+// FileHistoryCoverage is HasPreToolUseReadHook that also reports limited: Read or
+// Bash is left uncovered and an entry has an "if", so it fires only at times.
+func FileHistoryCoverage(settingsPath string) (covered, limited bool, err error) {
 	root, err := load(settingsPath)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	hooks, _ := root["hooks"].(map[string]any)
 	pt, _ := hooks["PreToolUse"].([]any)
-	return hasFullEntry(pt, isClioFileHistory, fileHistoryTools), nil
+	covered, limited = fileHistoryCoverage(pt)
+	return covered, limited, nil
 }
 
 // HasAnyClioHookEntries reports whether any clio hook entry exists at all,

@@ -181,6 +181,25 @@ func TestHookBinaryCheck(t *testing.T) {
 			}
 		}
 	})
+	t.Run("file-history entries are judged together", func(t *testing.T) {
+		entry := func(matcher, cond string) string {
+			return `{"matcher":"` + matcher + `","hooks":[{"type":"command",` + cond + `"command":"` + good + ` file-history --hook"}]}`
+		}
+		const conditional = `; file-history hook has an "if" condition and does not run on every Read and Bash`
+		for pt, note := range map[string]string{
+			entry("Read|Edit", "") + "," + entry("Bash", ""):                                 "",
+			entry("Read|Bash", "") + "," + entry("Read", `"if":"Read(*.ts)",`):               "",
+			entry("Read", `"if":"Read(*.ts)",`) + "," + entry("Bash", `"if":"Bash(cat *)",`): conditional,
+			entry("Read|Edit", "") + "," + entry("Bash", `"if":"Bash(cat *)",`):              "; file-history hook matcher Read|Edit does not cover Read|Bash" + conditional,
+		} {
+			writeJSON(t, settings, `{"hooks":{
+			  "SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"`+good+` recall"}]}],
+			  "PreToolUse":[`+pt+`]}}`)
+			if r, want := checkHookBinary(settings), "recall: "+good+"; file-history: "+good+note; !r.OK || r.Detail != want {
+				t.Errorf("%s:\n got %+v\nwant %q", pt, r, want)
+			}
+		}
+	})
 	t.Run("ok detail reports each hook separately", func(t *testing.T) {
 		writeJSON(t, settings, settingsWith(good+" recall", good+" file-history --hook"))
 		r := checkHookBinary(settings)

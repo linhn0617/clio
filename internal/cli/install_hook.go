@@ -109,6 +109,10 @@ func installHooks(out io.Writer, noFileContext bool) error {
 	if fh.Misplaced != "" {
 		fmt.Fprintf(out, "Warning: file-history hook is registered under matcher %q, which does not cover both Read and Bash; edit ~/.claude/settings.json to \"Read|Bash\" to enable Bash file context.\n", fh.Misplaced)
 	}
+	if fh.Limited {
+		fmt.Fprintln(out, "Warning: the file-history hook does not run on every Read and Bash: an entry with an \"if\" condition runs only when the condition matches. "+
+			"clio left it as it is; to cover every Read and Bash, add an entry without \"if\" under \"Read|Bash\" in ~/.claude/settings.json.")
+	}
 	if n := recall.Updated + fh.Updated; n > 0 {
 		fmt.Fprintf(out, "Updated %d clio hook(s) to %s.\n", n, exe)
 	}

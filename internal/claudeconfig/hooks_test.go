@@ -780,7 +780,7 @@ func TestAddPreToolUseHookLegacyLeftoverCollapsed(t *testing.T) {
 	}
 }
 
-// Two covering groups each holding clio converge on the first one met.
+// Covering groups each holding clio converge on the one whose matcher fires on most.
 func TestAddPreToolUseHookCollapsesDuplicates(t *testing.T) {
 	path := installPT(t, `[
 		{"matcher":"Read|Bash","hooks":[{"type":"command","command":"`+clioFH+`"}]},
@@ -799,12 +799,12 @@ func TestAddPreToolUseHookCollapsesDuplicates(t *testing.T) {
 			}
 		}
 	}
-	if n != 1 || len(preToolUseGroups(t, readSettings(t, path))) != 2 {
-		t.Fatalf("want one clio entry and the foreign group kept (2 groups), got %v", g)
+	if n != 1 || len(g["*"]) != 2 || len(preToolUseGroups(t, readSettings(t, path))) != 1 {
+		t.Fatalf("want one clio entry, beside the foreign hook under *, got %v", g)
 	}
 }
 
-// Installed means the entry's matcher covers BOTH Read and Bash; any other
+// A lone entry is installed when its matcher covers BOTH Read and Bash; any other
 // placement is left alone and reported, since adding a second group would make
 // the hook fire twice on the tool it already covers.
 func TestAddPreToolUseHookInstallDecisionByCoverage(t *testing.T) {

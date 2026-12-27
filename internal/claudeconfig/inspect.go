@@ -15,10 +15,11 @@ type HookEntry struct {
 	// OldMatcher marks a file-history entry under the matcher an older clio wrote
 	// ("Read"), which install-hook upgrades to Read|Bash.
 	OldMatcher bool
-	// Uncovered is the matcher of a file-history entry whose group fires on neither
-	// both Read and Bash nor the older "Read" shape: the user's own placement, which
-	// install-hook leaves alone. Empty otherwise.
-	Uncovered string
+	// Uncovered and Conditional say why the file-history hook does not run on every
+	// Read and Bash; both stay empty when the entries without an "if" cover the two
+	// between them. install-hook leaves such entries alone: they are the user's.
+	Uncovered   string // this entry's matcher, when it misses Read or Bash
+	Conditional bool   // this entry has an "if"
 }
 
 // ClioHookCommands returns every clio recall hook (SessionStart) and file-history
@@ -37,31 +38,25 @@ func ClioHookCommands(settingsPath string) (recall, fileHistory []HookEntry, err
 }
 
 // entriesMatching collects the hook entries resolve recognises. With fileHistory set
-// it also judges each group's matcher with install-hook's rules: the older "Read"
-// shape it upgrades, and a matcher that does not cover both Read and Bash.
+// it also judges them with install-hook's rules: the older "Read" shape it upgrades,
+// and why the entries together do not cover both Read and Bash.
 func entriesMatching(groups []any, resolve func(string) (string, bool, bool), fileHistory bool) []HookEntry {
+	covered, _ := fileHistoryCoverage(groups)
 	var out []HookEntry
-	for _, g := range groups {
-		gm, hs, ok := groupHooks(g)
-		if !ok {
-			continue
+	for _, e := range clioEntries(groups, func(cmd string) bool { _, _, ok := resolve(cmd); return ok }) {
+		bin, unquoted, _ := resolve(e.fields["command"].(string))
+		entry := HookEntry{Binary: bin, Unquoted: unquoted}
+		switch {
+		case !fileHistory:
+		case isExactReadMatcher(e.matcher) && !isUserEntry(e.fields):
+			entry.OldMatcher = true
+		case covered:
+		case hasCondition(e.fields):
+			entry.Conditional = true
+		case !matcherCoversTool(e.matcher, "Read") || !matcherCoversTool(e.matcher, "Bash"):
+			entry.Uncovered = fmt.Sprint(e.matcher)
 		}
-		old := fileHistory && isExactReadMatcher(gm["matcher"])
-		uncovered := ""
-		if fileHistory && !old && !groupCoversReadAndBash(gm) {
-			uncovered = fmt.Sprint(gm["matcher"])
-		}
-		for _, h := range hs {
-			hm, ok := h.(map[string]any)
-			if !ok {
-				continue
-			}
-			if cmd, ok := hm["command"].(string); ok {
-				if bin, unquoted, ok := resolve(cmd); ok {
-					out = append(out, HookEntry{Binary: bin, Unquoted: unquoted, OldMatcher: old, Uncovered: uncovered})
-				}
-			}
-		}
+		out = append(out, entry)
 	}
 	return out
 }

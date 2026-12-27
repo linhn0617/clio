@@ -305,3 +305,57 @@ func captureStdout(t *testing.T, args ...string) string {
 	}
 	return string(data)
 }
+
+func fileHistoryIfGroup(matcher, cond string) string {
+	return `{"matcher":"` + matcher + `","hooks":[{"type":"command","if":"` + cond + `","command":"` + newBin + ` file-history --hook","timeout":10}]}`
+}
+
+// install-hook's warning and setup's summary judge file-history coverage by all
+// entries together, and an entry with an "if" does not count towards it (doctor's
+// side is in its own package's tests).
+func TestFileHistoryCoverageReports(t *testing.T) {
+	const (
+		active      = "    PreToolUse(Read|Bash): clio file-history --hook\n"
+		conditional = "    PreToolUse(Read|Bash): limited by an \"if\" condition (see the warning above)\n"
+		warning     = "Warning: the file-history hook does not run on every Read and Bash: an entry with an \"if\" condition runs only when the condition matches. " +
+			"clio left it as it is; to cover every Read and Bash, add an entry without \"if\" under \"Read|Bash\" in ~/.claude/settings.json.\n"
+	)
+	plain := func(matcher string) string {
+		return `{"matcher":"` + matcher + `","hooks":[{"type":"command","command":"` + newBin + ` file-history --hook","timeout":10}]}`
+	}
+	tests := []struct {
+		name, pt, warning, summary string
+		entries                    int
+	}{
+		{"complementary matchers", plain("Read|Edit") + "," + plain("Bash"), "", active, 2},
+		{"complementary beside a conditional one", plain("Read|Edit") + "," + fileHistoryIfGroup("Read", "Read(*.ts)") + "," + plain("Bash"), "", active, 3},
+		{"every entry conditional", fileHistoryIfGroup("Read", "Read(*.ts)") + "," + fileHistoryIfGroup("Bash", "Bash(cat *)"), warning, conditional, 2},
+		{"conditional without a matcher", `{"hooks":[{"type":"command","if":"Read(*.ts)","command":"` + newBin + ` file-history --hook"}]}`, warning, conditional, 1},
+		{"Bash only under a condition", plain("Read|Edit") + "," + fileHistoryIfGroup("Bash", "Bash(cat *)"), warning, conditional, 2},
+		{"another field does not limit it", `{"matcher":"Read|Bash","hooks":[{"type":"command","statusMessage":"m","command":"` + newBin + ` file-history --hook"}]}`, "", active, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, settings := setupSetupHome(t)
+			useExecutable(t, newBin)
+			if err := os.WriteFile(settings, []byte(hooksJSON(recallGroup(newBin), tc.pt)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			want := tc.warning
+			if want == "" {
+				want = "clio hooks already registered in " + settings + "; nothing to add.\n"
+			}
+			for i := 0; i < 2; i++ {
+				if out := mustRun(t, newInstallHookCmd()); out != want+restartLine {
+					t.Errorf("install-hook output = %q, want %q", out, want+restartLine)
+				}
+			}
+			if out := mustRun(t, newSetupCmd()); !strings.Contains(out, want) || !strings.Contains(out, tc.summary) {
+				t.Errorf("setup output = %q, want %q and %q", out, want, tc.summary)
+			}
+			if got := len(preToolUseCommands(t, readSettingsJSON(t, settings))); got != tc.entries {
+				t.Errorf("%d file-history entries, want %d", got, tc.entries)
+			}
+		})
+	}
+}
