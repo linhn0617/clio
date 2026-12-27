@@ -41,11 +41,11 @@ sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-linux-amd64 /usr/local/
 ```
 
 If you installed clio's hooks earlier from the file under its downloaded name, run
-`clio setup` (or `clio install-hook`) again after renaming it: versions after v0.24.0
-point the existing hooks at the new location.
+`clio setup` (or `clio install-hook`) again after renaming it: v0.25.0 and later point
+the existing hooks at the new location.
 
 以前用下載的原檔名裝過 hook 的話，改名後再跑一次 `clio setup`（或
-`clio install-hook`）：v0.24.0 之後的版本會把既有的 hook 指到新位置。
+`clio install-hook`）：v0.25.0 起會把既有的 hook 指到新位置。
 
 **Or via `go install`** / **或用 `go install`：**
 

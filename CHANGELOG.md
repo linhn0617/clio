@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-27
+
 There is no new migration and no reindex is required. To add the messages typed
 while Claude was working to sessions already indexed, run `clio index --full`.
 
