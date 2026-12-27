@@ -34,9 +34,10 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 ### Changed
 
 - On every session start, `clio recall` replaces the previous session's closing message
-  with `(not shown: may contain a secret)` when it contains terminal control codes, or
-  when text joined to a `[REDACTED:…]` marker suggests that part of a secret was left
-  behind. The rest of the digest is unchanged.
+  with `(not shown: may contain a secret)` when it contains terminal control codes,
+  real or in one of the common spelled-out forms (`\u001b[31m`), or when text joined to
+  a `[REDACTED:…]` marker suggests that part of a secret was left behind. The rest of
+  the digest is unchanged.
 - A `.jsonl` under `~/.codex/sessions` that is not a rollout is no longer indexed
   as an empty Claude Code session; `clio doctor` counts it, and any row an earlier
   version stored for it, as ignored.
@@ -79,9 +80,6 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   whose fields have an unexpected type is skipped, logged and counted as an
   unparsed line (`clio doctor`).
   [Details and backfill](docs/USAGE.md#5-how-indexing-stays-current--索引如何保持最新).
-- `clio recall` no longer prints a closing message that contains terminal control codes,
-  real or spelled out (`\u001b[31m`), and says so instead: such codes could keep a token
-  from being redacted.
 - `ask` cuts a long matching message around the matched terms instead of keeping
   only its opening, so a hit excerpt shows why it matched, including when the
   budget shrinks it to the 80-rune floor and in the text view of `clio ask`. A cut

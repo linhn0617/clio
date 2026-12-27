@@ -141,9 +141,10 @@ skipped when locating it, and the section SHALL be omitted when no such message
 exists. When the indexed text of that message contains a terminal control code, as
 defined for the compaction quotes, or suggests that redaction took one for a value, the
 excerpt SHALL be replaced by a one-line notice. The latter means a `[REDACTED:…]` marker
-directly followed by an ASCII letter or digit or one of `@ # $ % ^ + ~`, or a
-`[REDACTED:secret]` marker followed by spaces or tabs and then a quotation mark (`"` or
-`'`). Other characters after a marker, `?` and `!` included, SHALL NOT count. A project idle longer than the activity window therefore still opens
+directly followed by an ASCII letter or digit or one of `@ # $ % ^ + ~`, also when any
+number of `?` and `!` stand in between, or a `[REDACTED:secret]` marker followed by spaces
+or tabs and then a quotation mark (`"` or `'`). Other characters after a marker, and `?` or
+`!` not followed by one of those, SHALL NOT count. A project idle longer than the activity window therefore still opens
 with where it left off, even when the other sections are empty. The digest SHALL then include the project's most recent sessions
 (title, date, turn count), the files it recently touched — limited to paths under
 the project root (same `/` boundary), the per-section limit applying after that

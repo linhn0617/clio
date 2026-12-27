@@ -321,6 +321,12 @@ var controlCases = map[string]struct {
 	"colour and a space between a key and its quoted value": {
 		"start DB_PASSWORD=\x1b[1;32m \"hunter2secret\"", []string{"hunter2", "secret\""},
 	},
+	"colour between a key and a quoted value that starts with !": {
+		"start DB_PASSWORD=\x1b[1;32m\"!hunter2secret\"", []string{"hunter2", "secret\""},
+	},
+	"colour between a key and a quoted value that starts with ?!": {
+		"start DB_PASSWORD=\x1b[1;32m\"?!hunter2secret\"", []string{"hunter2", "secret\""},
+	},
 	"incomplete CSI before a token": {
 		"start \x1b[31ghp_abcdefghijklmnopqrstuvwxyz0123456789",
 		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
@@ -393,6 +399,14 @@ var controlCases = map[string]struct {
 		`start \205ghp_abcdefghijklmnopqrstuvwxyz0123456789`,
 		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
 	},
+	"octal C1 at the end, first": {
+		`start ghp_abcdefghijklmnopqrstuvwxyz0123456789 \200`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"octal C1 at the end, last": {
+		`start ghp_abcdefghijklmnopqrstuvwxyz0123456789 \207`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
 	"short octal escape, charset": {
 		`start \33(Bghp_abcdefghijklmnopqrstuvwxyz0123456789`,
 		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
@@ -407,6 +421,18 @@ var controlCases = map[string]struct {
 	},
 	"caret notation with colons": {
 		`start ^[[38:5:196mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"caret notation with a < parameter": {
+		`start ^[[<0;1;1Mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"caret notation with a = parameter": {
+		`start ^[[=1hghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"caret notation with a > parameter": {
+		`start ^[[>4;2mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
 		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
 	},
 	"caret notation, charset": {
@@ -495,8 +521,10 @@ func TestRecallQuotesTextWithoutControlCodes(t *testing.T) {
 		"escapes and paths": {`printf '\n\t\x41\u00e9\u0009\u{1F600}' > C:\example\2024`, `printf '\n\t\x41\u00e9\u0009\u{1F600}' > C:\example\2024`},
 		"regexp":            {`match ^[a-z]+\d$ and ^[[:alpha:]] twice`, `match ^[a-z]+\d$ and ^[[:alpha:]] twice`},
 		"regexp classes":    {`^[[:alpha:]_] or ^[(0-9)+] or ^[(A-Z] or ^[[:^digit:]]`, `^[[:alpha:]_] or ^[(0-9)+] or ^[(A-Z] or ^[[:^digit:]]`},
+		"regexp, lower b":   {`match ^[(b|c)] or ^[(bar)]`, `match ^[(b|c)] or ^[(bar)]`},
 		"Windows paths":     {`D:\apps C:\vendor \examples \2024 \2031-01 \20240131 \0a1b2c`, `D:\apps C:\vendor \examples \2024 \2031-01 \20240131 \0a1b2c`},
 		"question":          {"Is it ghp_abcdefghijklmnopqrstuvwxyz0123456789? Yes, ghp_abcdefghijklmnopqrstuvwxyz0123456789!", "Is it [REDACTED:github-token]? Yes, [REDACTED:github-token]!"},
+		"question at end":   {"Is it ghp_abcdefghijklmnopqrstuvwxyz0123456789?", "Is it [REDACTED:github-token]?"},
 		"token":             {"deploy with ghp_abcdefghijklmnopqrstuvwxyz0123456789, then stop", "deploy with [REDACTED:github-token], then stop"},
 		"password":          {`set DB_PASSWORD="hunter2secret", then stop`, `set DB_PASSWORD=[REDACTED:secret], then stop`},
 	}
@@ -542,16 +570,17 @@ func TestRecallCompactDoesNotCountUntypedControlCodes(t *testing.T) {
 // at the limit still goes through, and large text the user did not type is ignored.
 func TestRecallCompactLeavesOutHugeMessages(t *testing.T) {
 	recallHistory(t)
+	const limit = 1048576 // spelled out, so that changing compactMaxText fails here
 	sized := func(prefix string, n int) string { return prefix + strings.Repeat("x ", n)[:n-len(prefix)] }
 	got := output(compactHook(writeTranscript(t, typed(0, "the task"),
-		typed(1, sized("ATLIMIT ", compactMaxText)),
-		typed(2, []row{{"type": "text", "text": "SMALLPART"}, {"type": "text", "text": sized("HUGE ", compactMaxText)}}),
-		typed(3, sized("<local-command-stdout>", compactMaxText+1)),
+		typed(1, sized("ATLIMIT ", limit)),
+		typed(2, []row{{"type": "text", "text": "SMALLPART"}, {"type": "text", "text": sized("HUGE ", limit)}}),
+		typed(3, sized("<local-command-stdout>", limit+1)),
 		typed(4, "the latest"))))
 	wantAll(t, got, "the task", "ATLIMIT x x", "the latest", hiddenOne, "prev closing")
 	wantNone(t, got, "SMALLPART", "HUGE", "local-command")
 
-	got = output(compactHook(writeTranscript(t, typed(0, sized("HUGE ", compactMaxText+1)), typed(1, "second"))))
+	got = output(compactHook(writeTranscript(t, typed(0, sized("HUGE ", limit+1)), typed(1, "second"))))
 	wantAll(t, got, "First request:\n  (not shown)\nLater messages, oldest first:\n", ": second", hiddenOne)
 	wantNone(t, got, "HUGE")
 }

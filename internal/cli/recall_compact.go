@@ -2,8 +2,7 @@ package cli
 
 // After a compaction the model holds a summary of its own conversation and has
 // lost the user's exact words. This file quotes them back from the transcript
-// the hook names: the index may not have caught up with it, and messages typed
-// while Claude was working are not indexed at all.
+// the hook names: the index may not have caught up with it.
 
 import (
 	"bufio"
@@ -386,10 +385,10 @@ func hasControls(text string) bool {
 // besideRedacted matches what is left when redaction took a control code for the
 // value of a key, as in KEY=<colour>"value": the code is gone from the indexed
 // text, and the real value stands right after the marker. A ? or ! there is taken
-// for the end of a sentence.
+// for the end of a sentence, unless the text goes on right after it.
 // debt: an unquoted value after a space (KEY=<colour> value) looks like prose after
 // a redacted value and is not caught; ingest would have to record the control code.
-var besideRedacted = regexp.MustCompile(`\[REDACTED:[a-z-]+\][0-9A-Za-z@#$%^+~]|\[REDACTED:secret\][ \t]+["']`)
+var besideRedacted = regexp.MustCompile(`\[REDACTED:[a-z-]+\][?!]*[0-9A-Za-z@#$%^+~]|\[REDACTED:secret\][ \t]+["']`)
 
 // indexedHasControls is hasControls for text known only as indexed, where it also
 // has to go by what redaction left behind.

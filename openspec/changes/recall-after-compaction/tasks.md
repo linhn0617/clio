@@ -13,4 +13,4 @@
 
 ## 3. Docs
 
-- [x] 3.1 `docs/USAGE.md` (en, zh-TW), `README.md`, `README_zh-TW.md` and `CHANGELOG.md`.
+- [x] 3.1 `docs/USAGE.md` (en, zh-TW), `README.md`, `README_zh-TW.md` (feature and privacy sections) and `CHANGELOG.md`.
