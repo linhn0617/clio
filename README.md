@@ -4,6 +4,8 @@ Local full-text search over your Claude Code conversation history, for you in th
 
 English | [繁體中文](./README_zh-TW.md)
 
+![clio indexing three sessions, then search, ask and list in a terminal](./docs/demo/demo.gif)
+
 clio indexes Claude Code's session files (`~/.claude/projects/*.jsonl`) into a local SQLite + FTS5 database and exposes them through two interfaces:
 
 - **CLI** — `clio search` / `clio ask` / `clio list` / `clio show` to search, answer questions over, and read past conversations across all projects, `clio usage` for token usage by session/project/model, or `clio tui` for an interactive dashboard
@@ -68,6 +70,14 @@ The binaries are not
 code-signed: on macOS the first run may be blocked by Gatekeeper — allow it under
 System Settings → Privacy & Security, or clear the quarantine flag with
 `xattr -d com.apple.quarantine <path-to-clio>`.
+
+**Or with Homebrew** (macOS and Linux):
+
+```
+brew install linhn0617/tap/clio
+```
+
+Recent Homebrew versions refuse formulae from a tap you have not trusted; if it says so, run `brew trust linhn0617/tap` and install again.
 
 **Or with `go install`:**
 
