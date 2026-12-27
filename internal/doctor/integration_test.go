@@ -72,7 +72,7 @@ func TestHookBinaryCheck(t *testing.T) {
 			t.Fatalf("got %+v", r)
 		}
 	})
-	t.Run("the rerun hint fixes stale and duplicate hooks", func(t *testing.T) {
+	t.Run("the rerun hint fixes stale hooks", func(t *testing.T) {
 		gone := filepath.Join(dir, "gone", "clio-darwin-arm64")
 		writeJSON(t, settings, settingsWith(gone+" recall", gone+" file-history --hook"))
 		want := "recall hook points to missing binary " + gone + "; file-history hook points to missing binary " + gone + "; rerun clio install-hook"
