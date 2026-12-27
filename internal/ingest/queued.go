@@ -1,7 +1,11 @@
 package ingest
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"slices"
 	"time"
 )
@@ -29,15 +33,22 @@ type queuedCommand struct {
 }
 
 // humanQueuedCommand decodes an attachment payload, reporting whether it is a
-// queued message a person typed.
-func humanQueuedCommand(attachment json.RawMessage) (queuedCommand, bool) {
+// queued message a person typed. It returns an error for a queued command that
+// may be one but has a field of an unexpected type: such a message is not
+// indexed, and the caller reports it instead of dropping it silently.
+func humanQueuedCommand(attachment json.RawMessage) (queuedCommand, bool, error) {
 	var q queuedCommand
 	if err := json.Unmarshal(attachment, &q); err != nil {
-		return queuedCommand{}, false // some other attachment's shape
+		// Unmarshal still fills the fields that fit, enough to stay quiet about
+		// other attachments and other origins.
+		if q.Type == "queued_command" && (q.Origin.Kind == "" || q.Origin.Kind == "human") {
+			return queuedCommand{}, false, fmt.Errorf("queued_command attachment: %w", err)
+		}
+		return queuedCommand{}, false, nil
 	}
 	ok := q.Type == "queued_command" && q.CommandMode == "prompt" && q.Origin.Kind == "human" &&
 		!q.IsMeta && len(q.Prompt) > 0
-	return q, ok
+	return q, ok, nil
 }
 
 // queuedPrompt is an indexed queued message that a later user event might repeat.
@@ -91,7 +102,54 @@ func (p *Parser) SeedQueued(content, rawJSON string) {
 	if json.Unmarshal([]byte(rawJSON), &ev) != nil || ev.Type != "attachment" {
 		return
 	}
-	if q, ok := humanQueuedCommand(ev.Attachment); ok {
+	if q, ok, _ := humanQueuedCommand(ev.Attachment); ok {
 		p.noteQueued(content, q)
 	}
+}
+
+// settleQueued drops the seeded queued messages whose user event an earlier pass
+// already absorbed. That event was not stored, so only the file records it:
+// prefix is the part of the file earlier passes read, replayed in file order.
+func (p *Parser) settleQueued(prefix io.Reader) error {
+	if len(p.queued) == 0 {
+		return nil
+	}
+	replay := NewParser(0)
+	r := bufio.NewReaderSize(prefix, readBufBytes)
+	for {
+		data, _, terminated, overCap, err := readCappedLine(r, maxLineBytes)
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if !terminated {
+			break
+		}
+		if line := bytes.TrimSuffix(data, []byte("\n")); !overCap && replay.mayTouchQueued(line) {
+			// A line that does not parse was skipped and reported when first read.
+			_, _, _ = replay.ParseLine(line)
+		}
+	}
+	// Keep what is both seeded and still unrepeated: a pruned row stays unknown.
+	left := replay.queued
+	p.queued = slices.DeleteFunc(p.queued, func(q queuedPrompt) bool {
+		i := slices.Index(left, q)
+		if i < 0 {
+			return true
+		}
+		left = slices.Delete(left, i, i+1)
+		return false
+	})
+	return nil
+}
+
+// mayTouchQueued is a cheap test, ahead of a full parse, for a line that can add
+// a queued message or repeat one: the latter needs a send time or a queued id.
+func (p *Parser) mayTouchQueued(line []byte) bool {
+	if bytes.Contains(line, []byte(`"queued_command"`)) {
+		return true
+	}
+	return len(p.queued) > 0 && (bytes.Contains(line, []byte(`"sentAtMs"`)) ||
+		slices.ContainsFunc(p.queued, func(q queuedPrompt) bool {
+			return q.sourceUUID != "" && bytes.Contains(line, []byte(q.sourceUUID))
+		}))
 }

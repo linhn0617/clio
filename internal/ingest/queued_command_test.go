@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -189,6 +190,14 @@ func TestQueuedCommandFromOtherSourcesIsNotIndexed(t *testing.T) {
 		"human but meta":      {"isMeta": true},
 		"human, not a prompt": {"commandMode": "task-notification"},
 		"other attachment":    {"type": "hook_success"},
+		// Shaped like a typed message in every other field: only origin.kind
+		// keeps these out.
+		"prompt from a task":          {"origin": origin("task-notification"), "humanTurn": nil},
+		"prompt from a peer":          {"origin": origin("peer"), "humanTurn": nil},
+		"prompt from a coordinator":   {"origin": origin("coordinator"), "humanTurn": nil},
+		"prompt of unclassified kind": {"origin": origin("unclassified")},
+		"prompt of an unknown kind":   {"origin": origin("some-future-kind")},
+		"prompt with an empty origin": {"origin": map[string]any{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			database := indexLines(t, evUser1, queuedLine(t, "walrus from a machine", att))
@@ -217,20 +226,22 @@ func TestQueuedMessageGetsTheUserTextTreatment(t *testing.T) {
 	}
 }
 
-func TestQueuedMessageAcrossIndexRuns(t *testing.T) {
-	const text = "stop the walrus"
+// growingSession indexes a session that gains lines between passes. index runs
+// one pass (force for a full re-index) and returns the transcript.
+func growingSession(t *testing.T, lines ...string) (database *db.DB, appendLine func(string), index func(force bool) []string) {
+	t.Helper()
 	projects := t.TempDir()
-	path := writeSession(t, projects, "-Users-lin-Herd-x", "sess-1", evUser1, evAsst1)
-	database := openTestDB(t)
+	path := writeSession(t, projects, "-Users-lin-Herd-x", "sess-1", lines...)
+	database = openTestDB(t)
 	ing := New(database, nil)
-	index := func(force bool) []string {
+	index = func(force bool) []string {
 		t.Helper()
 		if _, err := ing.IngestAll(context.Background(), projects, force); err != nil {
 			t.Fatal(err)
 		}
 		return transcript(t, database)
 	}
-	appendLine := func(line string) {
+	appendLine = func(line string) {
 		t.Helper()
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -246,6 +257,12 @@ func TestQueuedMessageAcrossIndexRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return database, appendLine, index
+}
+
+func TestQueuedMessageAcrossIndexRuns(t *testing.T) {
+	const text = "stop the walrus"
+	_, appendLine, index := growingSession(t, evUser1, evAsst1)
 	base := index(false)
 
 	appendLine(queuedLine(t, text, nil))
@@ -266,5 +283,156 @@ func TestQueuedMessageAcrossIndexRuns(t *testing.T) {
 	}
 	if full := index(true); !slices.Equal(full, last) {
 		t.Fatalf("full re-index differs from incremental: %q vs %q", full, last)
+	}
+}
+
+// One queued message absorbs one user event however the lines are split across
+// passes: a second event matching it is stored, as a full re-index stores it.
+func TestQueuedMessageAbsorbsOneUserEventAcrossIndexRuns(t *testing.T) {
+	const text = "stop the walrus"
+	first := userLine(t, queuedSource, text, 0)
+	second := userLine(t, "evt-u2", text, queuedTSms+50)
+	queued := queuedLine(t, text, nil)
+	for name, passes := range map[string][][]string{
+		"one line per pass":                   {{queued}, {first}, {second}},
+		"absorbed in the pass that queued it": {{queued, first}, {second}},
+		"both user events in a later pass":    {{queued}, {first, second}},
+		"an unrelated pass in between":        {{queued}, {first}, {evAsst1}, {second}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, appendLine, index := growingSession(t, evUser1)
+			index(false)
+			var got []string
+			for _, pass := range passes {
+				for _, line := range pass {
+					appendLine(line)
+				}
+				got = index(false)
+			}
+			full := index(true)
+			if !slices.Equal(got, full) {
+				t.Fatalf("incremental %q, full re-index %q", got, full)
+			}
+			n := 0
+			for _, m := range got {
+				if m == "user: "+text {
+					n++
+				}
+			}
+			if n != 2 {
+				t.Fatalf("stored %d times, want 2: %q", n, got)
+			}
+		})
+	}
+}
+
+// Without the queued row's raw_json a later pass cannot tell that a user event
+// repeats it, so both rows are kept.
+func TestQueuedMessageWithPrunedRawKeepsBothRows(t *testing.T) {
+	const text = "stop the walrus"
+	database, appendLine, index := growingSession(t, evUser1, queuedLine(t, text, nil))
+	index(false)
+	if _, err := database.Exec(`UPDATE messages SET raw_json = ''`); err != nil {
+		t.Fatal(err)
+	}
+	appendLine(userLine(t, queuedSource, text, queuedTSms))
+	index(false)
+	if n := countContent(t, database, text); n != 2 {
+		t.Fatalf("stored %d times, want 2: %q", n, transcript(t, database))
+	}
+}
+
+// A user event written before its attachment is not merged, in one pass or two.
+func TestUserEventBeforeItsQueuedAttachmentKeepsBothRows(t *testing.T) {
+	const text = "stop the walrus"
+	user := userLine(t, queuedSource, text, queuedTSms)
+	queued := queuedLine(t, text, nil)
+
+	database := indexLines(t, evUser1, user, queued)
+	if n := countContent(t, database, text); n != 2 {
+		t.Fatalf("one pass: stored %d times, want 2: %q", n, transcript(t, database))
+	}
+
+	database, appendLine, index := growingSession(t, evUser1, user)
+	index(false)
+	appendLine(queued)
+	index(false)
+	appendLine(evUser2)
+	index(false)
+	if n := countContent(t, database, text); n != 2 {
+		t.Fatalf("two passes: stored %d times, want 2: %q", n, transcript(t, database))
+	}
+}
+
+// Over the size cap the stored text has its middle cut out; the user event is
+// cut the same way and still recognised.
+func TestQueuedMessageOverTheSizeCap(t *testing.T) {
+	text := "walrus-head " + strings.Repeat("lorem ipsum ", 8*1024) + "zebra-tail"
+	if len(text) <= maxFTSContentBytes {
+		t.Fatalf("test text is only %d bytes", len(text))
+	}
+	stored := func(t *testing.T, database *db.DB) {
+		t.Helper()
+		rows := transcript(t, database)
+		if len(rows) != 2 {
+			t.Fatalf("got %d rows, want the first prompt and the queued message once", len(rows))
+		}
+		got := strings.TrimPrefix(rows[1], "user: ")
+		if got != truncateForFTS(text) || len(got) >= len(text) ||
+			!strings.HasPrefix(got, "walrus-head ") || !strings.HasSuffix(got, "zebra-tail") {
+			t.Fatalf("stored %d of %d bytes, want the capped head and tail", len(got), len(text))
+		}
+	}
+	queued := queuedLine(t, text, nil)
+	user := userLine(t, queuedSource, text, 0)
+	t.Run("one pass", func(t *testing.T) {
+		stored(t, indexLines(t, evUser1, queued, user))
+	})
+	t.Run("two passes", func(t *testing.T) {
+		database, appendLine, index := growingSession(t, evUser1, queued)
+		index(false)
+		appendLine(user)
+		index(false)
+		stored(t, database)
+	})
+}
+
+// A queued_command whose fields changed type is not indexed, but the line is
+// logged and counted as unparsed so the loss can be seen. Attachments that are
+// plainly not a typed message stay silent.
+func TestQueuedCommandOfAnUnexpectedShapeIsReported(t *testing.T) {
+	for name, c := range map[string]struct {
+		att      map[string]any
+		unparsed int
+	}{
+		"origin is a string":    {map[string]any{"origin": "human"}, 1},
+		"commandMode is a list": {map[string]any{"commandMode": []any{"prompt"}}, 1},
+		"isMeta is a string":    {map[string]any{"isMeta": "false"}, 1},
+		"source_uuid is a num":  {map[string]any{"source_uuid": 7}, 1},
+		"timestamp is a number": {map[string]any{"timestamp": queuedTSms}, 1},
+		"prompt is an object":   {map[string]any{"prompt": map[string]any{"text": "walrus"}}, 1},
+		"from another agent":    {map[string]any{"origin": map[string]any{"kind": "peer"}, "isMeta": "yes"}, 0},
+		"other attachment":      {map[string]any{"type": "hook_success", "timestamp": queuedTSms}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			projects := t.TempDir()
+			writeSession(t, projects, "-Users-lin-Herd-x", "sess-1", evUser1, queuedLine(t, "walrus", c.att))
+			database := openTestDB(t)
+			var logged strings.Builder
+			if _, err := New(database, slog.New(slog.NewTextHandler(&logged, nil))).IngestAll(context.Background(), projects, false); err != nil {
+				t.Fatal(err)
+			}
+			if got := transcript(t, database); len(got) != 1 {
+				t.Fatalf("want only the typed prompt, got %q", got)
+			}
+			var unparsed int
+			if err := database.QueryRow(`SELECT unparsed_lines FROM ingest_state`).Scan(&unparsed); err != nil {
+				t.Fatal(err)
+			}
+			warned := strings.Contains(logged.String(), "skip malformed line")
+			if unparsed != c.unparsed || warned != (c.unparsed > 0) {
+				t.Fatalf("unparsed_lines=%d warned=%v want %d: %s", unparsed, warned, c.unparsed, logged.String())
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"io"
 	"os"
 	"strings"
 
@@ -74,6 +75,9 @@ func (claudeCodeSource) ParseFile(ing *Ingester, f *os.File, startOffset int64, 
 	}
 	if startOffset > 0 { // a whole-file parse sees the queued messages itself
 		if err := ing.seedQueued(parser, sessionUUIDFromPath(path)); err != nil {
+			return parseResult{}, err
+		}
+		if err := parser.settleQueued(io.NewSectionReader(f, 0, startOffset)); err != nil {
 			return parseResult{}, err
 		}
 	}

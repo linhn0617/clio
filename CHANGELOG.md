@@ -65,7 +65,9 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   records them as a queued-command attachment with no user event, so `search`,
   `show` and `read_session` never saw them. They are now indexed as user messages,
   with the same redaction, `<private>` and harness removal and size cap; other
-  queued commands (task notifications, agent messages) are still skipped.
+  queued commands (task notifications, agent messages) are still skipped. One
+  whose fields have an unexpected type is skipped, logged and counted as an
+  unparsed line (`clio doctor`).
   [Details and backfill](docs/USAGE.md#5-how-indexing-stays-current--索引如何保持最新).
 - `ask` cuts a long matching message around the matched terms instead of keeping
   only its opening, so a hit excerpt shows why it matched, including when the

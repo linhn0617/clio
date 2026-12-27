@@ -76,7 +76,11 @@ func (p *Parser) ParseLine(line []byte) ([]model.Message, EventInfo, error) {
 	case ev.Message != nil && (ev.Type == model.RoleUser || ev.Type == model.RoleAssistant):
 		role, body = ev.Type, ev.Message.Content
 	case ev.Type == "attachment":
-		if queued, isQueued = humanQueuedCommand(ev.Attachment); isQueued {
+		var err error
+		if queued, isQueued, err = humanQueuedCommand(ev.Attachment); err != nil {
+			return nil, info, err
+		}
+		if isQueued {
 			role, body = model.RoleUser, queued.Prompt
 		}
 	}
