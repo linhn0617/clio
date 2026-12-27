@@ -80,6 +80,10 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 
 ### Fixed
 
+- Output no longer shows a stray letter after a character-set sequence. `ESC ( B`,
+  `ESC ) 0`, `ESC # 8` and the other sequences of that form are removed whole; before,
+  only the first two bytes went and the last one was printed (`bold` followed by
+  `ESC ( B` showed as `boldB`).
 - clio's hooks are now recognised when the binary keeps its release file name
   (`clio-<os>-<arch>`, for example `clio-darwin-arm64`), not only when it is named
   `clio`. Before, each `install-hook` added another recall and file-history entry,

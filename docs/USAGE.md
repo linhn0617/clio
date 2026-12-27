@@ -651,7 +651,9 @@ EN:
 - Read-only against `~/.claude/projects/`; your original files are never modified.
   The same holds for Codex and [Antigravity CLI](#antigravity-cli-agy) files.
 - Secret patterns (API keys, tokens, private keys, `.env` lines) are redacted at
-  ingest, in both searchable text and the stored raw event.
+  ingest, in both searchable text and the stored raw event. A secret that terminal
+  control codes split or sit against (a token with a colour code in the middle of it,
+  for example) is not recognised.
 - `<private>…</private>` in a prompt or a file Claude reads removes the whole
   element (content included) from the index — searchable text, stored raw event
   and session title. Claude Code still saw it; the transcript file is untouched.
@@ -677,7 +679,8 @@ EN:
 - 對 `~/.claude/projects/` 唯讀；絕不修改你的原始檔。Codex 與
   [Antigravity CLI](#antigravity-cli-agy) 的檔案也一樣。
 - ingest 時遮蔽機密（API key、token、private key、`.env` 行），可搜尋文字與儲存的
-  原始事件都會處理。
+  原始事件都會處理。被終端機控制碼切開或緊貼的機密（例如中間夾著顏色碼的 token）
+  認不出來。
 - prompt 或 Claude 讀到的檔案裡的 `<private>…</private>` 會把整個元素（含內容）從索引
   拿掉——可搜尋文字、儲存的原始事件與 session 標題。Claude Code 本身還是看過；逐字稿檔
   不動。限同一則訊息內的字面開閉標籤，可巢狀；已索引的 session 要 `clio index --full`。
