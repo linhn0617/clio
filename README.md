@@ -73,7 +73,7 @@ clio setup
 This does three things, in order:
 1. Builds the full index from `~/.claude/projects/` (shows progress).
 2. Only if indexing succeeds, registers clio in `~/.claude.json` — atomically, preserving your other MCP servers and leaving a `.bak` of the previous version for manual recovery.
-3. Adds two Claude Code hooks to `~/.claude/settings.json` (described below). Use `clio setup --no-file-context` to add only the recall hook.
+3. Adds two Claude Code hooks to `~/.claude/settings.json` (described below). Use `clio setup --no-file-context` to add only the recall hook. If there is no `~/.claude` directory (Claude Code is not installed), this step is skipped; run `clio setup` again after installing it.
 
 Running it again is safe. `clio setup --uninstall` removes the MCP server and the hooks, and keeps the index.
 

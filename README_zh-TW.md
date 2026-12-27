@@ -72,7 +72,7 @@ clio setup
 它依序做三件事：
 1. 從 `~/.claude/projects/` 建立完整索引（顯示進度）。
 2. 只有索引成功後，才把 clio 註冊進 `~/.claude.json` —— 採 atomic 寫入、保留你其他的 MCP server，並留下改寫前版本的 `.bak` 供手動復原。
-3. 在 `~/.claude/settings.json` 加入兩個 Claude Code hook（說明見下方）。只要 recall hook 的話用 `clio setup --no-file-context`。
+3. 在 `~/.claude/settings.json` 加入兩個 Claude Code hook（說明見下方）。只要 recall hook 的話用 `clio setup --no-file-context`。沒有 `~/.claude` 目錄（沒裝 Claude Code）時會略過這一步；安裝後再跑一次 `clio setup`。
 
 重跑是安全的。`clio setup --uninstall` 會移除 MCP server 和 hook，索引保留。
 

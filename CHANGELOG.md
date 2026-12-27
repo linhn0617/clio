@@ -15,7 +15,8 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 - `clio setup` does what `clio install-mcp` and `clio install-hook` do, in one
   command, and prints what it registered and how to remove it. It accepts
   `--no-file-context`, and `clio setup --uninstall` removes the MCP server and both
-  hooks. The separate commands are unchanged.
+  hooks. Without a `~/.claude` directory (no Claude Code) it skips the hooks and
+  says so. The separate commands are unchanged.
 - After a compaction, the `clio recall` SessionStart hook also quotes what you typed
   in that conversation, verbatim: the first request and the latest messages, at most
   3,000 characters, read from the session transcript (openspec change

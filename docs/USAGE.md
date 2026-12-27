@@ -54,12 +54,14 @@ EN: Builds the full index from `~/.claude/projects/` (with progress), then — o
 if indexing succeeds — registers clio in `~/.claude.json` atomically (preserving
 your other MCP servers, and leaving a `.bak` of the previous version for manual
 recovery), then adds the SessionStart and PreToolUse hooks to
-`~/.claude/settings.json`. Then **restart Claude Code**. To install the parts
+`~/.claude/settings.json` (skipped when there is no `~/.claude` directory; run
+`clio setup` again after installing Claude Code). Then **restart Claude Code**. To install the parts
 separately, use `clio install-mcp` and `clio install-hook`.
 
 中文：從 `~/.claude/projects/` 建立完整索引（顯示進度），**只有索引成功**才把 clio
 atomic 寫進 `~/.claude.json`（保留你其他的 MCP server，並留下改寫前版本的 `.bak`
-供手動復原），接著在 `~/.claude/settings.json` 加入 SessionStart 與 PreToolUse hook。
+供手動復原），接著在 `~/.claude/settings.json` 加入 SessionStart 與 PreToolUse hook
+（沒有 `~/.claude` 目錄時略過；安裝 Claude Code 後再跑一次 `clio setup`）。
 然後**重開 Claude Code**。想分開安裝用 `clio install-mcp` 和 `clio install-hook`。
 
 ---
@@ -671,7 +673,7 @@ EN:
 ## 9. Cheat sheet / 速查表
 
 ```bash
-clio setup [--no-file-context | --uninstall]      # set up or remove everything (index + MCP + hooks)
+clio setup [--no-file-context | --uninstall]      # set up (index + MCP + hooks); --uninstall removes MCP + hooks, keeps the index
 clio install-mcp                                  # index + register MCP only
 clio search "<query>" [--since 7d] [--project X] [--role user|assistant] [--touched P] [--tool T] [--ran S] [--limit N] [--json]
 clio ask "<question>" [--since 7d] [--project X] [--limit N] [--window N] [--max-tokens N] [--json]

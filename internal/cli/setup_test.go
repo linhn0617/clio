@@ -187,3 +187,99 @@ func TestSetupNamesTheFailedStep(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupFailureRerunCommandKeepsFlags(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		breakHook bool
+		want      string
+	}{
+		{"step 1", nil, false, "run `clio setup` again"},
+		{"step 1 no file context", []string{"--no-file-context"}, false, "run `clio setup --no-file-context` again"},
+		{"step 2", nil, true, "run `clio setup` again"},
+		{"step 2 no file context", []string{"--no-file-context"}, true, "run `clio setup --no-file-context` again"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			claudeJSON, settings := setupSetupHome(t)
+			broken := claudeJSON
+			if tc.breakHook {
+				broken = settings
+			}
+			if err := os.WriteFile(broken, []byte(`{"truncated":`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := runSetup(t, tc.args...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error lacks %q: %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// setupCodexOnlyHome is a machine with Codex history and no ~/.claude directory.
+func setupCodexOnlyHome(t *testing.T) (claudeJSON, claudeDir string) {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".codex", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	stubClioExecutable(t)
+	return filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude")
+}
+
+func TestSetupWithoutClaudeCodeSkipsHooks(t *testing.T) {
+	tests := []struct {
+		args  []string
+		rerun string
+	}{
+		{nil, "`clio setup`"},
+		{[]string{"--no-file-context"}, "`clio setup --no-file-context`"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.rerun, func(t *testing.T) {
+			claudeJSON, claudeDir := setupCodexOnlyHome(t)
+			out, err := runSetup(t, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "\nclio is set up.\n" +
+				`  MCP server "clio" in ` + claudeJSON + "\n" +
+				"  Hooks: not installed. Claude Code was not found (no " + claudeDir + " directory).\n" +
+				"After installing Claude Code, run " + tc.rerun + " again to add the hooks.\n" +
+				"To remove: clio setup --uninstall\n"
+			if out != want {
+				t.Errorf("output = %q, want %q", out, want)
+			}
+			assertMCPRegistered(t, claudeJSON)
+			if _, err := os.Lstat(claudeDir); !os.IsNotExist(err) {
+				t.Errorf("setup created %s: %v", claudeDir, err)
+			}
+		})
+	}
+}
+
+func TestSetupUninstallWithoutClaudeCode(t *testing.T) {
+	claudeJSON, claudeDir := setupCodexOnlyHome(t)
+	if _, err := runSetup(t, "--uninstall"); err != nil { // nothing installed yet
+		t.Fatal(err)
+	}
+	// What setup leaves on such a machine: the MCP entry and no hooks.
+	body := `{"mcpServers":{"clio":{"command":"/fake/bin/clio","args":["mcp"]}}}`
+	if err := os.WriteFile(claudeJSON, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSetup(t, "--uninstall"); err != nil {
+		t.Fatal(err)
+	}
+	servers, _ := readClaudeJSON(t, claudeJSON)["mcpServers"].(map[string]any)
+	if _, ok := servers["clio"]; ok {
+		t.Fatal("MCP server still registered")
+	}
+	if _, err := os.Lstat(claudeDir); !os.IsNotExist(err) {
+		t.Errorf("uninstall created %s: %v", claudeDir, err)
+	}
+}
