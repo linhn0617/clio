@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A Homebrew tap: `brew install linhn0617/tap/clio` installs the release binary on
+  macOS and Linux.
+- The README opens with a short terminal recording. `docs/demo/` holds the VHS
+  script and the made-up sessions it runs against.
+
 ## [0.25.0] - 2026-12-27
 
 There is no new migration and no reindex is required. To add the messages typed

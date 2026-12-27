@@ -4,6 +4,8 @@
 
 [English](./README.md) | 繁體中文
 
+![在終端機執行 clio：索引三個 session，接著 search、ask、list](./docs/demo/demo.gif)
+
 clio 把 Claude Code 的 session 檔（`~/.claude/projects/*.jsonl`）索引進本機的 SQLite + FTS5 資料庫，提供兩條介面：
 
 - **CLI** —— `clio search` / `clio ask` / `clio list` / `clio show`，跨所有專案搜尋、提問、閱讀過去的對話，`clio usage` 看各 session/專案/模型的 token 用量，或用 `clio tui` 開互動式儀表板
@@ -67,6 +69,14 @@ Windows：把 `clio-windows-amd64.exe` 改名為 `clio.exe`，移到 `PATH` 中�
 binary 未經簽章：macOS
 首次執行可能被 Gatekeeper 擋下——到「系統設定 → 隱私權與安全性」允許，或用
 `xattr -d com.apple.quarantine <clio 路徑>` 清除隔離旗標。
+
+**或用 Homebrew**（macOS 與 Linux）：
+
+```
+brew install linhn0617/tap/clio
+```
+
+較新的 Homebrew 會拒絕載入尚未信任的 tap；出現這個訊息時，先執行 `brew trust linhn0617/tap` 再安裝一次。
 
 **或用 `go install`：**
 
