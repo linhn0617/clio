@@ -95,7 +95,7 @@ func checkHookBinary(settingsPath string) Result {
 			}
 			conditional := `file-history hook has an "if" condition and does not run on every Read and Bash`
 			if hook.kind == "recall" {
-				conditional = `every recall hook entry has an "if" condition`
+				conditional = `every recall hook entry has an "if" condition, and Claude Code does not run SessionStart hooks that have one, so recall will not run`
 			}
 			if e.Conditional && !slices.Contains(notes, conditional) {
 				notes = append(notes, conditional)

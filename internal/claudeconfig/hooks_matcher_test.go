@@ -100,3 +100,16 @@ func TestMatcherWithin(t *testing.T) {
 		}
 	}
 }
+
+// Only plain spaces are allowed around a name: with any other whitespace the matcher
+// is a pattern, so it neither covers a tool nor repeats a name list.
+func TestMatcherWithTabIsAPattern(t *testing.T) {
+	const m = "Read\t|Bash"
+	if names, ok := matcherNames(m); ok || !isPattern(m) {
+		t.Errorf("matcherNames(%q) = %q, %v; want a pattern", m, names, ok)
+	}
+	const oldCmd, newCmd = "/x/old/clio file-history --hook", "/x/new/clio file-history --hook"
+	checkInstall(t, "PreToolUse",
+		[]any{matcherEntry("Read|Bash", oldCmd), matcherEntry(m, oldCmd)},
+		[]any{matcherEntry("Read|Bash", newCmd), matcherEntry(m, newCmd)})
+}

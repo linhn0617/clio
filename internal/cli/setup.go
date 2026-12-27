@@ -137,7 +137,7 @@ func printSetupSummary(out io.Writer, noFileContext bool) error {
 	}
 	recall := "clio recall"
 	if recallConditional {
-		recall += ", limited by an \"if\" condition (see the note above)"
+		recall = "not active, because every clio recall entry has an \"if\" condition (see the note above)"
 	}
 	fmt.Fprintf(out, "\nclio is set up.\n  MCP server %q in %s\n  Hooks in %s:\n    SessionStart: %s\n",
 		mcpServerName, cfgPath, settingsPath, recall)

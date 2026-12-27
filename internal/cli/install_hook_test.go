@@ -701,7 +701,8 @@ func TestInstallHookAndSetupSayWhenMatcherIsAPattern(t *testing.T) {
 
 // Recall entries that all have an "if" are left alone, but not passed off as unconditional.
 func TestInstallHookAndSetupSayWhenRecallIsConditional(t *testing.T) {
-	const note = "Note: every clio recall entry has an \"if\" condition"
+	const note = "Note: every clio recall entry has an \"if\" condition, and Claude Code does not run SessionStart hooks that have one, so recall will not run. " +
+		"clio left the entries as they are; to enable recall, add an entry without \"if\" in ~/.claude/settings.json.\n"
 	plain := `{"type":"command","command":"/fake/bin/clio recall","timeout":10}`
 	for ss, conditional := range map[string]bool{
 		`[{"matcher":"startup","hooks":[` + recallIfEntry + `]}]`:                                              true,
@@ -730,7 +731,7 @@ func TestInstallHookAndSetupSayWhenRecallIsConditional(t *testing.T) {
 		}
 		line := "    SessionStart: clio recall\n"
 		if conditional {
-			line = "    SessionStart: clio recall, limited by an \"if\" condition (see the note above)\n"
+			line = "    SessionStart: not active, because every clio recall entry has an \"if\" condition (see the note above)\n"
 		}
 		if strings.Contains(out, note) != conditional || !strings.Contains(out, line) {
 			t.Errorf("%s: setup output:\n%s", ss, out)

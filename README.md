@@ -90,7 +90,7 @@ This does three things, in order:
 
 Step 1 is skipped when no history directory exists yet: neither `~/.claude/projects/` nor that of another supported tool, such as `~/.codex/sessions/`. The MCP server then indexes your conversations once Claude Code is running. If there is no `~/.claude` either, `clio setup` changes nothing and exits with an error.
 
-Running it again is safe: it points hooks left by an earlier install at the current `clio` and removes duplicates (an entry under a matcher pattern you wrote yourself, such as `^(Read|Bash)$`, is kept and can run in addition to the default one). `clio setup --uninstall` removes the MCP server and the hooks, and keeps the index.
+Running it again is safe: it points hooks left by an earlier install at the current `clio` and removes duplicates (an entry under a matcher pattern you wrote yourself, such as `^(Read|Bash)$`, is kept unless another clio entry has the same pattern or matches everything, such as `*`, and can run in addition to the default one). `clio setup --uninstall` removes the MCP server and the hooks, and keeps the index.
 
 To install the two parts separately, run `clio install-mcp` (steps 1 and 2) and, if you want the hooks, `clio install-hook` (step 3). `clio setup` is newer than v0.24.0; with that release, use these two commands.
 

@@ -120,8 +120,8 @@ func installHooks(out io.Writer, noFileContext bool) error {
 			"clio left it as it is; to cover every Read and Bash, add an entry without \"if\" under \"Read|Bash\" in ~/.claude/settings.json.")
 	}
 	if recall.Conditional {
-		fmt.Fprintln(out, "Note: every clio recall entry has an \"if\" condition. clio left them as they are; "+
-			"to run recall unconditionally, add an entry without \"if\" in ~/.claude/settings.json.")
+		fmt.Fprintln(out, "Note: every clio recall entry has an \"if\" condition, and Claude Code does not run SessionStart hooks that have one, so recall will not run. "+
+			"clio left the entries as they are; to enable recall, add an entry without \"if\" in ~/.claude/settings.json.")
 	}
 	if n := recall.Updated + fh.Updated; n > 0 {
 		fmt.Fprintf(out, "Updated %d clio hook(s) to %s.\n", n, exe)

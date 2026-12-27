@@ -54,7 +54,8 @@ type RecallInstall struct {
 	Added     bool // no clio recall entry existed; a matched group was added
 	Upgraded  bool // an entry in an unmatched group got the matcher, in place or in its own group
 	Collapsed int  // duplicate clio recall entries removed
-	// Conditional: every recall entry has an "if". They stay, and none is added.
+	// Conditional: every recall entry has an "if" (hasCondition), so none runs: Claude
+	// Code evaluates "if" only for tool events. They stay, and none is added.
 	Conditional bool
 	Refresh
 }
@@ -199,16 +200,19 @@ func isUserEntry(fields map[string]any) bool {
 	return false
 }
 
+// hasCondition reports whether an entry has an "if" that can keep it from running.
+// Claude Code treats an empty one as none; the entry is still the user's (isUserEntry).
 func hasCondition(fields map[string]any) bool {
-	_, has := fields["if"]
-	return has
+	cond, has := fields["if"]
+	return has && cond != ""
 }
 
 // dropDuplicates removes the clio entries (those match accepts) that would only
 // repeat another one, whose matcher is known to fire on everything theirs does
-// (matcherWithin: only name lists are compared, a pattern stays). Of two equal
-// ones the first stays. Entries that each fire on something of their own all stay,
-// as do the user's (isUserEntry) and foreign hooks; a group left empty is removed.
+// (matcherWithin: only name lists are compared, so a pattern stays unless the other
+// one has the same pattern or matches everything). Of two equal ones the first stays.
+// Entries that each fire on something of their own all stay, as do the user's
+// (isUserEntry) and foreign hooks; a group left empty is removed.
 func dropDuplicates(groups []any, match func(string) bool) []any {
 	var entries []clioEntry
 	for _, e := range clioEntries(groups, match) {

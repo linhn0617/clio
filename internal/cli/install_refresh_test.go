@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -357,5 +359,44 @@ func TestFileHistoryCoverageReports(t *testing.T) {
 				t.Errorf("%d file-history entries, want %d", got, tc.entries)
 			}
 		})
+	}
+}
+
+// Claude Code runs an entry with an empty "if" as if it had none, so neither command
+// calls the hook limited. The entry is still the user's: only its command changes.
+func TestEmptyIfIsNoCondition(t *testing.T) {
+	group := func(matcher, bin, args string) string {
+		return `{"matcher":"` + matcher + `","hooks":[{"type":"command","if":"","command":"` + bin + args + `","timeout":7}]}`
+	}
+	config := func(bin string) string {
+		return hooksJSON(group("startup", bin, " recall"), group("Read|Bash", bin, " file-history --hook"))
+	}
+	_, settings := setupSetupHome(t)
+	useExecutable(t, newBin)
+	var want map[string]any
+	if err := json.Unmarshal([]byte(config(newBin)), &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(config(oldBin)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range []string{
+		"Updated 2 clio hook(s) to " + newBin + ".\n",
+		"clio hooks already registered in " + settings + "; nothing to add.\n",
+	} {
+		if out := mustRun(t, newInstallHookCmd()); out != line+restartLine {
+			t.Errorf("install %d: output = %q, want %q", i+1, out, line+restartLine)
+		}
+		if got := readSettingsJSON(t, settings); !reflect.DeepEqual(got, want) {
+			t.Errorf("install %d: settings = %v, want %v", i+1, got, want)
+		}
+	}
+	out := mustRun(t, newSetupCmd())
+	if !strings.Contains(out, "    SessionStart: clio recall\n    PreToolUse(Read|Bash): clio file-history --hook\n") ||
+		strings.Contains(out, "Warning") || strings.Contains(out, "Note") {
+		t.Errorf("setup output:\n%s", out)
+	}
+	if got := readSettingsJSON(t, settings); !reflect.DeepEqual(got, want) {
+		t.Errorf("after setup: settings = %v, want %v", got, want)
 	}
 }
