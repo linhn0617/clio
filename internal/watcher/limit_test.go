@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -171,6 +172,38 @@ func TestWatcherQueuesNewConversationWithLateLogsDir(t *testing.T) {
 	}
 	if slices.Contains(ing.queued(), ignored) {
 		t.Errorf("a file below steps/ was queued: %v", ing.queued())
+	}
+}
+
+// A new conversation can already hold step files by the time its Create event is
+// handled. Listing it must skip the same directories watching it does.
+func TestWatcherCreateEventSkipsFilesBelowSkippedDirs(t *testing.T) {
+	root := t.TempDir()
+	conv := filepath.Join(root, "conv")
+	sg := filepath.Join(conv, ".system_generated")
+	full := filepath.Join(mkdir(t, filepath.Join(sg, "logs")), "transcript_full.jsonl")
+	for _, p := range []string{
+		full,
+		filepath.Join(mkdir(t, filepath.Join(sg, "steps", "2")), "x.jsonl"),
+		filepath.Join(mkdir(t, filepath.Join(sg, "logs", "chunks")), "x.jsonl"),
+	} {
+		if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fsw, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fsw.Close()
+	w := &Watcher{ing: &fakeIngester{root: root}, projectsDir: t.TempDir(), log: quietLog()}
+	dirty := map[string]struct{}{}
+	w.handleEvent(fsw, fsnotify.Event{Name: conv, Op: fsnotify.Create}, dirty)
+
+	want := map[string]struct{}{full: {}}
+	if !maps.Equal(dirty, want) {
+		t.Errorf("queued = %v, want only %s", dirty, full)
 	}
 }
 

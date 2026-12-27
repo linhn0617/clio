@@ -262,12 +262,13 @@ func (w *Watcher) handleEvent(fsw *fsnotify.Watcher, ev fsnotify.Event, dirty ma
 			if !w.ing.WatchDir(ev.Name) {
 				return
 			}
-			w.addDirsRecursive(fsw, ev.Name)
-			if files, err := ingest.WalkSessionFiles(ev.Name, w.log); err == nil {
-				for _, f := range files {
-					dirty[f] = struct{}{}
+			// One walk for both, so files below a skipped directory are not
+			// queued either.
+			w.walkDirs(fsw, ev.Name, func(path string) {
+				if strings.HasSuffix(path, ".jsonl") {
+					dirty[path] = struct{}{}
 				}
-			}
+			})
 			return
 		}
 		if strings.HasSuffix(ev.Name, ".jsonl") {
@@ -288,10 +289,6 @@ func (w *Watcher) walkRoots(fsw *fsnotify.Watcher, file func(string)) {
 	for _, r := range w.ing.ExtraRoots() {
 		w.walkDirs(fsw, r, file)
 	}
-}
-
-func (w *Watcher) addDirsRecursive(fsw *fsnotify.Watcher, root string) {
-	w.walkDirs(fsw, root, nil)
 }
 
 func (w *Watcher) walkDirs(fsw *fsnotify.Watcher, root string, file func(string)) {
