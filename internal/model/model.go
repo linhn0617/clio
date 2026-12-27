@@ -120,6 +120,10 @@ type RawEvent struct {
 	AttributionAgent string      `json:"attributionAgent"`
 	Message          *RawMessage `json:"message"`
 	Summary          string      `json:"summary"`
+	// Attachment and SentAtMs stay raw: their shape varies, and a surprise must
+	// not fail the whole line.
+	Attachment json.RawMessage `json:"attachment"`
+	SentAtMs   json.RawMessage `json:"sentAtMs"`
 }
 
 // RawMessage is the nested message object on user/assistant events.

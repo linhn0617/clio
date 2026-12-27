@@ -129,7 +129,7 @@ Claude Code 會把超過 `cleanupPeriodDays`（預設 **30** 天）的 session �
 
 clio 並不是把 Claude Code 的 session 檔一字不差地收進索引。文字進入搜尋索引之前，clio 會：
 
-- 只收檔案裡的使用者與 assistant 訊息事件，其他紀錄一律略過。你在 Claude 工作時送出的訊息，有一部分可能只被 Claude Code 存成附件紀錄，這些也不會收；
+- 只收檔案裡的使用者與 assistant 訊息事件，其他紀錄一律略過。Claude 工作中你送出的訊息也會索引；舊版 clio 索引過的 session 執行 `clio index --full` 即可補上；
 - 只取這些事件裡的文字，不收圖片和其他附加檔案的內容；
 - 遮蔽可辨識的機密，並移除 `<private>` 區塊（見[隱私](#隱私)）；
 - 移除 Claude Code 寫進使用者訊息的四種區塊，條件是開標籤在行首、閉標籤在行尾：`<system-reminder>`、`<task-notification>`、`<local-command-caveat>`，以及 `<agent-message>`（內容是另一個 agent 轉來的訊息）；

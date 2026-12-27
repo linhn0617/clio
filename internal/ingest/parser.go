@@ -31,6 +31,7 @@ type EventInfo struct {
 type Parser struct {
 	seq            int
 	clioToolUseIDs map[string]bool
+	queued         []queuedPrompt // indexed queued messages no user event has repeated
 }
 
 // NewParser returns a parser whose first emitted message has seq startSeq.
@@ -65,8 +66,30 @@ func (p *Parser) ParseLine(line []byte) ([]model.Message, EventInfo, error) {
 
 	info := EventInfo{SessionID: ev.SessionID, CWD: ev.CWD, TS: parseTS(ev.Timestamp), AgentType: ev.AttributionAgent}
 
-	if ev.Message == nil || (ev.Type != model.RoleUser && ev.Type != model.RoleAssistant) {
+	// A conversational event, or a message the user typed while Claude was busy,
+	// which is read exactly like a user event.
+	var role string
+	var body json.RawMessage
+	var queued queuedCommand
+	isQueued := false
+	switch {
+	case ev.Message != nil && (ev.Type == model.RoleUser || ev.Type == model.RoleAssistant):
+		role, body = ev.Type, ev.Message.Content
+	case ev.Type == "attachment":
+		var err error
+		if queued, isQueued, err = humanQueuedCommand(ev.Attachment); err != nil {
+			return nil, info, err
+		}
+		if isQueued {
+			role, body = model.RoleUser, queued.Prompt
+		}
+	}
+	if role == "" {
 		return nil, info, nil // non-conversational event: skip, but keep cwd/ts
+	}
+	var sentAtMs int64
+	if len(ev.SentAtMs) > 0 && json.Unmarshal(ev.SentAtMs, &sentAtMs) != nil {
+		sentAtMs = 0 // another shape: no send time to compare
 	}
 
 	// Redact the whole event line too: raw_json is surfaced by `clio show
@@ -87,12 +110,19 @@ func (p *Parser) ParseLine(line []byte) ([]model.Message, EventInfo, error) {
 		if content == "" && len(tcs) == 0 {
 			return
 		}
+		content = truncateForFTS(content)
+		switch {
+		case isQueued:
+			p.noteQueued(content, queued)
+		case role == model.RoleUser && p.takeQueued(content, ev.UUID, sentAtMs):
+			return // the user event of a queued message already indexed
+		}
 		m := model.Message{
 			SessionUUID: ev.SessionID,
 			Seq:         p.seq,
 			TS:          info.TS,
 			Role:        role,
-			Content:     truncateForFTS(content),
+			Content:     content,
 			RawJSON:     raw,
 			ToolCalls:   tcs,
 			Targets:     targets,
@@ -103,24 +133,27 @@ func (p *Parser) ParseLine(line []byte) ([]model.Message, EventInfo, error) {
 
 	// content is either a bare JSON string or an array of blocks.
 	var asString string
-	if err := json.Unmarshal(ev.Message.Content, &asString); err == nil {
-		add(ev.Type, asString, nil, nil)
-		if info.TitleHint == "" && ev.Type == model.RoleUser {
+	if err := json.Unmarshal(body, &asString); err == nil {
+		add(role, asString, nil, nil)
+		if info.TitleHint == "" && role == model.RoleUser {
 			info.TitleHint = titleFrom(stripHarnessWrappers(redactString(asString)))
 		}
 		return msgs, info, nil
 	}
 
 	var blocks []model.ContentBlock
-	if err := json.Unmarshal(ev.Message.Content, &blocks); err != nil {
+	if err := json.Unmarshal(body, &blocks); err != nil {
 		return nil, info, err
 	}
 
 	for _, b := range blocks {
+		if isQueued && b.Type != "text" {
+			continue // a typed message holds only text and images
+		}
 		switch b.Type {
 		case "text":
-			add(ev.Type, b.Text, nil, nil)
-			if info.TitleHint == "" && ev.Type == model.RoleUser {
+			add(role, b.Text, nil, nil)
+			if info.TitleHint == "" && role == model.RoleUser {
 				info.TitleHint = titleFrom(stripHarnessWrappers(redactString(b.Text)))
 			}
 		case "thinking":

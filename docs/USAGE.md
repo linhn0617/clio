@@ -548,6 +548,17 @@ EN:
   activity; nothing to run manually.
 - **MCP server not running**: each CLI command does a quick incremental catch-up
   before querying. Run `clio index` to force one; `clio index --full` rebuilds.
+- **Messages typed while Claude Code is working** are indexed as your messages, in
+  the place Claude received them (their time is when you typed them). Only what a
+  person typed is taken; task notifications and messages from other agents that
+  share that transcript shape are not. If the transcript also holds a user event
+  for the same message it is stored once; two messages with the same words both
+  stay. Sessions indexed by an older clio gain these messages only with
+  `clio index --full`: quit running Claude Code sessions first (an older `clio mcp`
+  still running would keep skipping them), and with a raw retention set, note that
+  `--full` behaves as described under `clio config raw-retention`. A session whose
+  transcript has been deleted cannot be backfilled. A full re-index renumbers the
+  messages of a session that gains some.
 - Short queries (1–2 chars, e.g. most CJK words) fall back to a substring scan,
   since the trigram FTS index needs 3+ characters. Note the asymmetry with
   `clio ask`: ask extracts terms from your question and deliberately drops a
@@ -558,6 +569,13 @@ EN:
 - **MCP server 執行中**（Claude Code 開著）：file watcher 即時 ingest 新活動，不用手動跑。
 - **MCP server 沒在跑**：每個 CLI 指令查詢前會做快速增量補抓。可用 `clio index` 強制；
   `clio index --full` 從頭重建。
+- **Claude Code 忙碌時你打的訊息**會當作你的訊息索引，位置是 Claude 收到它的地方（時間
+  是你打字的時間）。只收人打的；逐字稿裡同一種格式的任務通知與其他 agent 的訊息不收。
+  同一則若另有 user 事件只存一筆；文字相同的兩則訊息都保留。舊版 clio 索引過的 session
+  要 `clio index --full` 才會補上：先結束執行中的 Claude Code（仍在跑的舊版 `clio mcp`
+  會繼續略過它們）；有設 raw retention 時，`--full` 的行為見 `clio config
+  raw-retention`。逐字稿已刪除的 session 補不回來。補上訊息的 session，完整重建後訊息
+  編號會重排。
 - 短查詢（1–2 字，例如多數中文詞）會 fallback 到子字串掃描，因為 trigram FTS 索引
   需要 3 字以上。注意與 `clio ask` 的不對稱：ask 從問題抽取關鍵詞時會刻意丟棄
   單一漢字（範圍太廣、不構成有用證據），所以單字的 ask 查不到東西——單字查詢

@@ -130,7 +130,7 @@ Claude Code deletes session transcripts older than `cleanupPeriodDays` (default 
 
 clio does not index a Claude Code session file byte for byte. Before text goes into the search index, clio:
 
-- keeps only the file's user and assistant message events. Other records are skipped, and that includes some of the messages you send while Claude is working, which Claude Code can store only as an attachment record;
+- keeps only the file's user and assistant message events; other records are skipped. Messages you type while Claude is working are indexed too. Sessions indexed by an older clio gain them with `clio index --full`;
 - takes only text from those events, not images or other attached files;
 - masks the secrets it recognizes and drops `<private>` blocks (see [Privacy](#privacy));
 - drops four kinds of block that Claude Code writes into user messages, when the block's tags start and end a line: `<system-reminder>`, `<task-notification>`, `<local-command-caveat>`, and `<agent-message>`, which carries a message relayed from another agent;
