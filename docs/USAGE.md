@@ -57,13 +57,19 @@ if indexing succeeds — registers clio in `~/.claude.json` atomically (preservi
 your other MCP servers, and leaving a `.bak` of the previous version for manual
 recovery), then adds the SessionStart and PreToolUse hooks to
 `~/.claude/settings.json` (skipped when there is no `~/.claude` directory; run
-`clio setup` again after installing Claude Code). Then **restart Claude Code**. To install the parts
+`clio setup` again after installing Claude Code). `--no-file-context` adds only
+the recall hook (and removes a file-history hook installed earlier). With no
+conversation history yet, indexing is skipped and the MCP server does it later;
+with neither history nor `~/.claude`, setup changes nothing and fails. Then **restart Claude Code**. To install the parts
 separately, use `clio install-mcp` and `clio install-hook`.
 
 中文：從 `~/.claude/projects/` 建立完整索引（顯示進度），**只有索引成功**才把 clio
 atomic 寫進 `~/.claude.json`（保留你其他的 MCP server，並留下改寫前版本的 `.bak`
 供手動復原），接著在 `~/.claude/settings.json` 加入 SessionStart 與 PreToolUse hook
 （沒有 `~/.claude` 目錄時略過；安裝 Claude Code 後再跑一次 `clio setup`）。
+`--no-file-context` 只裝 recall hook（並移除先前裝的 file-history hook）。還沒有任何
+對話紀錄時略過索引，之後由 MCP server 建立；沒有紀錄也沒有 `~/.claude` 時，setup
+不做任何變更並以錯誤結束。
 然後**重開 Claude Code**。想分開安裝用 `clio install-mcp` 和 `clio install-hook`。
 
 ---
@@ -437,7 +443,7 @@ payload、以 hook JSON 回答——`install-hook` 註冊的就是這個形式�
 
 ```bash
 clio setup            # install-mcp + install-hook in one step / 一步完成 install-mcp ＋ install-hook
-clio setup --no-file-context   # ...with the recall hook only / 只裝 recall hook
+clio setup --no-file-context   # ...with the recall hook only (also removes a file-history hook installed earlier) / 只裝 recall hook（並移除先前裝的 file-history hook）
 clio setup --uninstall         # remove the MCP server and both hooks (keeps your data) / 移除 MCP 與兩個 hook（不刪資料）
 clio install-mcp      # index + register MCP in ~/.claude.json / 索引並註冊 MCP
 clio uninstall-mcp    # remove clio from ~/.claude.json (keeps your data) / 移除整合（不刪資料）

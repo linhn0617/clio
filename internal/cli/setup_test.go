@@ -246,7 +246,10 @@ func TestSetupWithoutClaudeCodeSkipsHooks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := "\nclio is set up.\n" +
+			want := "Indexing your Claude Code history…\n" +
+				"Indexed 0 files, 0 messages.\n" +
+				"Registered clio MCP server in " + claudeJSON + ".\n" +
+				"\nclio is set up.\n" +
 				`  MCP server "clio" in ` + claudeJSON + "\n" +
 				"  Hooks: not installed. Claude Code was not found (no " + claudeDir + " directory).\n" +
 				"After installing Claude Code, run " + tc.rerun + " again to add the hooks.\n" +
@@ -272,8 +275,12 @@ func TestSetupUninstallWithoutClaudeCode(t *testing.T) {
 	if err := os.WriteFile(claudeJSON, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runSetup(t, "--uninstall"); err != nil {
+	out, err := runSetup(t, "--uninstall")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(out, "Restart") {
+		t.Errorf("restart hint without Claude Code: %q", out)
 	}
 	servers, _ := readClaudeJSON(t, claudeJSON)["mcpServers"].(map[string]any)
 	if _, ok := servers["clio"]; ok {
@@ -316,4 +323,98 @@ func TestSetupWithReleaseAssetName(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertHooks(t, settings, []string{foreignRecall}, []string{foreignFileHistory})
+}
+
+// Full-text pins: each restart hint belongs to the summary alone, and only when
+// Claude Code is there to restart.
+func TestSetupFullOutput(t *testing.T) {
+	claudeJSON, settings := setupSetupHome(t)
+	out, err := runSetup(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Indexing your Claude Code history…\n" +
+		"Indexed 0 files, 0 messages.\n" +
+		"Registered clio MCP server in " + claudeJSON + ".\n" +
+		"Registered the recall SessionStart hook and the file-history PreToolUse(Read|Bash) hook in " + settings + ".\n" +
+		"\nclio is set up.\n" +
+		`  MCP server "clio" in ` + claudeJSON + "\n" +
+		"  Hooks in " + settings + ":\n" +
+		"    SessionStart: clio recall\n" +
+		"    PreToolUse(Read|Bash): clio file-history --hook\n" +
+		"Next: restart Claude Code.\n" +
+		"To remove: clio setup --uninstall\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+// With ~/.claude but nothing under it to index, setup still registers everything.
+func TestSetupWithoutHistory(t *testing.T) {
+	claudeJSON, settings := setupSetupHome(t)
+	if err := os.Remove(filepath.Join(filepath.Dir(settings), "projects")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runSetup(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "No conversation history yet, so nothing was indexed. The clio MCP server " +
+		"that Claude Code starts indexes your conversations as they are written.\n" +
+		"Registered clio MCP server in " + claudeJSON + ".\n"
+	if !strings.HasPrefix(out, want) || !strings.Contains(out, "clio is set up.") {
+		t.Errorf("output = %q, want prefix %q and the summary", out, want)
+	}
+	assertMCPRegistered(t, claudeJSON)
+	assertHooks(t, settings, wantRecall, wantFileHistory)
+}
+
+// Neither Claude Code nor any history: fail and write nothing at all.
+func TestSetupOnEmptyHomeChangesNothing(t *testing.T) {
+	home, data := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", data)
+	stubClioExecutable(t)
+	out, err := runSetup(t)
+	want := "nothing to set up: Claude Code was not found (no " + filepath.Join(home, ".claude") +
+		" directory) and there is no conversation history to index; no changes were made"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+	if out != "" && !strings.HasPrefix(out, "Error:") && !strings.HasPrefix(out, "Usage:") {
+		t.Errorf("unexpected output: %q", out)
+	}
+	for _, dir := range []string{home, data} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Errorf("setup wrote into %s: %v", dir, entries)
+		}
+	}
+}
+
+func TestSetupUninstallClosingLine(t *testing.T) {
+	setupSetupHome(t)
+	out, err := runSetup(t, "--uninstall")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "clio is not registered; nothing to do.\n" +
+		"clio hooks are not registered; nothing to do.\n" +
+		"Nothing to remove. Your index was not touched.\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+	if _, err := runSetup(t); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runSetup(t, "--uninstall")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out, "\nYour index was kept. Restart Claude Code.\n") {
+		t.Errorf("output after a real removal = %q", out)
+	}
 }

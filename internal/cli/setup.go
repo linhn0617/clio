@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -22,7 +23,8 @@ func newSetupCmd() *cobra.Command {
 		Long: "Does what `clio install-mcp` and then `clio install-hook` do: indexes your history, " +
 			"registers clio in ~/.claude.json, and adds the SessionStart recall and PreToolUse " +
 			"file-history hooks to ~/.claude/settings.json. The hooks are skipped when ~/.claude does " +
-			"not exist. Safe to re-run. --uninstall removes the MCP server and the hooks, and keeps " +
+			"not exist. With no conversation history yet, nothing is indexed; with neither history nor " +
+			"~/.claude, setup changes nothing and fails. Safe to re-run. --uninstall removes the MCP server and the hooks, and keeps " +
 			"the index.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -32,19 +34,10 @@ func newSetupCmd() *cobra.Command {
 			return runSetupInstall(cmd, noFileContext)
 		},
 	}
-	cmd.Flags().BoolVar(&noFileContext, "no-file-context", false, "Register only the SessionStart recall hook (skip the PreToolUse file-history hook)")
+	cmd.Flags().BoolVar(&noFileContext, "no-file-context", false, "Register only the SessionStart recall hook (also removes a file-history hook installed earlier)")
 	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "Remove the MCP server and both hooks (the index is kept)")
 	cmd.MarkFlagsMutuallyExclusive("uninstall", "no-file-context")
 	return cmd
-}
-
-// runSetupStep runs one of the standalone install/uninstall commands as a part
-// of setup, so both entry points share one implementation.
-func runSetupStep(parent, step *cobra.Command) error {
-	step.SetContext(parent.Context())
-	step.SetOut(parent.OutOrStdout())
-	step.SetErr(parent.ErrOrStderr())
-	return step.RunE(step, nil)
 }
 
 // missingClaudeCodeDir returns the directory Claude Code keeps its settings in
@@ -68,31 +61,60 @@ func runSetupInstall(cmd *cobra.Command, noFileContext bool) error {
 	if noFileContext {
 		rerun += " --no-file-context"
 	}
-	if err := runSetupStep(cmd, newInstallMCPCmd()); err != nil {
-		return fmt.Errorf("setup failed at step 1 of 2 (MCP server): %w\n"+
-			"Step 2 (hooks) was not run. Fix the cause and run `%s` again", err, rerun)
-	}
-
+	out := cmd.OutOrStdout()
 	missing, err := missingClaudeCodeDir()
 	if err != nil {
 		return err
 	}
-	if missing != "" {
-		return printSetupSummaryWithoutHooks(cmd.OutOrStdout(), missing, rerun)
-	}
-
-	hooks := newInstallHookCmd()
-	if noFileContext {
-		if err := hooks.Flags().Set("no-file-context", "true"); err != nil {
+	if err := setupMCP(cmd.Context(), out, missing); err != nil {
+		if errors.Is(err, errNothingToSetUp) {
 			return err
 		}
+		return fmt.Errorf("setup failed at step 1 of 2 (MCP server): %w\n"+
+			"Step 2 (hooks) was not run. Fix the cause and run `%s` again", err, rerun)
 	}
-	if err := runSetupStep(cmd, hooks); err != nil {
+
+	if missing != "" {
+		return printSetupSummaryWithoutHooks(out, missing, rerun)
+	}
+
+	if err := installHooks(out, noFileContext); err != nil {
 		return fmt.Errorf("setup failed at step 2 of 2 (hooks): %w\n"+
 			"Step 1 completed: the MCP server is registered. Fix the cause and run `%s` again, "+
 			"or undo step 1 with `clio uninstall-mcp`", err, rerun)
 	}
-	return printSetupSummary(cmd.OutOrStdout(), noFileContext)
+	return printSetupSummary(out, noFileContext)
+}
+
+var errNothingToSetUp = errors.New("nothing to set up")
+
+// setupMCP is setup's first step. Unlike install-mcp it accepts a machine with no
+// conversation history yet: there is nothing to index, but the server is still
+// worth registering when Claude Code is there to start it. Without Claude Code
+// (missingDir != "") and without history, it writes nothing.
+func setupMCP(ctx context.Context, out io.Writer, missingDir string) error {
+	projects, err := config.ClaudeProjectsDir()
+	if err != nil {
+		return err
+	}
+	_, statErr := os.Stat(projects)
+	switch {
+	case statErr == nil || nonDefaultSourceAvailable():
+		if err := indexForInstall(ctx, out, projects); err != nil {
+			return err
+		}
+	case !errors.Is(statErr, fs.ErrNotExist):
+		return bootstrapMissingSourcesError(projects, statErr)
+	case missingDir != "":
+		return fmt.Errorf("%w: Claude Code was not found (no %s directory) and there is no "+
+			"conversation history to index; no changes were made", errNothingToSetUp, missingDir)
+	default:
+		// The MCP server indexes on start and rescans every minute, so history
+		// written after this point needs no command.
+		fmt.Fprintln(out, "No conversation history yet, so nothing was indexed. The clio MCP server "+
+			"that Claude Code starts indexes your conversations as they are written.")
+	}
+	return registerMCPServer(out)
 }
 
 func printSetupSummary(out io.Writer, noFileContext bool) error {
@@ -137,14 +159,29 @@ func printSetupSummaryWithoutHooks(out io.Writer, claudeDir, rerun string) error
 }
 
 func runSetupUninstall(cmd *cobra.Command) error {
-	if err := runSetupStep(cmd, newUninstallMCPCmd()); err != nil {
+	out := cmd.OutOrStdout()
+	removedMCP, err := uninstallMCP(out)
+	if err != nil {
 		return fmt.Errorf("uninstall failed at step 1 of 2 (MCP server): %w\n"+
 			"Step 2 (hooks) was not run. Fix the cause and run `clio setup --uninstall` again", err)
 	}
-	if err := runSetupStep(cmd, newUninstallHookCmd()); err != nil {
+	removedHooks, err := uninstallHooks(out)
+	if err != nil {
 		return fmt.Errorf("uninstall failed at step 2 of 2 (hooks): %w\n"+
 			"Step 1 completed: the MCP server is not registered. Fix the cause and run `clio setup --uninstall` again", err)
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), "Your index was kept. Restart Claude Code.")
+	if !removedMCP && !removedHooks {
+		fmt.Fprintln(out, "Nothing to remove. Your index was not touched.")
+		return nil
+	}
+	missing, err := missingClaudeCodeDir()
+	if err != nil {
+		return err
+	}
+	if missing != "" {
+		fmt.Fprintln(out, "Your index was kept.")
+		return nil
+	}
+	fmt.Fprintln(out, "Your index was kept. Restart Claude Code.")
 	return nil
 }

@@ -16,7 +16,9 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   command, and prints what it registered and how to remove it. It accepts
   `--no-file-context`, and `clio setup --uninstall` removes the MCP server and both
   hooks. Without a `~/.claude` directory (no Claude Code) it skips the hooks and
-  says so. The separate commands are unchanged.
+  says so. With no conversation history yet it skips indexing and still registers
+  the MCP server and hooks; with neither history nor `~/.claude` it changes
+  nothing and exits with an error. The separate commands are unchanged.
 - After a compaction, the `clio recall` SessionStart hook also quotes what you typed
   in that conversation, verbatim: the first request and the latest messages, at most
   3,000 characters, read from the session transcript (openspec change
