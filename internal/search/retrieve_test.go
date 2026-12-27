@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 )
@@ -175,5 +176,66 @@ func TestRetrievePopulatesSeq(t *testing.T) {
 	}
 	if len(cands) != 1 || cands[0].Seq != 5 {
 		t.Fatalf("expected one candidate with seq=5, got %+v", cands)
+	}
+}
+
+// Rows with the same timestamp and content must score the same, so that each
+// path's tiebreak decides their order. Reading the clock once per row broke the
+// tie by however long the scan had taken, and the order changed from call to call.
+func TestTiedHitsKeepOneOrderAcrossCalls(t *testing.T) {
+	d := testDB(t)
+	ts := time.Now().Unix()
+	// Inserted in the reverse of uuid order.
+	for _, uuid := range []string{"s4", "s3", "s2", "s1"} {
+		addSession(t, d, uuid, "/p")
+		addMsg(t, d, uuid, 0, "user", "walrus pelican", ts)
+	}
+	ctx := context.Background()
+
+	search := func(query string) func() ([]string, []float64, error) {
+		return func() (got []string, scores []float64, err error) {
+			res, err := Search(ctx, d, Options{Query: query, Limit: 10})
+			for _, r := range res {
+				got, scores = append(got, r.SessionUUID), append(scores, r.Score)
+			}
+			return got, scores, err
+		}
+	}
+	byUUID := []string{"s1", "s2", "s3", "s4"}
+	for _, path := range []struct {
+		name string
+		run  func() ([]string, []float64, error)
+		want []string // nil = whatever the first call returns
+	}{
+		{"Retrieve", func() (got []string, scores []float64, err error) {
+			cands, err := Retrieve(ctx, d, []string{"walrus"}, Options{Limit: 10})
+			for _, c := range cands {
+				got, scores = append(got, c.SessionUUID), append(scores, c.Score)
+			}
+			return got, scores, err
+		}, byUUID},
+		// No tiebreak of its own: ties keep the order SQLite returned them in.
+		{"Search", search("walrus"), nil},
+		// Ties go to the newest message id, and s1 was inserted last.
+		{"Search OR", search("walrus OR pelican"), byUUID},
+	} {
+		t.Run(path.name, func(t *testing.T) {
+			want := path.want
+			for i := range 200 {
+				got, scores, err := path.run()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want == nil {
+					want = got
+				}
+				if len(got) != 4 || !slices.Equal(got, want) {
+					t.Fatalf("call %d returned %v, want %v", i, got, want)
+				}
+				if slices.Min(scores) != slices.Max(scores) {
+					t.Fatalf("call %d scored identical rows apart: %v", i, scores)
+				}
+			}
+		})
 	}
 }
