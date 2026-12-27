@@ -51,7 +51,7 @@ Entries about other projects come from their READMEs, docs and source code as of
 
 **1. Install the binary**
 
-**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`:
+**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.25.0**](https://github.com/linhn0617/clio/releases/tag/v0.25.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`:
 
 ```
 # macOS (Apple silicon; Intel: clio-darwin-amd64)
@@ -62,7 +62,7 @@ sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-linux-amd64 /usr/local/
 
 On Windows, rename `clio-windows-amd64.exe` to `clio.exe` and move it into a folder on your `PATH`.
 
-If you installed clio's hooks earlier from the file under its downloaded name, run `clio setup` (or `clio install-hook`) again after renaming it: versions after v0.24.0 point the existing hooks at the new location.
+If you installed clio's hooks earlier from the file under its downloaded name, run `clio setup` (or `clio install-hook`) again after renaming it: v0.25.0 and later point the existing hooks at the new location.
 
 The binaries are not
 code-signed: on macOS the first run may be blocked by Gatekeeper — allow it under
@@ -72,7 +72,7 @@ System Settings → Privacy & Security, or clear the quarantine flag with
 **Or with `go install`:**
 
 ```
-go install github.com/linhn0617/clio/cmd/clio@v0.24.0   # or @latest for the newest
+go install github.com/linhn0617/clio/cmd/clio@v0.25.0   # or @latest for the newest
 ```
 
 This drops `clio` into `$(go env GOPATH)/bin` — make sure that's on your `PATH`.
@@ -92,7 +92,7 @@ Step 1 is skipped when no history directory exists yet: neither `~/.claude/proje
 
 Running it again is safe: it points hooks left by an earlier install at the current `clio` and removes duplicates (an entry under a matcher pattern you wrote yourself, such as `^(Read|Bash)$`, is kept unless another clio entry has the same pattern or matches everything, such as `*`, and can run in addition to the default one). `clio setup --uninstall` removes the MCP server and the hooks, and keeps the index.
 
-To install the two parts separately, run `clio install-mcp` (steps 1 and 2) and, if you want the hooks, `clio install-hook` (step 3). `clio setup` is newer than v0.24.0; with that release, use these two commands.
+To install the two parts separately, run `clio install-mcp` (steps 1 and 2) and, if you want the hooks, `clio install-hook` (step 3). `clio setup` was added in v0.25.0; with an older release, use these two commands.
 
 **3. Restart Claude Code**
 
