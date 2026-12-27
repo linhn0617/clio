@@ -112,7 +112,8 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   set on them goes with them. Entries that each cover something of their own all stay.
   Only matchers that are plain lists of names (`Read|Bash`), or that match everything,
   are compared. A pattern such as `^(Read|Bash)$` stays as you wrote it, unless another
-  clio entry has the same pattern or matches everything (such as `*`), so clio can run
+  clio entry with no `if` or other field clio does not write has the same pattern or matches
+  everything (such as `*`), so clio can run
   twice on a tool that both a pattern and the default entry match. An entry with an
   `if`, or any other field clio does not write, stays exactly as it is apart from the
   updated path.

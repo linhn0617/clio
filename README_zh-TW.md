@@ -99,7 +99,7 @@ clio setup
 
 紀錄目錄都還不存在時（沒有 `~/.claude/projects/`，也沒有其他支援工具的目錄，例如 `~/.codex/sessions/`）會略過第 1 步，之後 Claude Code 執行中由 MCP server 建立索引。如果連 `~/.claude` 也沒有，`clio setup` 不做任何變更並以錯誤結束。
 
-重跑是安全的：會把先前安裝留下的 hook 指到目前的 `clio`，並移除重複的項目（你自己寫的 matcher pattern，例如 `^(Read|Bash)$`，會保留，可能與預設項目重複觸發；只有另一筆 clio 項目用相同的 pattern 或匹配全部（例如 `*`）時才移除）。`clio setup --uninstall` 會移除 MCP server 和 hook，索引保留。
+重跑是安全的：會把先前安裝留下的 hook 指到目前的 `clio`，並移除重複的項目（你自己寫的 matcher pattern，例如 `^(Read|Bash)$`，會保留，可能與預設項目重複觸發；只有另一筆不帶 `if` 或其他 clio 不寫的欄位的 clio 項目用相同的 pattern 或匹配全部（例如 `*`）時才移除）。`clio setup --uninstall` 會移除 MCP server 和 hook，索引保留。
 
 想分開安裝的話，執行 `clio install-mcp`（第 1、2 步），需要 hook 再執行 `clio install-hook`（第 3 步）。`clio setup` 自 v0.25.0 加入；較舊的版本請執行這兩個指令。
 
