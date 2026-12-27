@@ -14,9 +14,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/linhn0617/clio/internal/config"
 	"github.com/linhn0617/clio/internal/db"
@@ -107,7 +109,7 @@ func compactSection(hook recallHook, maxChars int) string {
 		}
 	}
 	quote := func(m ownMessage, max int) string {
-		text := strings.Join(strings.Fields(termsafe.Strip(m.text)), " ")
+		text := strings.Join(strings.Fields(m.text), " ")
 		if rs := []rune(text); len(rs) > max {
 			text = string(rs[:max]) + truncatedMark
 		}
@@ -275,38 +277,26 @@ func parseOwnLine(line []byte) (ownLine, bool) {
 // sessions.IsPrompt already knows.
 var writtenForUser = []string{"Caveat:", "This session is being continued", "Another Claude session sent a message"}
 
-// readOwnMessage reports whether anything the user said remains of a line.
-// What is shown has its terminal sequences stripped before redaction; what is
-// looked up in the index is what ingest, which strips nothing, would have stored.
+// readOwnMessage reports whether anything the user said remains of a line. The
+// texts go through the ingest parser as they were typed, so they are redacted and
+// stripped of private and harness blocks exactly as indexed text is; that form
+// finds the message in the index, and printable makes what is shown from it.
 func readOwnMessage(l ownLine) (ownMessage, bool) {
-	stored := promptsIn(l.ts, l.texts)
-	shown := stored
-	clean := make([]string, len(l.texts))
-	for i, t := range l.texts {
-		clean[i] = termsafe.Strip(t)
+	var m ownMessage
+	var shown []string
+	for _, stored := range parsedContent("user", l.ts, l.texts) {
+		text := printable("user", stored)
+		if !sessions.IsPrompt(text) || slices.ContainsFunc(writtenForUser, func(p string) bool { return strings.HasPrefix(text, p) }) {
+			continue
+		}
+		if len(shown) == 0 {
+			m.stored = stored
+		}
+		shown = append(shown, text)
 	}
-	if !slices.Equal(clean, l.texts) {
-		shown = promptsIn(l.ts, clean)
-	}
-	m := ownMessage{text: strings.Join(shown, " ")}
-	if len(stored) > 0 {
-		m.stored = stored[0]
-	}
+	m.text = strings.Join(shown, " ")
 	m.at, _ = time.Parse(time.RFC3339, l.ts)
 	return m, m.text != ""
-}
-
-// promptsIn puts texts through the ingest parser, so they are redacted and
-// stripped of private and harness blocks exactly as indexed text is, and keeps
-// those the user typed.
-func promptsIn(ts string, texts []string) []string {
-	var out []string
-	for _, content := range parsedContent("user", ts, texts) {
-		if sessions.IsPrompt(content) && !slices.ContainsFunc(writtenForUser, func(p string) bool { return strings.HasPrefix(content, p) }) {
-			out = append(out, content)
-		}
-	}
-	return out
 }
 
 // parsedContent is the content ingest would store for these text blocks.
@@ -330,15 +320,66 @@ func parsedContent(role, ts string, texts []string) []string {
 	return out
 }
 
-// printable strips terminal sequences from indexed assistant text and redacts
-// again if that removed any: a secret split by one was not recognised at ingest.
-// Text without them is returned as it is.
-func printable(text string) string {
-	clean := termsafe.Strip(text)
-	if clean == text {
+// printable returns redacted text, as ingest stores it, without its terminal
+// sequences. Removing them can reveal a secret they hid from the redaction, so
+// the result is parsed again, which can in turn decode an escaped control out of
+// embedded JSON; hence the loop. Text that does not settle is not shown at all.
+// Text without sequences is returned as it is.
+func printable(role, text string) string {
+	for range 4 {
+		clean := stripControls(text)
+		if clean == text {
+			return text
+		}
+		text = strings.Join(parsedContent(role, "", []string{clean}), " ")
+	}
+	return ""
+}
+
+var (
+	endsRedacted = regexp.MustCompile(`\[REDACTED:[a-z-]+\]$`)
+	tokenChars   = regexp.MustCompile(`^[A-Za-z0-9_\-+/=.]+`)
+)
+
+// stripControls removes terminal sequences from redacted text, redacting tokens
+// across each gap while it is still known where the gaps were: afterwards a token
+// glued to the word before it no longer starts at a word boundary, and the rest of
+// one whose head was already redacted no longer looks like a token.
+//
+// It works on pieces that each start at a control character, last one first, so
+// every token is tried from the gap it follows with all its later parts joined.
+// A control string (such as a window title) thus ends at the next control
+// character, never swallowing the text beyond it.
+func stripControls(text string) string {
+	if termsafe.Strip(text) == text {
 		return text
 	}
-	return strings.Join(parsedContent("assistant", "", []string{clean}), " ")
+	var done []string // finished text, last first
+	word := ""        // the text after the gap, up to its first white space
+	for end := len(text); end > 0; {
+		start := max(0, strings.LastIndexFunc(text[:end], func(r rune) bool {
+			return unicode.IsControl(r) && r != '\n' && r != '\t'
+		}))
+		piece := ingest.Redact(termsafe.Strip(text[start:end]))
+		end = start
+		if piece == "" {
+			continue
+		}
+		if endsRedacted.MatchString(piece) {
+			word = tokenChars.ReplaceAllString(word, "")
+		}
+		// Only the words that touch can form a token, so only they are redacted again.
+		last := strings.LastIndexAny(piece, " \t\n") + 1
+		word = ingest.Redact(piece[last:] + word)
+		if last > 0 {
+			first := strings.IndexAny(piece, " \t\n")
+			done = append(done, word, piece[first:last])
+			word = piece[:first]
+		}
+	}
+	done = append(done, word)
+	slices.Reverse(done)
+	return strings.Join(done, "")
 }
 
 // indexedSeq finds the message in the index; false when it is not there yet.

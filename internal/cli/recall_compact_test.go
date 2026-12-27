@@ -304,6 +304,127 @@ func TestRecallClosingRedactsAfterStrippingControls(t *testing.T) {
 	wantNone(t, got, fakeGitHubToken)
 }
 
+// controlCases pair text that mixes a secret with control sequences with what
+// must and must not be printed of it. Each is one that some fixed order of
+// stripping and redacting gets wrong.
+var controlCases = map[string]struct {
+	text         string
+	want, unwant []string
+}{
+	"private block closed inside an unterminated OSC": {
+		"start <private>HIDDEN \x1b]0;title </private> end",
+		[]string{"start"}, []string{"HIDDEN"},
+	},
+	"control character glued to a token": {
+		"start foo\r" + fakeGitHubToken,
+		[]string{"start foo", "[REDACTED:github-token]"}, []string{fakeGitHubToken},
+	},
+	"private key ended inside an unterminated OSC": {
+		"start -----BEGIN PRIVATE KEY-----\nFAKEKEYBODY\n\x1b]0;title\n-----END PRIVATE KEY-----",
+		[]string{"start", "[REDACTED:private-key]"}, []string{"FAKEKEYBODY"},
+	},
+	"escaped control inside JSON": {
+		`start {"note":"` + fakeGitHubToken[:12] + `\u007f` + fakeGitHubToken[12:] + `"}`,
+		[]string{"start", "[REDACTED:github-token]"}, []string{fakeGitHubToken},
+	},
+	"JSON that only parses once stripped": {
+		"start {\"a\":\"\x1b[0m\",\"note\":\"" + fakeGitHubToken[:12] + `\u007f` + fakeGitHubToken[12:] + `"}`,
+		[]string{"start", "[REDACTED:github-token]"}, []string{fakeGitHubToken},
+	},
+	"split past the length that already reads as a token": {
+		"start " + fakeGitHubToken[:30] + "\x1b[0m" + fakeGitHubToken[30:] + " end",
+		[]string{"start", "[REDACTED:github-token]", "end"}, []string{fakeGitHubToken[30:]},
+	},
+	"coloured token glued to a word": {
+		"start foo\x1b[31m" + fakeGitHubToken + "\x1b[0m end",
+		[]string{"start foo", "[REDACTED:github-token]", "end"}, []string{fakeGitHubToken},
+	},
+	"split token glued to a word": {
+		"start foo\x1b[31m" + splitToken(fakeGitHubToken) + " end",
+		[]string{"start foo", "[REDACTED:github-token]", "end"}, []string{fakeGitHubToken},
+	},
+	"private tag split by a sequence": {
+		"start <pri\x1b[0mvate>HIDDEN</private> end",
+		[]string{"start", "end"}, []string{"HIDDEN"},
+	},
+	"no secret": {
+		"start \x1b[1;31mred\x1b[0m\r\nnext\x07 line",
+		[]string{"start red next line"}, []string{"\x1b", "[0m", "REDACTED"},
+	},
+}
+
+func TestRecallCompactRedactsAroundControls(t *testing.T) {
+	for name, c := range controlCases {
+		t.Run(name, func(t *testing.T) {
+			recallHistory(t)
+			got := output(compactHook(writeTranscript(t, typed(0, c.text), queued(1, "later "+c.text, "human"))))
+			wantAll(t, got, "later start")
+			wantAll(t, got, c.want...)
+			wantNone(t, got, c.unwant...)
+		})
+	}
+}
+
+// The closing excerpt goes through ingest first, as in real use.
+func TestRecallClosingRedactsAroundControls(t *testing.T) {
+	for name, c := range controlCases {
+		t.Run(name, func(t *testing.T) {
+			indexTranscript(t, typed(0, "go"), row{
+				"type": "assistant", "sessionId": "cur-11111", "cwd": "/p", "timestamp": "2026-12-01T10:01:00.000Z",
+				"message": row{"role": "assistant", "content": c.text},
+			})
+			got := recallDigest(recallHook{}, "/p", "3650d", 5, 600, false)
+			wantAll(t, got, "Last session left off")
+			wantAll(t, got, c.want...)
+			wantNone(t, got, c.unwant...)
+		})
+	}
+}
+
+// The index holds the text as typed, sequences included, so that is what finds
+// the seq, while the quote shows the text without them.
+func TestRecallCompactFindsSeqOfMessageWithControls(t *testing.T) {
+	path := indexTranscript(t,
+		typed(0, "build the \x1b[1mimporter\x1b[0m"),
+		row{"type": "assistant", "sessionId": "cur-11111", "cwd": "/p", "message": row{"role": "assistant", "content": "ok"}},
+		typed(1, "never \x1b[31mpush\x1b[0m to main"),
+	)
+	got := output(compactHook(path))
+	wantAll(t, got, "seq 0: build the importer\n", "seq 2: never push to main\n")
+	wantNone(t, got, "\x1b", "[31m")
+}
+
+// indexTranscript writes rows as a session of /p, ingests it into a temp index
+// and returns the transcript's path.
+func indexTranscript(t *testing.T, rows ...row) string {
+	t.Helper()
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	projects := t.TempDir()
+	for _, dir := range []string{filepath.Join(xdg, "clio"), filepath.Join(projects, "-p")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(writeTranscript(t, rows...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(projects, "-p", "cur-11111.jsonl")
+	if err := os.WriteFile(src, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(filepath.Join(xdg, "clio", "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, _, err := ingest.New(d, discardLogger()).IngestFile(t.Context(), src, false); err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
 func TestRecallCompactPointsAtIndexedMessages(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", xdg)
