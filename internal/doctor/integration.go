@@ -90,6 +90,16 @@ func checkHookBinary(settingsPath string) Result {
 			if note := hook.kind + " hook matcher " + e.Uncovered + " does not cover Read|Bash"; e.Uncovered != "" && !slices.Contains(notes, note) {
 				notes = append(notes, note)
 			}
+			if note := "clio cannot tell which tools " + hook.kind + " hook matcher " + e.Pattern + " covers"; e.Pattern != "" && !slices.Contains(notes, note) {
+				notes = append(notes, note)
+			}
+			conditional := `file-history hook has an "if" condition and does not run on every Read and Bash`
+			if hook.kind == "recall" {
+				conditional = `every recall hook entry has an "if" condition, and Claude Code does not run SessionStart hooks that have one, so recall will not run`
+			}
+			if e.Conditional && !slices.Contains(notes, conditional) {
+				notes = append(notes, conditional)
+			}
 		}
 		good = append(good, hook.kind+": "+strings.Join(bins, ", "))
 	}

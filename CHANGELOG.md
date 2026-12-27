@@ -12,6 +12,14 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 
 ### Added
 
+- `clio setup` does what `clio install-mcp` and `clio install-hook` do, in one
+  command, and prints what it registered and how to remove it. It accepts
+  `--no-file-context`, and `clio setup --uninstall` removes the MCP server and both
+  hooks. Without a `~/.claude` directory (no Claude Code) it skips the hooks and
+  says so. When no history directory exists yet (`~/.claude/projects/` or that of
+  another supported tool) it skips indexing and still registers the MCP server and
+  hooks; if there is no `~/.claude` either, it changes nothing and exits with an
+  error.
 - After a compaction, the `clio recall` SessionStart hook also quotes what you typed
   in that conversation, verbatim: the first request and the latest messages, at most
   3,000 characters, read from the session transcript (openspec change
@@ -72,6 +80,38 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 
 ### Fixed
 
+- clio's hooks are now recognised when the binary keeps its release file name
+  (`clio-<os>-<arch>`, for example `clio-darwin-arm64`), not only when it is named
+  `clio`. Before, each `install-hook` added another recall and file-history entry,
+  `uninstall-hook` reported that nothing was registered and `clio doctor` did not
+  see them. If you installed that way, run `clio install-hook` (or `clio setup`)
+  again to get back to one of each.
+- `clio install-hook` now points existing clio hooks at the binary it is run from
+  and removes duplicate recall entries as well as file-history ones. Before, after
+  moving or renaming the binary it reported "nothing to add" and left the hooks on
+  the old path, and among duplicates it could keep the one whose binary was gone.
+  Other programs' hooks are not touched. An entry that stays keeps the matcher and
+  timeout you set, except on the shapes older versions wrote: a file-history hook
+  under `Read` moves to `Read|Bash`, a recall hook without a matcher gets the default
+  one, and either of these that shares a group with another program's hook moves to a
+  group of its own with the default 10 s timeout. Among duplicates the entry whose matcher covers
+  the others stays, or the first of equal ones; the others are removed, and a timeout
+  set on them goes with them. Entries that each cover something of their own all stay.
+  Only matchers that are plain lists of names (`Read|Bash`), or that match everything,
+  are compared. A pattern such as `^(Read|Bash)$` stays as you wrote it, unless another
+  clio entry has the same pattern or matches everything (such as `*`), so clio can run
+  twice on a tool that both a pattern and the default entry match. An entry with an
+  `if`, or any other field clio does not write, stays exactly as it is apart from the
+  updated path.
+- `clio install-hook`, `clio setup` and `clio doctor` no longer say the file-history
+  hook misses Read or Bash when several entries cover the two between them, and say
+  so when it is limited by an `if` or when they cannot tell what a pattern covers. They
+  also say that recall will not run when every recall entry has an `if`, because Claude
+  Code does not run SessionStart hooks that have one. An empty `if` counts as none.
+- `clio install-hook` refuses to run, and changes nothing, when the program has a
+  file name it would not recognise in the hooks later (such as `clio-v0.25`);
+  rename it to `clio`. Hooks an earlier version wrote under such a name have to be
+  removed from `~/.claude/settings.json` by hand.
 - **Messages typed while Claude Code was working were not indexed.** Claude Code
   records them as a queued-command attachment with no user event, so `search`,
   `show` and `read_session` never saw them. They are now indexed as user messages,

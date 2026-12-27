@@ -51,7 +51,20 @@ Entries about other projects come from their READMEs, docs and source code as of
 
 **1. Install the binary**
 
-**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), put it on your `PATH`, and verify it against `SHASUMS256.txt`. The binaries are not
+**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`:
+
+```
+# macOS (Apple silicon; Intel: clio-darwin-amd64)
+sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio
+# Linux (ARM: clio-linux-arm64)
+sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-linux-amd64 /usr/local/bin/clio
+```
+
+On Windows, rename `clio-windows-amd64.exe` to `clio.exe` and move it into a folder on your `PATH`.
+
+If you installed clio's hooks earlier from the file under its downloaded name, run `clio setup` (or `clio install-hook`) again after renaming it: versions after v0.24.0 point the existing hooks at the new location.
+
+The binaries are not
 code-signed: on macOS the first run may be blocked by Gatekeeper — allow it under
 System Settings → Privacy & Security, or clear the quarantine flag with
 `xattr -d com.apple.quarantine <path-to-clio>`.
@@ -64,15 +77,22 @@ go install github.com/linhn0617/clio/cmd/clio@v0.24.0   # or @latest for the new
 
 This drops `clio` into `$(go env GOPATH)/bin` — make sure that's on your `PATH`.
 
-**2. Index your history and register the MCP server**
+**2. Set up clio**
 
 ```
-clio install-mcp
+clio setup
 ```
 
-This does two things, in order:
+This does three things, in order:
 1. Builds the full index from `~/.claude/projects/` (shows progress).
 2. Only if indexing succeeds, registers clio in `~/.claude.json` — atomically, preserving your other MCP servers and leaving a `.bak` of the previous version for manual recovery.
+3. Adds two Claude Code hooks to `~/.claude/settings.json` (described below). Use `clio setup --no-file-context` to add only the recall hook (it also removes a file-history hook installed earlier). If there is no `~/.claude` directory (Claude Code is not installed), this step is skipped; run `clio setup` again after installing it.
+
+Step 1 is skipped when no history directory exists yet: neither `~/.claude/projects/` nor that of another supported tool, such as `~/.codex/sessions/`. The MCP server then indexes your conversations once Claude Code is running. If there is no `~/.claude` either, `clio setup` changes nothing and exits with an error.
+
+Running it again is safe: it points hooks left by an earlier install at the current `clio` and removes duplicates (an entry under a matcher pattern you wrote yourself, such as `^(Read|Bash)$`, is kept unless another clio entry has the same pattern or matches everything, such as `*`, and can run in addition to the default one). `clio setup --uninstall` removes the MCP server and the hooks, and keeps the index.
+
+To install the two parts separately, run `clio install-mcp` (steps 1 and 2) and, if you want the hooks, `clio install-hook` (step 3). `clio setup` is newer than v0.24.0; with that release, use these two commands.
 
 **3. Restart Claude Code**
 
@@ -106,9 +126,9 @@ clio prune-raw --older-than 30d --vacuum   # reclaim space: blank restorable old
 clio config raw-retention 14d   # keep raw_json only for sessions active in the last 14 days, from now on; sessions with no timestamp keep it too (restore: clio config raw-retention off, then clio index --full)
 ```
 
-To remove the integration later: `clio uninstall-mcp`.
+To remove the integration later: `clio setup --uninstall`, or `clio uninstall-mcp` for the MCP server alone.
 
-Want Claude to carry context between sessions automatically? Opt in with `clio install-hook` (undo with `clio uninstall-hook`). It registers two Claude Code hooks in `~/.claude/settings.json`:
+The hooks let Claude carry context between sessions automatically. `clio setup` installs them; on their own they are `clio install-hook` (undo with `clio uninstall-hook`). Both are registered in `~/.claude/settings.json`:
 
 - **SessionStart → `clio recall`**: each new session opens with the project's recent sessions, files and commands, headed by the *previous session's closing message* (Claude's own last words, verbatim — not a summary, and it may quote whatever that session was reading; `--tail-runes 0` turns that section off). Subagent work is listed as the conversation that sent it (marked "started in <path>" if that was outside the project), noise commands are left out, and a session opened with a slash command is titled by its first prompt, or, if you typed nothing else, by the first command given arguments (failing that, the command name). After a compaction, the SessionStart hook also quotes what you typed in that conversation (your first request and latest messages, verbatim, up to 3,000 characters), so your instructions survive the summary.
 - **PreToolUse(Read|Bash) → `clio file-history --hook`**: before Claude reads a file, it sees which past sessions touched that file, when, and with which tools. On Bash it fires only when the command names an existing regular file under the working directory (at most 3 files; quoted paths with spaces work; relative paths resolve against the working directory the command started in, so a command that itself contains `cd` is only checked for absolute paths) — any other Bash call exits at once without opening the index, so it costs nothing beyond process start. Skipped when the file has no indexed history or was modified after its last indexed touch; answers each file once per conversation; never blocks the call; ~10 ms on a warm index. Re-running `clio install-hook` upgrades an older `Read`-only install.

@@ -22,12 +22,30 @@ are shared; prose is given in both languages.
 
 **Prebuilt (recommended)** — download the asset for your platform from the
 [latest release](https://github.com/linhn0617/clio/releases/latest)
-(macOS/Linux `amd64`+`arm64`, Windows `amd64`), put it on your `PATH`, verify
-against `SHASUMS256.txt`.
+(macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against
+`SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on
+your `PATH`. On Windows, rename `clio-windows-amd64.exe` to `clio.exe` and move it
+into a folder on your `PATH`; on macOS and Linux, use the commands below.
 
 **預編譯（推薦）** —— 從 [latest release](https://github.com/linhn0617/clio/releases/latest)
-下載你平台的檔案（macOS/Linux `amd64`+`arm64`、Windows `amd64`），放進 `PATH`，
-用 `SHASUMS256.txt` 驗證。
+下載你平台的檔案（macOS/Linux `amd64`+`arm64`、Windows `amd64`），用
+`SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`。
+Windows：把 `clio-windows-amd64.exe` 改名為 `clio.exe`，移到 `PATH` 中的資料夾；
+macOS 與 Linux 用下面的指令：
+
+```bash
+# macOS (Apple silicon; Intel: clio-darwin-amd64)
+sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio
+# Linux (ARM: clio-linux-arm64)
+sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-linux-amd64 /usr/local/bin/clio
+```
+
+If you installed clio's hooks earlier from the file under its downloaded name, run
+`clio setup` (or `clio install-hook`) again after renaming it: versions after v0.24.0
+point the existing hooks at the new location.
+
+以前用下載的原檔名裝過 hook 的話，改名後再跑一次 `clio setup`（或
+`clio install-hook`）：v0.24.0 之後的版本會把既有的 hook 指到新位置。
 
 **Or via `go install`** / **或用 `go install`：**
 
@@ -47,17 +65,38 @@ clio --help
 ## 2. Quick start / 快速開始
 
 ```bash
-clio install-mcp
+clio setup
 ```
 
 EN: Builds the full index from `~/.claude/projects/` (with progress), then — only
 if indexing succeeds — registers clio in `~/.claude.json` atomically (preserving
 your other MCP servers, and leaving a `.bak` of the previous version for manual
-recovery). Then **restart Claude Code**.
+recovery), then adds the SessionStart and PreToolUse hooks to
+`~/.claude/settings.json` (skipped when there is no `~/.claude` directory; run
+`clio setup` again after installing Claude Code). `--no-file-context` adds only
+the recall hook (and removes a file-history hook installed earlier). Indexing is
+skipped when no history directory exists yet (neither `~/.claude/projects/` nor
+that of another supported tool, such as `~/.codex/sessions/`), and the MCP server
+does it later; if there is no `~/.claude` either, setup changes nothing and fails.
+Re-running points existing hooks at the current `clio` and removes duplicates. It
+compares only matchers that are plain lists of names (`Read|Bash`) or match
+everything; an entry under a pattern you wrote, such as `^(Read|Bash)$`, stays
+unless another clio entry has the same pattern or matches everything (such as `*`),
+and can run in addition to the default one.
+Then **restart Claude Code**. To install the parts separately, use `clio install-mcp` and `clio install-hook`.
 
 中文：從 `~/.claude/projects/` 建立完整索引（顯示進度），**只有索引成功**才把 clio
 atomic 寫進 `~/.claude.json`（保留你其他的 MCP server，並留下改寫前版本的 `.bak`
-供手動復原）。接著**重開 Claude Code**。
+供手動復原），接著在 `~/.claude/settings.json` 加入 SessionStart 與 PreToolUse hook
+（沒有 `~/.claude` 目錄時略過；安裝 Claude Code 後再跑一次 `clio setup`）。
+`--no-file-context` 只裝 recall hook（並移除先前裝的 file-history hook）。紀錄目錄都
+還不存在時（沒有 `~/.claude/projects/`，也沒有其他支援工具的目錄，例如
+`~/.codex/sessions/`）略過索引，之後由 MCP server 建立；如果連 `~/.claude` 也沒有，
+setup 不做任何變更並以錯誤結束。重跑會把既有的 hook 指到目前的 `clio`，並移除重複的
+項目。只有純名稱清單（`Read|Bash`）或匹配全部的 matcher 會拿來比較；你自己寫的
+pattern（例如 `^(Read|Bash)$`）會保留，可能與預設項目重複觸發；只有另一筆 clio
+項目用相同的 pattern 或匹配全部（例如 `*`）時才移除。
+然後**重開 Claude Code**。想分開安裝用 `clio install-mcp` 和 `clio install-hook`。
 
 ---
 
@@ -429,6 +468,9 @@ payload、以 hook JSON 回答——`install-hook` 註冊的就是這個形式�
 ### Other commands / 其他指令
 
 ```bash
+clio setup            # install-mcp + install-hook in one step / 一步完成 install-mcp ＋ install-hook
+clio setup --no-file-context   # ...with the recall hook only (also removes a file-history hook installed earlier) / 只裝 recall hook（並移除先前裝的 file-history hook）
+clio setup --uninstall         # remove the MCP server and both hooks (keeps your data) / 移除 MCP 與兩個 hook（不刪資料）
 clio install-mcp      # index + register MCP in ~/.claude.json / 索引並註冊 MCP
 clio uninstall-mcp    # remove clio from ~/.claude.json (keeps your data) / 移除整合（不刪資料）
 clio recall           # recent-activity digest, headed by the last session's closing message / 近況摘要，開頭是上一個 session 的收尾訊息
@@ -621,7 +663,7 @@ EN:
   After a compaction the SessionStart hook also quotes your own messages from that
   conversation's transcript, redacted as at ingest.
 - All local; no telemetry, no cloud sync.
-- `install-mcp`/`install-hook`/`uninstall-*` *do* rewrite `~/.claude.json` /
+- `setup`/`install-mcp`/`install-hook`/`uninstall-*` *do* rewrite `~/.claude.json` /
   `~/.claude/settings.json` (read-modify-atomic-write, with a `.bak` of the
   pre-mutation content — see above). Values are preserved exactly, including
   integers and decimals written by other tools, but re-serializing a JSON
@@ -644,7 +686,7 @@ EN:
   的索引。
   壓縮後 SessionStart hook 另外會引用該對話逐字稿裡你自己打的訊息，遮蔽方式同 ingest。
 - 全部本機；無遙測、無雲端同步。
-- `install-mcp`/`install-hook`/`uninstall-*` **會**改寫 `~/.claude.json` /
+- `setup`/`install-mcp`/`install-hook`/`uninstall-*` **會**改寫 `~/.claude.json` /
   `~/.claude/settings.json`（read-modify-atomic-write，並保留改動前內容的
   `.bak`，見上）。數值本身會完整保留（含其他工具寫入的大整數與小數），但
   re-serialize JSON object 時 key 一律按字母排序，所以改動後不相關的
@@ -665,7 +707,8 @@ EN:
 ## 9. Cheat sheet / 速查表
 
 ```bash
-clio install-mcp                                  # set up (index + register MCP)
+clio setup [--no-file-context | --uninstall]      # set up (index + MCP + hooks); --uninstall removes MCP + hooks, keeps the index
+clio install-mcp                                  # index + register MCP only
 clio search "<query>" [--since 7d] [--project X] [--role user|assistant] [--touched P] [--tool T] [--ran S] [--limit N] [--json]
 clio ask "<question>" [--since 7d] [--project X] [--limit N] [--window N] [--max-tokens N] [--json]
 clio list [--since 7d] [--project X] [--min-turns N] [--touched P] [--tool T] [--ran S] [--limit N] [--json]

@@ -119,8 +119,9 @@ func TestClioHookBinariesLegacyUnquotedWithSpace(t *testing.T) {
 	}
 }
 
-// Only the exact older matcher is flagged as OldMatcher; a user's own matcher that
-// misses Read or Bash is reported in Uncovered; Read|Bash is neither.
+// Only the exact older matcher is flagged as OldMatcher. A user's own matcher is
+// reported in Uncovered, and an "if" in Conditional, only while the entries without
+// one do not cover Read and Bash between them.
 func TestClioHookOldMatcher(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "settings.json")
@@ -135,9 +136,24 @@ func TestClioHookOldMatcher(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	want := []HookEntry{{Binary: "/a/clio", OldMatcher: true}, {Binary: "/b/clio"}, {Binary: "/c/clio", Uncovered: "Bash"}}
+	want := []HookEntry{{Binary: "/a/clio", OldMatcher: true}, {Binary: "/b/clio"}, {Binary: "/c/clio"}}
 	if !reflect.DeepEqual(f, want) {
 		t.Fatalf("file-history entries = %+v, want %+v", f, want)
+	}
+
+	// The conditional "Read" is not the older shape: install-hook would not upgrade it.
+	writeFile(t, p, `{"hooks":{"PreToolUse":[
+	  {"matcher":"Bash","hooks":[{"type":"command","command":"/a/clio file-history --hook"}]},
+	  {"matcher":"Read","hooks":[{"type":"command","if":"Read(*.ts)","command":"/b/clio file-history --hook"},
+	    {"type":"command","statusMessage":"m","command":"/c/clio file-history --hook"}]}]}}`)
+	if _, f, _ = ClioHookCommands(p); !reflect.DeepEqual(f, []HookEntry{{Binary: "/a/clio"}, {Binary: "/b/clio"}, {Binary: "/c/clio"}}) {
+		t.Fatalf("Bash and Read between them: %+v", f)
+	}
+	writeFile(t, p, `{"hooks":{"PreToolUse":[
+	  {"matcher":"Bash","hooks":[{"type":"command","command":"/a/clio file-history --hook"}]},
+	  {"matcher":"Read","hooks":[{"type":"command","if":"Read(*.ts)","command":"/b/clio file-history --hook"}]}]}}`)
+	if _, f, _ = ClioHookCommands(p); !reflect.DeepEqual(f, []HookEntry{{Binary: "/a/clio", Uncovered: "Bash"}, {Binary: "/b/clio", Conditional: true}}) {
+		t.Fatalf("Read only under a condition: %+v", f)
 	}
 }
 

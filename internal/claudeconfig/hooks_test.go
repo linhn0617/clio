@@ -780,7 +780,7 @@ func TestAddPreToolUseHookLegacyLeftoverCollapsed(t *testing.T) {
 	}
 }
 
-// Two covering groups each holding clio converge on the first one met.
+// Covering groups each holding clio converge on the one whose matcher fires on most.
 func TestAddPreToolUseHookCollapsesDuplicates(t *testing.T) {
 	path := installPT(t, `[
 		{"matcher":"Read|Bash","hooks":[{"type":"command","command":"`+clioFH+`"}]},
@@ -799,35 +799,45 @@ func TestAddPreToolUseHookCollapsesDuplicates(t *testing.T) {
 			}
 		}
 	}
-	if n != 1 || len(preToolUseGroups(t, readSettings(t, path))) != 2 {
-		t.Fatalf("want one clio entry and the foreign group kept (2 groups), got %v", g)
+	if n != 1 || len(g["*"]) != 2 || len(preToolUseGroups(t, readSettings(t, path))) != 1 {
+		t.Fatalf("want one clio entry, beside the foreign hook under *, got %v", g)
 	}
 }
 
-// Installed means the entry's matcher covers BOTH Read and Bash; any other
-// placement is left alone and reported, since adding a second group would make
+// A lone entry is installed when its matcher covers BOTH Read and Bash; any other
+// placement is left alone and reported (as Pattern when clio cannot tell what the matcher covers), since adding a second group would make
 // the hook fire twice on the tool it already covers.
 func TestAddPreToolUseHookInstallDecisionByCoverage(t *testing.T) {
-	for matcher, wantMisplaced := range map[string]bool{
-		"*": false, "Read, Bash": false, "Read|Bash": false, "Bash|Read": false, "Read|Bash|Edit": false,
-		"Read|Edit": true, "Bash": true, "^Read$": true, "Rea.": true, "Edit": true, "Rea": true, "^Edit$": true, "mcp__.*": true,
+	const (
+		covers = iota
+		misplaced
+		pattern
+	)
+	for matcher, want := range map[string]int{
+		"*": covers, "Read, Bash": covers, "Read|Bash": covers, "Bash|Read": covers, "Read|Bash|Edit": covers,
+		"Read|Edit": misplaced, "Bash": misplaced, "Edit": misplaced, "Rea": misplaced,
+		"^Read$": pattern, "Rea.": pattern, "^Edit$": pattern, "mcp__.*": pattern, "^(Read|Bash)$": pattern, ".*": pattern,
 	} {
+		var wantRes FileHistoryInstall
+		switch want {
+		case misplaced:
+			wantRes.Misplaced = matcher
+		case pattern:
+			wantRes.Pattern = matcher
+		}
 		path := installPT(t, `[{"matcher":"`+matcher+`","hooks":[{"type":"command","command":"`+clioFH+`"}]}]`)
 		res, err := InstallClioHooks(path, "/x/clio recall", clioFH)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if (res.Misplaced != "") != wantMisplaced || res.Added || res.Upgraded {
-			t.Errorf("matcher %q: result %+v, want misplaced=%v and no add/upgrade", matcher, res, wantMisplaced)
-		}
-		if wantMisplaced && res.Misplaced != matcher {
-			t.Errorf("matcher %q: warning names %q", matcher, res.Misplaced)
+		if res != wantRes {
+			t.Errorf("matcher %q: result %+v, want %+v", matcher, res, wantRes)
 		}
 		if n := len(preToolUseGroups(t, readSettings(t, path))); n != 1 {
 			t.Errorf("matcher %q: %d groups after install, want the original single one", matcher, n)
 		}
 		has, _ := HasPreToolUseReadHook(path)
-		if has == wantMisplaced {
+		if has != (want == covers) {
 			t.Errorf("matcher %q: HasPreToolUseReadHook = %v", matcher, has)
 		}
 	}
@@ -874,9 +884,9 @@ func TestMatcherCoversTool(t *testing.T) {
 		{"Read", true}, {"Read|Bash", true}, {"Bash|Read", true}, {"Read|Edit", true},
 		{"Bash, Read", true}, {" Read , Edit ", true}, {"Bash,Read", true}, {" Read ", true},
 		{"Bash", false}, {"Edit|Write", false}, {"Rea", false}, {"ReadX", false}, {"Reader", false}, {"read", false},
-		{"^Notebook", false}, {"Rea.", true}, {"^Edit$", false}, {"mcp__.*", false}, {"Re(ad|x)", true},
-		{"^Read$", true}, {"Read.*", true}, {"Re(ad", false}, // does not compile → not covering
-		{"ea.", true}, {"ead|x$", true}, {"^ea.", false}, // unanchored: a substring hit counts
+		// Patterns are not interpreted, so none is known to cover a tool.
+		{"^Notebook", false}, {"Rea.", false}, {"^Edit$", false}, {"mcp__.*", false}, {"Re(ad|x)", false},
+		{"^Read$", false}, {"Read.*", false}, {"Re(ad", false}, {".*", false}, {"ead|x$", false}, {"Read|^x", false},
 		{" ", false}, {"  ,  ", false}, // whitespace-only exact list names no tool
 		{42, false}, {json.Number("1"), false}, {[]any{"Read"}, false}, // not a string (JSON null decodes to nil → match all)
 	}
@@ -885,7 +895,7 @@ func TestMatcherCoversTool(t *testing.T) {
 			t.Errorf("matcherCoversTool(%#v, Read) = %v, want %v", c.m, got, c.want)
 		}
 	}
-	if !matcherCoversTool("Read|Bash", "Bash") || matcherCoversTool("Read", "Bash") || !matcherCoversTool("Bash.*", "Bash") {
+	if !matcherCoversTool("Read|Bash", "Bash") || matcherCoversTool("Read", "Bash") || !matcherCoversTool("mcp__a-b__c_1", "mcp__a-b__c_1") {
 		t.Error("tool argument must be honoured")
 	}
 }
@@ -921,4 +931,51 @@ func installPT(t *testing.T, pt string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// Release downloads keep their asset name unless renamed, so clio must recognise
+// them; anything else with "clio" in it is someone else's and must survive uninstall.
+func TestIsClioHookCommandsReleaseAssetNames(t *testing.T) {
+	ours := []string{
+		"clio", "clio.exe",
+		"clio-darwin-amd64", "clio-darwin-arm64",
+		"clio-linux-amd64", "clio-linux-arm64",
+		"clio-windows-amd64.exe", "clio-windows-arm64.exe",
+		"clio-darwin-arm64.exe", "clio-windows-amd64",
+	}
+	foreign := []string{
+		"clio-something", "cliox", "myclio", "clio-darwin", "clio-arm64",
+		"clio-darwin-arm64-old", "clio-darwin-arm64.bak", "clio-freebsd-amd64",
+		"clio-linux-386", "xclio-linux-amd64", "clio_linux_amd64", "clio.exe.old",
+		"clio-tools", "other-tool",
+	}
+	check := func(bin string, want bool) {
+		if got := isClioRecall(bin + " recall"); got != want {
+			t.Errorf("isClioRecall(%q) = %v, want %v", bin+" recall", got, want)
+		}
+		if got := isClioFileHistory(bin + " file-history --hook"); got != want {
+			t.Errorf("isClioFileHistory(%q) = %v, want %v", bin+" file-history --hook", got, want)
+		}
+	}
+	for _, name := range ours {
+		check(name, true)
+		check("/opt/bin/"+name, true)
+		check("'/Users/me/My Tools/"+name+"'", true)
+	}
+	for _, name := range foreign {
+		check(name, false)
+		check("/opt/other/"+name, false)
+	}
+	check("/opt/clio-darwin-arm64/other-tool", false)
+
+	// The arguments are still matched exactly.
+	for _, c := range []string{
+		"/x/clio-darwin-arm64 recall --all",
+		"/x/clio-darwin-arm64 file-history",
+		"/x/clio-darwin-arm64 file-history --hook extra",
+	} {
+		if isClioRecall(c) || isClioFileHistory(c) {
+			t.Errorf("%q must not be identified as clio's hook", c)
+		}
+	}
 }

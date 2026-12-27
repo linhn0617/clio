@@ -38,6 +38,7 @@ func newRootCmd() *cobra.Command {
 		newFileHistoryCmd(),
 		newMCPCmd(),
 		newDoctorCmd(),
+		newSetupCmd(),
 		newInstallMCPCmd(),
 		newUninstallMCPCmd(),
 		newInstallHookCmd(),

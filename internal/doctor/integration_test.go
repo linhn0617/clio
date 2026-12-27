@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linhn0617/clio/internal/claudeconfig"
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/lock"
 )
@@ -69,6 +70,20 @@ func TestHookBinaryCheck(t *testing.T) {
 		r := checkHookBinary(settings)
 		if !r.OK || !strings.Contains(r.Detail, good) {
 			t.Fatalf("got %+v", r)
+		}
+	})
+	t.Run("the rerun hint fixes stale hooks", func(t *testing.T) {
+		gone := filepath.Join(dir, "gone", "clio-darwin-arm64")
+		writeJSON(t, settings, settingsWith(gone+" recall", gone+" file-history --hook"))
+		want := "recall hook points to missing binary " + gone + "; file-history hook points to missing binary " + gone + "; rerun clio install-hook"
+		if r := checkHookBinary(settings); r.OK || r.Detail != want {
+			t.Fatalf("got %+v, want %q", r, want)
+		}
+		if err := claudeconfig.AddClioHooks(settings, good+" recall", good+" file-history --hook"); err != nil {
+			t.Fatal(err)
+		}
+		if r := checkHookBinary(settings); !r.OK || r.Detail != "recall: "+good+"; file-history: "+good {
+			t.Fatalf("after install: %+v", r)
 		}
 	})
 	t.Run("missing binary warns with reinstall hint", func(t *testing.T) {
@@ -157,13 +172,74 @@ func TestHookBinaryCheck(t *testing.T) {
 		if !r.OK || !strings.HasSuffix(r.Detail, "; file-history hook matcher Edit does not cover Read|Bash") {
 			t.Fatalf("got %+v", r)
 		}
-		for _, m := range []string{`"Read|Bash"`, `"*"`, `"Bash|Read|Edit"`, `"Read.*|Bash"`} {
+		for _, m := range []string{`"Read|Bash"`, `"*"`, `"Bash|Read|Edit"`} {
 			writeJSON(t, settings, `{"hooks":{
 			  "SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"`+good+` recall"}]}],
 			  "PreToolUse":[{"matcher":`+m+`,"hooks":[{"type":"command","command":"`+good+` file-history --hook"}]}]}}`)
 			if r := checkHookBinary(settings); !r.OK || strings.Contains(r.Detail, "does not cover") {
 				t.Errorf("matcher %s covers both: got %+v", m, r)
 			}
+		}
+	})
+	t.Run("file-history entries are judged together", func(t *testing.T) {
+		entry := func(matcher, cond string) string {
+			return `{"matcher":"` + matcher + `","hooks":[{"type":"command",` + cond + `"command":"` + good + ` file-history --hook"}]}`
+		}
+		const conditional = `; file-history hook has an "if" condition and does not run on every Read and Bash`
+		for pt, note := range map[string]string{
+			entry("Read|Edit", "") + "," + entry("Bash", ""):                                 "",
+			entry("Read|Bash", "") + "," + entry("Read", `"if":"Read(*.ts)",`):               "",
+			entry("Read", `"if":"Read(*.ts)",`) + "," + entry("Bash", `"if":"Bash(cat *)",`): conditional,
+			entry("Read|Edit", "") + "," + entry("Bash", `"if":"Bash(cat *)",`):              "; file-history hook matcher Read|Edit does not cover Read|Bash" + conditional,
+		} {
+			writeJSON(t, settings, `{"hooks":{
+			  "SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"`+good+` recall"}]}],
+			  "PreToolUse":[`+pt+`]}}`)
+			if r, want := checkHookBinary(settings), "recall: "+good+"; file-history: "+good+note; !r.OK || r.Detail != want {
+				t.Errorf("%s:\n got %+v\nwant %q", pt, r, want)
+			}
+		}
+	})
+	t.Run("a pattern matcher gets a note that its coverage is unknown", func(t *testing.T) {
+		entry := func(matcher, cond string) string {
+			return `{"matcher":"` + matcher + `","hooks":[{"type":"command",` + cond + `"command":"` + good + ` file-history --hook"}]}`
+		}
+		const unknown = "; clio cannot tell which tools file-history hook matcher ^(Read|Bash)$ covers"
+		for pt, note := range map[string]string{
+			entry("^(Read|Bash)$", ""):                                             unknown,
+			entry("Edit", "") + "," + entry("^(Read|Bash)$", ""):                   unknown,
+			entry("Read", `"if":"Read(*.ts)",`) + "," + entry("^(Read|Bash)$", ""): unknown,
+			entry("Read|Bash", "") + "," + entry("^(Read|Bash)$", ""):              "",
+			entry("Read.*|Bash", ""):                                               "; clio cannot tell which tools file-history hook matcher Read.*|Bash covers",
+		} {
+			writeJSON(t, settings, `{"hooks":{
+			  "SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"`+good+` recall"}]}],
+			  "PreToolUse":[`+pt+`]}}`)
+			if r, want := checkHookBinary(settings), "recall: "+good+"; file-history: "+good+note; !r.OK || r.Detail != want {
+				t.Errorf("%s:\n got %+v\nwant %q", pt, r, want)
+			}
+		}
+	})
+	t.Run("recall entries that all have an if get a note", func(t *testing.T) {
+		cond := `{"type":"command","if":"x","command":"` + good + ` recall"}`
+		for hooks, note := range map[string]string{
+			cond + "," + cond: `; every recall hook entry has an "if" condition, and Claude Code does not run SessionStart hooks that have one, so recall will not run`,
+			cond + `,{"type":"command","command":"` + good + ` recall"}`: "",
+		} {
+			writeJSON(t, settings, `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[`+hooks+`]}],
+			  "PreToolUse":[{"matcher":"Read|Bash","hooks":[{"type":"command","command":"`+good+` file-history --hook"}]}]}}`)
+			if r, want := checkHookBinary(settings), "recall: "+good+"; file-history: "+good+note; !r.OK || r.Detail != want {
+				t.Errorf("%s:\n got %+v\nwant %q", hooks, r, want)
+			}
+		}
+	})
+	// Claude Code runs an entry with an empty "if" as if it had none.
+	t.Run("an empty if is no condition", func(t *testing.T) {
+		writeJSON(t, settings, `{"hooks":{
+		  "SessionStart":[{"matcher":"startup","hooks":[{"type":"command","if":"","command":"`+good+` recall"}]}],
+		  "PreToolUse":[{"matcher":"Read|Bash","hooks":[{"type":"command","if":"","command":"`+good+` file-history --hook"}]}]}}`)
+		if r, want := checkHookBinary(settings), "recall: "+good+"; file-history: "+good; !r.OK || r.Detail != want {
+			t.Fatalf("got %+v, want %q", r, want)
 		}
 	})
 	t.Run("ok detail reports each hook separately", func(t *testing.T) {
