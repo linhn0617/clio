@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/linhn0617/clio/internal/db"
 )
@@ -53,6 +54,7 @@ func Search(ctx context.Context, database *db.DB, opt Options) ([]Result, error)
 	}
 	defer rows.Close()
 
+	now := time.Now()
 	var results []Result
 	for rows.Next() {
 		var r Result
@@ -66,7 +68,7 @@ func Search(ctx context.Context, database *db.DB, opt Options) ([]Result, error)
 			// always being the first 160 chars (which may not contain the match).
 			r.Snippet = windowSnippet(r.Snippet, ts)
 		}
-		r.Score = adjustedScore(bm, r.Role, r.TS)
+		r.Score = adjustedScore(bm, r.Role, r.TS, now)
 		results = append(results, r)
 	}
 	if err := rows.Err(); err != nil {

@@ -73,6 +73,11 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   only its opening, so a hit excerpt shows why it matched, including when the
   budget shrinks it to the 80-rune floor and in the text view of `clio ask`. A cut
   side is marked with `…`; context excerpts are still taken from the start.
+- `ask` and `search` read the clock once per query for the recency bonus. Read per
+  row, it scored same-second, same-content messages apart by the time the scan had
+  taken, so `ask` could order tied sessions differently from one call to the next.
+  Any-term searches (`OR` and the partial-match fallback) now break such ties by
+  newest message id.
 
 ## [0.24.0] - 2026-11-07
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/linhn0617/clio/internal/db"
 )
@@ -114,6 +115,7 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 		fts     bool
 	}
 	var hits []hit
+	now := time.Now()
 	// debt: the count uses LIKE, which folds ASCII case only, so an accented or
 	// Greek term in another case ranks as unmatched; revisit if such queries matter.
 	conds, args := likeConds(ts)
@@ -133,7 +135,7 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 		}
 		var bm float64
 		bm, h.fts = bm25s[r.MessageID]
-		r.Score = adjustedScore(bm, r.Role, r.TS)
+		r.Score = adjustedScore(bm, r.Role, r.TS, now)
 		hits = append(hits, h)
 		return nil
 	})

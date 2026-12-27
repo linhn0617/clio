@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/linhn0617/clio/internal/db"
 )
@@ -53,6 +54,7 @@ func Retrieve(ctx context.Context, database *db.DB, queryTerms []string, opt Opt
 		return nil, nil
 	}
 	long, short := partitionTerms(queryTerms)
+	now := time.Now()
 
 	type key struct {
 		sess string
@@ -71,7 +73,7 @@ func Retrieve(ctx context.Context, database *db.DB, queryTerms []string, opt Opt
 			if err := rows.Scan(&c.SessionUUID, &c.ProjectPath, &c.Seq, &c.TS, &c.Role, &c.Snippet, &bm); err != nil {
 				return err
 			}
-			c.Score = adjustedScore(bm, c.Role, c.TS)
+			c.Score = adjustedScore(bm, c.Role, c.TS, now)
 			c.FTS = fromFTS
 			k := key{c.SessionUUID, c.Seq}
 			prev, ok := byKey[k]
