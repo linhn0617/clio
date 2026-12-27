@@ -440,6 +440,10 @@ clio doctor           # diagnose paths, DB integrity, ingest health / 健康檢�
 clio mcp              # run the stdio MCP server (Claude Code launches this) / 跑 MCP server（通常由 Claude Code 啟動）
 ```
 
+When the hook runs after a compaction (`source: compact`), `recall` first quotes what you typed in that conversation, verbatim: your first request and your latest messages, at most 3,000 characters, each long one cut and marked. It reads them from the session transcript, so it works even when the index lags; indexed messages carry the `seq` that MCP `read_session` takes. Slash commands, tool results, agent messages and compaction summaries are left out. A repeated message is listed once. A message that contains terminal control codes is not quoted, because they can keep a secret from being redacted; the same goes for the common spelled-out forms, such as `\u001b[31m`, but not for every possible spelling. Neither is a message over 1 MB. A line says how many were left out. When the digest leaves too little room (under 1,200 characters), nothing is quoted. On every start, the previous session's closing message is replaced by `(not shown: may contain a secret)` if it contains such codes, or if a `[REDACTED:…]` marker is directly followed by an ASCII letter, a digit or one of `@ # $ % ^ + ~`, with or without `?` or `!` in between, or a `[REDACTED:secret]` marker by spaces and a quotation mark: that can be the rest of a secret. Other punctuation after a marker is fine, and so is a sentence that ends there in `?` or `!`. A secret that redaction does not recognize, such as a token with a letter joined to its front, is not caught here either: you see what `clio search` shows.
+
+壓縮後觸發時（`source: compact`），`recall` 會先逐字引用你在這個對話裡打的訊息：第一則請求與最近幾則，最多 3,000 字，過長的會截斷並標明。內容讀自 session 逐字稿，索引落後也能用；已索引的訊息附 `seq`，可直接給 MCP `read_session`。slash command、工具結果、agent 訊息與壓縮摘要不引用。內容重複的訊息只列一次。含終端機控制碼的訊息不引用，因為控制碼可能讓機密躲過遮蔽；常見的字面寫法（例如 `\u001b[31m`）也一樣，但不保證涵蓋所有寫法。超過 1 MB 的訊息也不引用。會有一行說明略過幾則。摘要留下的空間太少（不到 1,200 字）時，整節不印。每次開場時，上一個 session 的收尾訊息若含這類控制碼，或 `[REDACTED:…]` 標記後面緊貼英文字母、數字或 `@ # $ % ^ + ~` 其中之一（中間隔著 `?`、`!` 也算），或 `[REDACTED:secret]` 標記後面隔著空白接引號（這些都可能是機密的後半段；標記後接其他標點、或句子以 `?`、`!` 結尾都不算），就改印 `(not shown: may contain a secret)`。遮蔽規則本來就認不出的機密（例如前面黏著字母的 token）這裡同樣擋不住，看到的和 `clio search` 一樣。
+
 In hook mode `file-history` answers each file once per conversation (each subagent counts separately); the markers live in `hook-seen/` beside the database and expire after 7 days.
 
 hook 模式下 `file-history` 同一對話同一檔只回答一次（子代理各自計算）；標記放在資料庫旁的 `hook-seen/`，7 天後過期。
@@ -614,6 +618,8 @@ EN:
 - The SessionStart hook injects the previous session's closing message verbatim
   (not a summary; `clio recall --tail-runes 0` disables that section) and the
   PreToolUse hook injects session titles; both come from your own index only.
+  After a compaction the SessionStart hook also quotes your own messages from that
+  conversation's transcript, redacted as at ingest.
 - All local; no telemetry, no cloud sync.
 - `install-mcp`/`install-hook`/`uninstall-*` *do* rewrite `~/.claude.json` /
   `~/.claude/settings.json` (read-modify-atomic-write, with a `.bak` of the
@@ -636,6 +642,7 @@ EN:
 - SessionStart hook 注入的是上一個 session 收尾訊息的原文（不是摘要；`clio recall
   --tail-runes 0` 可關掉那一節），PreToolUse hook 注入的是 session 標題；都只來自你自己
   的索引。
+  壓縮後 SessionStart hook 另外會引用該對話逐字稿裡你自己打的訊息，遮蔽方式同 ingest。
 - 全部本機；無遙測、無雲端同步。
 - `install-mcp`/`install-hook`/`uninstall-*` **會**改寫 `~/.claude.json` /
   `~/.claude/settings.json`（read-modify-atomic-write，並保留改動前內容的

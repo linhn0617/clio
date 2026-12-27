@@ -31,7 +31,7 @@ func newRecallCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Never break session startup: any failure yields empty output, exit 0.
 			hook := parseHookPayload(readStdinIfPiped())
-			if out := recallDigest(hook, project, since, limit, tailRunes, noCommands); out != "" {
+			if out := recallOutput(hook, project, since, limit, tailRunes, noCommands); out != "" {
 				fmt.Fprint(os.Stdout, out)
 			}
 			return nil
@@ -85,7 +85,8 @@ func recallDigest(hook recallHook, project, since string, limit, tailRunes int, 
 }
 
 // applyTailBound collapses the closing-message excerpt to one line and cuts it
-// at runes runes (with an ellipsis); 0 drops the section entirely.
+// at runes runes (with an ellipsis); 0 drops the section entirely. A message that
+// may hold an unredacted secret is replaced by a notice; see indexedHasControls.
 func applyTailBound(r *sessions.Recall, runes int) {
 	if r.LastAssistant == nil {
 		return
@@ -97,6 +98,10 @@ func applyTailBound(r *sessions.Recall, runes int) {
 	text := strings.Join(strings.Fields(r.LastAssistant.Text), " ")
 	if text == "" {
 		r.LastAssistant = nil // nothing to show: keep the no-history silence intact
+		return
+	}
+	if indexedHasControls(r.LastAssistant.Text) {
+		r.LastAssistant.Text = "(not shown: may contain a secret)"
 		return
 	}
 	if rs := []rune(text); len(rs) > runes {
@@ -148,8 +153,10 @@ func readStdinIfPiped() []byte {
 
 // recallHook is the subset of the SessionStart stdin JSON recall reads.
 type recallHook struct {
-	Cwd       string `json:"cwd"`
-	SessionID string `json:"session_id"`
+	Cwd            string `json:"cwd"`
+	SessionID      string `json:"session_id"`
+	Source         string `json:"source"` // startup, resume, clear, compact or fork
+	TranscriptPath string `json:"transcript_path"`
 }
 
 // parseHookPayload decodes a SessionStart payload; empty or garbage input

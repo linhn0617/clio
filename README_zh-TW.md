@@ -109,7 +109,7 @@ clio config raw-retention 14d   # 之後只保留最近 14 天內有活動的 se
 
 想讓 Claude 自動在 session 之間帶上下文？用 `clio install-hook` 啟用（`clio uninstall-hook` 移除）。它會在 `~/.claude/settings.json` 註冊兩個 Claude Code hook：
 
-- **SessionStart → `clio recall`**：每個新 session 開場給專案的近期 session、檔案與指令，最前面是*上一個 session 的收尾訊息*（Claude 自己的最後一段話，原文照登、不是摘要，可能引述那個 session 當時在讀的東西；`--tail-runes 0` 可關掉這一節）。子代理做的事列在派它的主對話底下（主對話開在專案外時標「started in <路徑>」）；雜訊指令不列；以 slash command 開頭的 session 用第一句實際提問當標題，沒有再打字時用第一個帶參數的指令加參數（都沒帶參數就用指令名）。
+- **SessionStart → `clio recall`**：每個新 session 開場給專案的近期 session、檔案與指令，最前面是*上一個 session 的收尾訊息*（Claude 自己的最後一段話，原文照登、不是摘要，可能引述那個 session 當時在讀的東西；`--tail-runes 0` 可關掉這一節）。子代理做的事列在派它的主對話底下（主對話開在專案外時標「started in <路徑>」）；雜訊指令不列；以 slash command 開頭的 session 用第一句實際提問當標題，沒有再打字時用第一個帶參數的指令加參數（都沒帶參數就用指令名）。對話壓縮後，SessionStart hook 會另外逐字引用你在這個對話裡打的訊息（第一則請求與最近幾則，最多 3,000 字），讓你下過的指示不會只剩摘要。
 - **PreToolUse(Read|Bash) → `clio file-history --hook`**：Claude 讀某個檔之前，先看到哪些過去的 session 動過它、什麼時候、用什麼工具。Bash 分支只在指令裡含有工作目錄底下既存的一般檔案時才觸發（最多 3 個檔，帶引號且含空白的路徑也認得；相對路徑以指令開始時的工作目錄解析，所以指令本身含 `cd` 時只認絕對路徑）；其餘 Bash 呼叫立刻退出、不開索引，除了行程啟動外零成本。檔案沒有索引紀錄、或檔案在最後一次索引紀錄之後又被改過就不注入；同一對話同一檔只注入一次；永遠不會擋住呼叫；索引暖的時候約 10 ms。重跑 `clio install-hook` 會把舊的只掛 `Read` 的安裝升級。
 
 `clio install-hook --no-file-context` 只裝 recall hook。舊版 clio 裝過 `install-hook` 的話，再跑一次就會補上 file-history hook。
@@ -163,7 +163,7 @@ clio 並不是把 Claude Code 的 session 檔一字不差地收進索引。文�
 - secret redaction 是 pattern 比對、盡力而為：ingest 時會遮蔽高信號形狀（API key、token、private key、`.env` 行），可搜尋文字與儲存的原始事件都會處理；不符合已知 pattern 的自由文字密碼不會被攔到。
 - **`<private>…</private>` 排除標記**：把 prompt（或 Claude 讀到的檔案）裡的任一段用字面的 `<private>` … `</private>` 包起來，clio 會把整個元素連內容一起從可搜尋文字、儲存的原始事件與 session 標題中拿掉。Claude Code 本身還是看過那段；受影響的只有 clio 的索引，原始逐字稿檔永遠不會被改。支援的形式：同一則訊息內的字面開閉標籤，可巢狀（跨兩個訊息區塊、HTML 轉義過的標籤、或 `<private/>` 都會原樣保留）。舊版 clio 索引過的 session 要 `clio index --full` 才會套用。
 - **Claude Code 注入的 harness 文字不算你說的話**：Claude Code 寫進使用者訊息的 `<system-reminder>`、`<task-notification>`、轉送的 `<agent-message>` 與 `<local-command-caveat>` 元素，會從可搜尋文字與 session 標題中拿掉（儲存的原始事件仍保留）。只移除開標籤在行首、閉標籤在行尾的完整元素，所以你在句子裡提到的標籤會留著。舊版 clio 索引過的 session 要 `clio index --full` 才會套用。
-- `recall` hook 注入的是上一個 session 收尾訊息的原文，`file-history` hook 注入的是 session 標題；兩者都只讀你自己的索引。
+- `recall` hook 注入的是上一個 session 收尾訊息的原文，`file-history` hook 注入的是 session 標題；兩者讀的都是你自己的索引。對話壓縮後，`recall` 還會讀本對話的逐字稿檔（Claude Code 在 hook 輸入裡給的路徑），把你打過的訊息引用回同一個對話。clio 對這個檔只讀、不寫、不外送。
 - 把 clio 註冊為 MCP server 是全有或全無的授權：任何註冊了它的 client 都能透過工具讀到你完整的已索引歷史。
 - 所有資料留在本機；無遙測、無雲端同步。資料庫位於 `~/Library/Application Support/clio/db.sqlite`（macOS）或 `~/.local/share/clio/db.sqlite`（Linux），權限 `0600`。
 

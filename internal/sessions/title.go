@@ -83,6 +83,10 @@ func hasReply(ctx context.Context, q Querier, uuid string) (bool, error) {
 	return rows.Next(), rows.Err()
 }
 
+// IsPrompt reports whether a user-role row reads as something the user typed:
+// not blank, a bare slash command or a row Claude Code wrote.
+func IsPrompt(content string) bool { return isPrompt(content) }
+
 func isPrompt(content string) bool {
 	s := strings.TrimSpace(content)
 	if s == "" || slashCommand.MatchString(s) {

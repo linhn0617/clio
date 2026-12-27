@@ -529,6 +529,16 @@ func MessageRole(ctx context.Context, database Querier, sessionUUID string, seq 
 	return role, err
 }
 
+// UserSeq returns the seq of the session's user message with exactly this time
+// and content, or sql.ErrNoRows.
+func UserSeq(ctx context.Context, database Querier, sessionUUID string, ts int64, content string) (int, error) {
+	var seq int
+	err := database.QueryRowContext(ctx,
+		`SELECT seq FROM messages WHERE session_uuid = ? AND +role = 'user' AND COALESCE(ts,0) = ? AND content = ? ORDER BY seq LIMIT 1`,
+		sessionUUID, ts, content).Scan(&seq)
+	return seq, err
+}
+
 // GetWindow returns a conversational window around a retrieval hit: up to `before`
 // dialogue messages preceding the hit at hitSeq, the hit itself, and up to `after`
 // following ones, ordered by seq. The window is taken in user/assistant turn space
