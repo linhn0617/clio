@@ -113,3 +113,32 @@ func TestMatcherWithTabIsAPattern(t *testing.T) {
 		[]any{matcherEntry("Read|Bash", oldCmd), matcherEntry(m, oldCmd)},
 		[]any{matcherEntry("Read|Bash", newCmd), matcherEntry(m, newCmd)})
 }
+
+// Only an absent or empty "if" is no condition. A value that is not a string is a
+// broken setting; clio plays safe and does not count its entry as covering.
+func TestHasCondition(t *testing.T) {
+	tests := []struct {
+		name, entry string
+		want        bool
+	}{
+		{"absent", `{}`, false},
+		{"empty string", `{"if":""}`, false},
+		{"condition", `{"if":"Read(*.ts)"}`, true},
+		{"blank string", `{"if":"  "}`, true},
+		{"null", `{"if":null}`, true},
+		{"number", `{"if":0}`, true},
+		{"boolean", `{"if":false}`, true},
+		{"object", `{"if":{}}`, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var fields map[string]any
+			if err := json.Unmarshal([]byte(tc.entry), &fields); err != nil {
+				t.Fatal(err)
+			}
+			if got := hasCondition(fields); got != tc.want {
+				t.Errorf("hasCondition(%s) = %v, want %v", tc.entry, got, tc.want)
+			}
+		})
+	}
+}

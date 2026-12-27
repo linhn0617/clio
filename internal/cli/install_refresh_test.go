@@ -400,3 +400,29 @@ func TestEmptyIfIsNoCondition(t *testing.T) {
 		t.Errorf("after setup: settings = %v, want %v", got, want)
 	}
 }
+
+// Re-installing from another path rewrites only the command of an entry the user
+// customised: its "if", its timeout, fields clio does not know and its matcher stay.
+func TestInstallChangesOnlyCommandOfCustomisedEntries(t *testing.T) {
+	config := func(bin string) string {
+		return hooksJSON(
+			`{"matcher":"startup","hooks":[{"type":"command","command":"`+bin+` recall","timeout":7,"x-unknown":{"a":[1,true,null]}}]}`,
+			`{"matcher":"Read","hooks":[{"type":"command","if":"Read(*.ts)","command":"`+bin+` file-history --hook","timeout":7,"x-unknown":"kept"}]}`)
+	}
+	_, settings := setupSetupHome(t)
+	useExecutable(t, newBin)
+	var want map[string]any
+	if err := json.Unmarshal([]byte(config(newBin)), &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(config(oldBin)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := mustRun(t, newInstallHookCmd())
+	if line := "Updated 2 clio hook(s) to " + newBin + ".\n"; !strings.Contains(out, line) {
+		t.Errorf("output = %q, want %q", out, line)
+	}
+	if got := readSettingsJSON(t, settings); !reflect.DeepEqual(got, want) {
+		t.Errorf("settings = %v, want %v", got, want)
+	}
+}

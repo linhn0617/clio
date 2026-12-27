@@ -81,7 +81,8 @@ does it later; if there is no `~/.claude` either, setup changes nothing and fail
 Re-running points existing hooks at the current `clio` and removes duplicates. It
 compares only matchers that are plain lists of names (`Read|Bash`) or match
 everything; an entry under a pattern you wrote, such as `^(Read|Bash)$`, stays
-unless another clio entry has the same pattern or matches everything (such as `*`),
+unless another clio entry with no `if` or other field clio does not write has the same
+pattern or matches everything (such as `*`),
 and can run in addition to the default one.
 Then **restart Claude Code**. To install the parts separately, use `clio install-mcp` and `clio install-hook`.
 
@@ -94,8 +95,8 @@ atomic 寫進 `~/.claude.json`（保留你其他的 MCP server，並留下改寫
 `~/.codex/sessions/`）略過索引，之後由 MCP server 建立；如果連 `~/.claude` 也沒有，
 setup 不做任何變更並以錯誤結束。重跑會把既有的 hook 指到目前的 `clio`，並移除重複的
 項目。只有純名稱清單（`Read|Bash`）或匹配全部的 matcher 會拿來比較；你自己寫的
-pattern（例如 `^(Read|Bash)$`）會保留，可能與預設項目重複觸發；只有另一筆 clio
-項目用相同的 pattern 或匹配全部（例如 `*`）時才移除。
+pattern（例如 `^(Read|Bash)$`）會保留，可能與預設項目重複觸發；只有另一筆不帶 `if`
+或其他 clio 不寫的欄位的 clio 項目用相同的 pattern 或匹配全部（例如 `*`）時才移除。
 然後**重開 Claude Code**。想分開安裝用 `clio install-mcp` 和 `clio install-hook`。
 
 ---
