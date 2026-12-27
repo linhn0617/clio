@@ -51,7 +51,20 @@ clio 主要缺的是語意搜尋，cass、claude-history 和 claude-mem 都有�
 
 **1. 安裝執行檔**
 
-**預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（目前為 [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0)；macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，用 `SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，後面的指令都以 `clio` 稱呼它。例如 Apple silicon 的 Mac：`sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio`。binary 未經簽章：macOS
+**預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（目前為 [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0)；macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，用 `SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，後面的指令都以 `clio` 稱呼它：
+
+```
+# macOS（Apple silicon；Intel 用 clio-darwin-amd64）
+sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio
+# Linux（ARM 用 clio-linux-arm64）
+sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-linux-amd64 /usr/local/bin/clio
+```
+
+Windows：把 `clio-windows-amd64.exe` 改名為 `clio.exe`，移到 `PATH` 中的資料夾。
+
+以前用下載的原檔名裝過 hook 的話，改名後再跑一次 `clio setup`（或 `clio install-hook`）：v0.24.0 之後的版本會把既有的 hook 指到新位置。
+
+binary 未經簽章：macOS
 首次執行可能被 Gatekeeper 擋下——到「系統設定 → 隱私權與安全性」允許，或用
 `xattr -d com.apple.quarantine <clio 路徑>` 清除隔離旗標。
 
@@ -74,9 +87,9 @@ clio setup
 2. 只有索引成功後，才把 clio 註冊進 `~/.claude.json` —— 採 atomic 寫入、保留你其他的 MCP server，並留下改寫前版本的 `.bak` 供手動復原。
 3. 在 `~/.claude/settings.json` 加入兩個 Claude Code hook（說明見下方）。只要 recall hook 的話用 `clio setup --no-file-context`（也會移除先前裝的 file-history hook）。沒有 `~/.claude` 目錄（沒裝 Claude Code）時會略過這一步；安裝後再跑一次 `clio setup`。
 
-還沒有任何對話紀錄時會略過第 1 步，之後 Claude Code 執行中由 MCP server 建立索引。沒有紀錄也沒有 `~/.claude` 時，`clio setup` 不做任何變更並以錯誤結束。
+紀錄目錄都還不存在時（沒有 `~/.claude/projects/`，也沒有其他支援工具的目錄，例如 `~/.codex/sessions/`）會略過第 1 步，之後 Claude Code 執行中由 MCP server 建立索引。如果連 `~/.claude` 也沒有，`clio setup` 不做任何變更並以錯誤結束。
 
-重跑是安全的。`clio setup --uninstall` 會移除 MCP server 和 hook，索引保留。
+重跑是安全的：會把先前安裝留下的 hook 指到目前的 `clio`，並移除重複的項目。`clio setup --uninstall` 會移除 MCP server 和 hook，索引保留。
 
 想分開安裝的話，執行 `clio install-mcp`（第 1、2 步），需要 hook 再執行 `clio install-hook`（第 3 步）。`clio setup` 在 v0.24.0 之後才加入；用該版本請執行這兩個指令。
 

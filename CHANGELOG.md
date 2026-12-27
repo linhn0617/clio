@@ -16,9 +16,10 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   command, and prints what it registered and how to remove it. It accepts
   `--no-file-context`, and `clio setup --uninstall` removes the MCP server and both
   hooks. Without a `~/.claude` directory (no Claude Code) it skips the hooks and
-  says so. With no conversation history yet it skips indexing and still registers
-  the MCP server and hooks; with neither history nor `~/.claude` it changes
-  nothing and exits with an error. The separate commands are unchanged.
+  says so. When no history directory exists yet (`~/.claude/projects/` or that of
+  another supported tool) it skips indexing and still registers the MCP server and
+  hooks; if there is no `~/.claude` either, it changes nothing and exits with an
+  error.
 - After a compaction, the `clio recall` SessionStart hook also quotes what you typed
   in that conversation, verbatim: the first request and the latest messages, at most
   3,000 characters, read from the session transcript (openspec change
@@ -83,9 +84,17 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   (`clio-<os>-<arch>`, for example `clio-darwin-arm64`), not only when it is named
   `clio`. Before, each `install-hook` added another recall and file-history entry,
   `uninstall-hook` reported that nothing was registered and `clio doctor` did not
-  see them. If you installed that way: running `install-hook` again removes the
-  duplicate file-history entries but not the duplicate recall entries; to get back
-  to one of each, run `clio uninstall-hook` and then `clio install-hook`.
+  see them. If you installed that way, run `clio install-hook` (or `clio setup`)
+  again to get back to one of each.
+- `clio install-hook` now points existing clio hooks at the binary it is run from
+  and removes duplicate recall entries as well as file-history ones. Before, after
+  moving or renaming the binary it reported "nothing to add" and left the hooks on
+  the old path, and among duplicates it could keep the one whose binary was gone.
+  Your matchers and timeouts, and other programs' hooks, are kept.
+- `clio install-hook` refuses to run, and changes nothing, when the program has a
+  file name it would not recognise in the hooks later (such as `clio-v0.25`);
+  rename it to `clio`. Hooks an earlier version wrote under such a name have to be
+  removed from `~/.claude/settings.json` by hand.
 - **Messages typed while Claude Code was working were not indexed.** Claude Code
   records them as a queued-command attachment with no user event, so `search`,
   `show` and `read_session` never saw them. They are now indexed as user messages,

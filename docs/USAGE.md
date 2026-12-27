@@ -24,12 +24,28 @@ are shared; prose is given in both languages.
 [latest release](https://github.com/linhn0617/clio/releases/latest)
 (macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against
 `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on
-your `PATH`, e.g. `sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio`.
+your `PATH`. On Windows, rename `clio-windows-amd64.exe` to `clio.exe` and move it
+into a folder on your `PATH`; on macOS and Linux, use the commands below.
 
 **預編譯（推薦）** —— 從 [latest release](https://github.com/linhn0617/clio/releases/latest)
 下載你平台的檔案（macOS/Linux `amd64`+`arm64`、Windows `amd64`），用
-`SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，例如
-`sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio`。
+`SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`。
+Windows：把 `clio-windows-amd64.exe` 改名為 `clio.exe`，移到 `PATH` 中的資料夾；
+macOS 與 Linux 用下面的指令：
+
+```bash
+# macOS (Apple silicon; Intel: clio-darwin-amd64)
+sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio
+# Linux (ARM: clio-linux-arm64)
+sudo mkdir -p /usr/local/bin && sudo install -m 755 clio-linux-amd64 /usr/local/bin/clio
+```
+
+If you installed clio's hooks earlier from the file under its downloaded name, run
+`clio setup` (or `clio install-hook`) again after renaming it: versions after v0.24.0
+point the existing hooks at the new location.
+
+以前用下載的原檔名裝過 hook 的話，改名後再跑一次 `clio setup`（或
+`clio install-hook`）：v0.24.0 之後的版本會把既有的 hook 指到新位置。
 
 **Or via `go install`** / **或用 `go install`：**
 
@@ -58,18 +74,22 @@ your other MCP servers, and leaving a `.bak` of the previous version for manual
 recovery), then adds the SessionStart and PreToolUse hooks to
 `~/.claude/settings.json` (skipped when there is no `~/.claude` directory; run
 `clio setup` again after installing Claude Code). `--no-file-context` adds only
-the recall hook (and removes a file-history hook installed earlier). With no
-conversation history yet, indexing is skipped and the MCP server does it later;
-with neither history nor `~/.claude`, setup changes nothing and fails. Then **restart Claude Code**. To install the parts
-separately, use `clio install-mcp` and `clio install-hook`.
+the recall hook (and removes a file-history hook installed earlier). Indexing is
+skipped when no history directory exists yet (neither `~/.claude/projects/` nor
+that of another supported tool, such as `~/.codex/sessions/`), and the MCP server
+does it later; if there is no `~/.claude` either, setup changes nothing and fails.
+Re-running points existing hooks at the current `clio` and removes duplicates.
+Then **restart Claude Code**. To install the parts separately, use `clio install-mcp` and `clio install-hook`.
 
 中文：從 `~/.claude/projects/` 建立完整索引（顯示進度），**只有索引成功**才把 clio
 atomic 寫進 `~/.claude.json`（保留你其他的 MCP server，並留下改寫前版本的 `.bak`
 供手動復原），接著在 `~/.claude/settings.json` 加入 SessionStart 與 PreToolUse hook
 （沒有 `~/.claude` 目錄時略過；安裝 Claude Code 後再跑一次 `clio setup`）。
-`--no-file-context` 只裝 recall hook（並移除先前裝的 file-history hook）。還沒有任何
-對話紀錄時略過索引，之後由 MCP server 建立；沒有紀錄也沒有 `~/.claude` 時，setup
-不做任何變更並以錯誤結束。
+`--no-file-context` 只裝 recall hook（並移除先前裝的 file-history hook）。紀錄目錄都
+還不存在時（沒有 `~/.claude/projects/`，也沒有其他支援工具的目錄，例如
+`~/.codex/sessions/`）略過索引，之後由 MCP server 建立；如果連 `~/.claude` 也沒有，
+setup 不做任何變更並以錯誤結束。重跑會把既有的 hook 指到目前的 `clio`，並移除重複的
+項目。
 然後**重開 Claude Code**。想分開安裝用 `clio install-mcp` 和 `clio install-hook`。
 
 ---
