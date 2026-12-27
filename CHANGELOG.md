@@ -15,8 +15,9 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 - After a compaction, the `clio recall` SessionStart hook also quotes what you typed
   in that conversation, verbatim: the first request and the latest messages, at most
   3,000 characters, read from the session transcript (openspec change
-  `recall-after-compaction`). Other session starts print what they did before. No new
-  setup is needed if the hook is installed.
+  `recall-after-compaction`). A message that contains terminal control codes is not
+  quoted; a line says how many were left out. Other session starts print what they did
+  before. No new setup is needed if the hook is installed.
 - **Google Antigravity CLI (`agy`) as an opt-in source** (`--source antigravity`,
   and the MCP `source` enum). clio reads the transcripts under
   `~/.gemini/antigravity-cli/brain/` and a temporary copy of
@@ -74,9 +75,9 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   whose fields have an unexpected type is skipped, logged and counted as an
   unparsed line (`clio doctor`).
   [Details and backfill](docs/USAGE.md#5-how-indexing-stays-current--索引如何保持最新).
-- `clio recall` redacts the closing message once more when it removes terminal control
-  sequences from it, so a token one of them split, or set off from the word before it,
-  is no longer printed.
+- `clio recall` no longer prints a closing message that contains terminal control codes,
+  real or spelled out (`\u001b[31m`), and says so instead: such codes could keep a token
+  from being redacted.
 - `ask` cuts a long matching message around the matched terms instead of keeping
   only its opening, so a hit excerpt shows why it matched, including when the
   budget shrinks it to the 80-rune floor and in the text view of `clio ask`. A cut

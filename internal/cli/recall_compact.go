@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/linhn0617/clio/internal/config"
 	"github.com/linhn0617/clio/internal/db"
@@ -32,9 +31,9 @@ const (
 	// has just run short, so it is a few times the closing excerpt (600), not a
 	// replay. The digest keeps its own room; see recallOutput.
 	compactMaxChars = 3000
-	// compactMinChars is the least room worth using: less cannot hold the header
-	// and a full first request.
-	compactMinChars   = 1000
+	// compactMinChars is the least room worth using: less cannot hold the header,
+	// a full first request and the notices.
+	compactMinChars   = 1200
 	compactFirstRunes = 700 // the first request states the task, so it gets more
 	compactLaterRunes = 300
 	compactLaterMax   = 8
@@ -73,8 +72,10 @@ type ownLine struct {
 // ownMessage is one the user did type, as clio would index it.
 type ownMessage struct {
 	at     time.Time
-	text   string
+	text   string // what to quote; empty when hidden
 	stored string // the indexed content of its first block, to find its seq
+	key    string // the indexed content of all its blocks, to spot repeats
+	hidden bool   // it contains control codes, so it must not be quoted
 }
 
 // compactSection renders the quotes within maxChars runes, or "" on any problem.
@@ -92,11 +93,12 @@ func compactSection(hook recallHook, maxChars int) string {
 	// Redacting is the costly step, so only the lines that may be shown get it:
 	// forward to the first request, then backward for the later ones.
 	var first ownMessage
+	found := false
 	start := 0
-	for ; start < len(lines) && first.text == "" && ctx.Err() == nil; start++ {
-		first, _ = readOwnMessage(lines[start])
+	for ; start < len(lines) && !found && ctx.Err() == nil; start++ {
+		first, found = readOwnMessage(lines[start])
 	}
-	if first.text == "" {
+	if !found {
 		return ""
 	}
 
@@ -123,24 +125,43 @@ func compactSection(hook recallHook, maxChars int) string {
 		return "  - " + strings.TrimSpace(at) + ": " + text + "\n"
 	}
 
+	// A first request that cannot be quoted keeps its place, so that the next
+	// message is not taken for it.
+	hidden, firstQuote := 0, "  (not shown)\n"
+	if first.hidden {
+		hidden++
+	} else {
+		firstQuote = quote(first, compactFirstRunes)
+	}
 	head := fmt.Sprintf("clio — what the user typed in this conversation (%s), quoted verbatim; "+
 		"read around any of them with the clio MCP read_session tool (uuid, around_sequence = seq)\n"+
-		"First request:\n%s", oneLine(shortID(hook.SessionID), 8), quote(first, compactFirstRunes))
-	const laterHead, omitted = "Later messages, oldest first:\n", "  (earlier ones not shown)\n"
-	room := maxChars - len([]rune(head)) - len([]rune(laterHead)) - len([]rune(omitted))
+		"First request:\n%s", oneLine(shortID(hook.SessionID), 8), firstQuote)
+	const (
+		laterHead = "Later messages, oldest first:\n"
+		omitted   = "  (earlier ones not shown)\n"
+		noneFit   = "  (later messages not shown: no room)\n"
+	)
+	hiddenNote := func(n int) string {
+		return fmt.Sprintf("  (messages not shown because they contain terminal control codes: %d)\n", n)
+	}
+	room := maxChars - len([]rune(head)) - len(laterHead) - max(len(omitted), len(noneFit)) - len(hiddenNote(len(lines)))
 
 	var later []string
-	seen := map[string]bool{first.text: true} // a queued message can be written twice
+	seen := map[string]bool{first.key: true} // a queued message can be written twice
 	more := false
 	for i := len(lines) - 1; i >= start && !more; i-- {
 		if ctx.Err() != nil {
 			return "" // a list missing its newest entries would mislead
 		}
 		m, ok := readOwnMessage(lines[i])
-		if !ok || seen[m.text] {
+		if !ok || seen[m.key] {
 			continue
 		}
-		seen[m.text] = true
+		seen[m.key] = true
+		if m.hidden {
+			hidden++
+			continue
+		}
 		q := quote(m, compactLaterRunes)
 		if n := len([]rune(q)); len(later) < compactLaterMax && n <= room {
 			later = append(later, q)
@@ -150,13 +171,19 @@ func compactSection(hook recallHook, maxChars int) string {
 		}
 	}
 	out := head
-	if len(later) > 0 {
+	switch {
+	case len(later) > 0:
 		slices.Reverse(later)
 		out += laterHead
 		if more {
 			out += omitted
 		}
 		out += strings.Join(later, "")
+	case more:
+		out += noneFit
+	}
+	if hidden > 0 {
+		out += hiddenNote(hidden)
 	}
 	if len([]rune(out)) > maxChars {
 		return ""
@@ -279,107 +306,76 @@ var writtenForUser = []string{"Caveat:", "This session is being continued", "Ano
 
 // readOwnMessage reports whether anything the user said remains of a line. The
 // texts go through the ingest parser as they were typed, so they are redacted and
-// stripped of private and harness blocks exactly as indexed text is; that form
-// finds the message in the index, and printable makes what is shown from it.
+// stripped of private and harness blocks exactly as indexed text is. A message
+// with control codes, before or after that, is hidden whole; see hasControls.
 func readOwnMessage(l ownLine) (ownMessage, bool) {
 	var m ownMessage
-	var shown []string
-	for _, stored := range parsedContent("user", l.ts, l.texts) {
-		text := printable("user", stored)
-		if !sessions.IsPrompt(text) || slices.ContainsFunc(writtenForUser, func(p string) bool { return strings.HasPrefix(text, p) }) {
+	var kept []string
+	for _, typed := range l.texts {
+		stored := parsedContent(l.ts, typed)
+		if !sessions.IsPrompt(stored) || slices.ContainsFunc(writtenForUser, func(p string) bool { return strings.HasPrefix(stored, p) }) {
 			continue
 		}
-		if len(shown) == 0 {
+		if len(kept) == 0 {
 			m.stored = stored
 		}
-		shown = append(shown, text)
+		kept = append(kept, stored)
+		m.hidden = m.hidden || hasControls(typed) || hasControls(stored)
 	}
-	m.text = strings.Join(shown, " ")
+	m.key = strings.Join(kept, " ")
+	if !m.hidden {
+		m.text = m.key
+	}
 	m.at, _ = time.Parse(time.RFC3339, l.ts)
-	return m, m.text != ""
+	return m, m.key != ""
 }
 
-// parsedContent is the content ingest would store for these text blocks.
-func parsedContent(role, ts string, texts []string) []string {
-	blocks := make([]map[string]string, len(texts))
-	for i, t := range texts {
-		blocks[i] = map[string]string{"type": "text", "text": t}
-	}
-	event, err := json.Marshal(map[string]any{"type": role, "timestamp": ts, "message": map[string]any{"content": blocks}})
+// parsedContent is the content ingest would store for a user text block, or "".
+func parsedContent(ts, text string) string {
+	event, err := json.Marshal(map[string]any{"type": "user", "timestamp": ts,
+		"message": map[string]any{"content": []map[string]string{{"type": "text", "text": text}}}})
 	if err != nil {
-		return nil
+		return ""
 	}
 	msgs, _, err := ingest.NewParser(0).ParseLine(event)
-	if err != nil {
-		return nil
+	if err != nil || len(msgs) == 0 {
+		return ""
 	}
-	out := make([]string, len(msgs))
-	for i, m := range msgs {
-		out[i] = m.Content
-	}
-	return out
+	return msgs[0].Content
 }
 
-// printable returns redacted text, as ingest stores it, without its terminal
-// sequences. Removing them can reveal a secret they hid from the redaction, so
-// the result is parsed again, which can in turn decode an escaped control out of
-// embedded JSON; hence the loop. Text that does not settle is not shown at all.
-// Text without sequences is returned as it is.
-func printable(role, text string) string {
-	for range 4 {
-		clean := stripControls(text)
-		if clean == text {
-			return text
-		}
-		text = strings.Join(parsedContent(role, "", []string{clean}), " ")
-	}
-	return ""
+// escapedControl matches a control character spelled out: \u001b, \u{1b}, \x1b,
+// \033, \e[ and the like, or ^[[31m as cat -v shows it. Tab and newline do not
+// count, nor do the one-letter escapes (\n, \t, \r, \b, \f), which are common in
+// code and regular expressions.
+var escapedControl = regexp.MustCompile(`(?i)` +
+	`\\(?:u(?:0000)?00|x)(?:0[0-8b-f]|1[0-9a-f]|7f|[89][0-9a-f])` +
+	`|\\[ux]\{0*(?:[1-8b-f]|1[0-9a-f]|7f|[89][0-9a-f])\}` +
+	`|\\0(?:0[0-7]|1[03-7]|[23][0-7])|\\33\[|\\177` +
+	`|\\e(?:[^a-z]|$)` +
+	`|\^\[\[[0-9;?]*[a-z]`)
+
+// hasControls reports whether text contains a terminal control code, as the
+// character itself or spelled out. Such text is never quoted. The redaction rules
+// look at word boundaries and contiguous tokens, which a sequence breaks, and
+// taking it out first joins up words that were apart: either way a secret can get
+// through, so there is no safe way to clean the text. A CRLF is a line ending; any
+// other carriage return counts.
+func hasControls(text string) bool {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	return termsafe.Strip(text) != text || escapedControl.MatchString(text)
 }
 
-var (
-	endsRedacted = regexp.MustCompile(`\[REDACTED:[a-z-]+\]$`)
-	tokenChars   = regexp.MustCompile(`^[A-Za-z0-9_\-+/=.]+`)
-)
+// besideRedacted matches what is left when redaction took a control code for the
+// value of a key, as in KEY=<colour>"value": the code is gone from the indexed
+// text, and the real value stands right after the marker.
+// debt: an unquoted value after a space (KEY=<colour> value) looks like prose after
+// a redacted value and is not caught; ingest would have to record the control code.
+var besideRedacted = regexp.MustCompile(`\[REDACTED:[a-z-]+\][0-9A-Za-z!@#$%^+?~]|\[REDACTED:secret\][ \t]+["']`)
 
-// stripControls removes terminal sequences from redacted text, redacting tokens
-// across each gap while it is still known where the gaps were: afterwards a token
-// glued to the word before it no longer starts at a word boundary, and the rest of
-// one whose head was already redacted no longer looks like a token.
-//
-// It works on pieces that each start at a control character, last one first, so
-// every token is tried from the gap it follows with all its later parts joined.
-// A control string (such as a window title) thus ends at the next control
-// character, never swallowing the text beyond it.
-func stripControls(text string) string {
-	if termsafe.Strip(text) == text {
-		return text
-	}
-	var done []string // finished text, last first
-	word := ""        // the text after the gap, up to its first white space
-	for end := len(text); end > 0; {
-		start := max(0, strings.LastIndexFunc(text[:end], func(r rune) bool {
-			return unicode.IsControl(r) && r != '\n' && r != '\t'
-		}))
-		piece := ingest.Redact(termsafe.Strip(text[start:end]))
-		end = start
-		if piece == "" {
-			continue
-		}
-		if endsRedacted.MatchString(piece) {
-			word = tokenChars.ReplaceAllString(word, "")
-		}
-		// Only the words that touch can form a token, so only they are redacted again.
-		last := strings.LastIndexAny(piece, " \t\n") + 1
-		word = ingest.Redact(piece[last:] + word)
-		if last > 0 {
-			first := strings.IndexAny(piece, " \t\n")
-			done = append(done, word, piece[first:last])
-			word = piece[:first]
-		}
-	}
-	done = append(done, word)
-	slices.Reverse(done)
-	return strings.Join(done, "")
+// indexedHasControls is hasControls for text known only as indexed.
+func indexedHasControls(text string) bool {
+	return hasControls(text) || besideRedacted.MatchString(text)
 }
 
 // indexedSeq finds the message in the index; false when it is not there yet.

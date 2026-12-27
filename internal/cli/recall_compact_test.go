@@ -9,9 +9,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/ingest"
+	"github.com/linhn0617/clio/internal/sessions"
 )
 
 type row = map[string]any
@@ -255,143 +257,254 @@ func TestRecallCompactRedactsSecrets(t *testing.T) {
 	wantNone(t, got, fakeGitHubToken, fakeAPIKey)
 }
 
-// splitToken hides a token from the redaction rules until the terminal
-// sequence inside it is stripped for printing.
-func splitToken(tok string) string { return tok[:12] + "\x1b[0m" + tok[12:] }
+// Made-up credentials that are only ever written split by a control code.
+const (
+	fakeSlackHead, fakeSlackTail   = "xoxb-1234567890-1234567890-", "abcdefghijklmnopqrstuvwx"
+	fakeGoogleHead, fakeGoogleTail = "AIzaabcdefghijklmnopqrst", "uvwxyz012345678"
+)
 
-func TestRecallCompactRedactsAfterStrippingControls(t *testing.T) {
-	recallHistory(t)
-	got := output(compactHook(writeTranscript(t,
-		typed(0, "deploy with "+splitToken(fakeGitHubToken)),
-		queued(1, "the key is "+splitToken(fakeAPIKey), "human"),
-	)))
-	wantAll(t, got, "deploy with [REDACTED:", "the key is [REDACTED:")
-	wantNone(t, got, fakeGitHubToken, fakeAPIKey)
-}
+// The notices printed in place of text that holds control codes.
+const (
+	hiddenOne     = "(messages not shown because they contain terminal control codes: 1)"
+	hiddenClosing = "(not shown because of terminal control codes)"
+)
 
-// The closing excerpt comes from the index, which holds what ingest could not
-// recognise while the sequence split it.
-func TestRecallClosingRedactsAfterStrippingControls(t *testing.T) {
-	xdg := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", xdg)
-	projects := t.TempDir()
-	for _, dir := range []string{filepath.Join(xdg, "clio"), filepath.Join(projects, "-p")} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	data, err := os.ReadFile(writeTranscript(t, typed(0, "go"), row{
-		"type": "assistant", "sessionId": "cur-11111", "cwd": "/p", "timestamp": "2026-12-01T10:01:00.000Z",
-		"message": row{"role": "assistant", "content": "done, token " + splitToken(fakeGitHubToken)},
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := filepath.Join(projects, "-p", "cur-11111.jsonl")
-	if err := os.WriteFile(src, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d, err := db.Open(filepath.Join(xdg, "clio", "db.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := ingest.New(d, discardLogger()).IngestFile(t.Context(), src, false); err != nil {
-		t.Fatal(err)
-	}
-	d.Close()
-	got := recallDigest(recallHook{}, "/p", "3650d", 5, 600, false)
-	wantAll(t, got, "Last session left off", "done, token [REDACTED:")
-	wantNone(t, got, fakeGitHubToken)
-}
-
-// controlCases pair text that mixes a secret with control sequences with what
-// must and must not be printed of it. Each is one that some fixed order of
-// stripping and redacting gets wrong.
+// controlCases are texts whose control codes keep a secret from the redaction
+// rules, before or after a terminal would have removed them. All are left out.
 var controlCases = map[string]struct {
-	text         string
-	want, unwant []string
+	text   string
+	unwant []string
 }{
-	"private block closed inside an unterminated OSC": {
-		"start <private>HIDDEN \x1b]0;title </private> end",
-		[]string{"start"}, []string{"HIDDEN"},
+	"JSON whose escaped colour touches a token": {
+		`start {"log":"\u001b[31mghp_abcdefghijklmnopqrstuvwxyz0123456789\u001b[0m"}`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
 	},
-	"control character glued to a token": {
-		"start foo\r" + fakeGitHubToken,
-		[]string{"start foo", "[REDACTED:github-token]"}, []string{fakeGitHubToken},
+	"charset sequence before a token": {
+		"start \x1b(Bghp_abcdefghijklmnopqrstuvwxyz0123456789 end",
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
 	},
-	"private key ended inside an unterminated OSC": {
-		"start -----BEGIN PRIVATE KEY-----\nFAKEKEYBODY\n\x1b]0;title\n-----END PRIVATE KEY-----",
-		[]string{"start", "[REDACTED:private-key]"}, []string{"FAKEKEYBODY"},
+	"token split after a dash": {
+		"start " + fakeSlackHead + "\x1b[0m" + fakeSlackTail + " end",
+		[]string{"xoxb-1234567890", "abcdefghijklmnopqrstuvwx"},
 	},
-	"escaped control inside JSON": {
-		`start {"note":"` + fakeGitHubToken[:12] + `\u007f` + fakeGitHubToken[12:] + `"}`,
-		[]string{"start", "[REDACTED:github-token]"}, []string{fakeGitHubToken},
+	"private opener split, closer inside an OSC": {
+		"start <pri\x1b[0mvate>HIDDEN \x1b]0;t </private> end", []string{"HIDDEN"},
 	},
-	"JSON that only parses once stripped": {
-		"start {\"a\":\"\x1b[0m\",\"note\":\"" + fakeGitHubToken[:12] + `\u007f` + fakeGitHubToken[12:] + `"}`,
-		[]string{"start", "[REDACTED:github-token]"}, []string{fakeGitHubToken},
+	"private closer split by an OSC": {
+		"start <private>HIDDEN</private\x1b]0;t> end", []string{"HIDDEN"},
 	},
-	"split past the length that already reads as a token": {
-		"start " + fakeGitHubToken[:30] + "\x1b[0m" + fakeGitHubToken[30:] + " end",
-		[]string{"start", "[REDACTED:github-token]", "end"}, []string{fakeGitHubToken[30:]},
+	"private closer inside an OSC": {
+		"start <private>HIDDEN \x1b]0;title </private\x1b[0m> end", []string{"HIDDEN"},
 	},
-	"coloured token glued to a word": {
-		"start foo\x1b[31m" + fakeGitHubToken + "\x1b[0m end",
-		[]string{"start foo", "[REDACTED:github-token]", "end"}, []string{fakeGitHubToken},
+	"private key with a split BEGIN line": {
+		"start -----BEGIN PRI\x1b[0mVATE KEY-----\nFAKEKEYBODY\n-----END PRIVATE KEY----- end",
+		[]string{"FAKEKEYBODY"},
+	},
+	"private key with a split END line": {
+		"start -----BEGIN PRIVATE KEY-----\nFAKEKEYBODY\n-----END PRI\x1b[0mVATE KEY----- end",
+		[]string{"FAKEKEYBODY"},
+	},
+	"private key whose END line an OSC swallows": {
+		"start -----BEGIN PRI\x1b[0mVATE KEY-----\nFAKEKEYBODY\n\x1b]0;title\n-----END PRIVATE KEY-----",
+		[]string{"FAKEKEYBODY"},
+	},
+	"token split and glued to a word": {
+		"start " + fakeGoogleHead + "\x1b[1m" + fakeGoogleTail + "\x1b[0mword",
+		[]string{"AIzaabcdefghij", "uvwxyz012345678"},
+	},
+	"colour between a key and its quoted value": {
+		"start DB_PASSWORD=\x1b[1;32m\"hunter2secret\"", []string{"hunter2", "secret\""},
+	},
+	"escaped colour between a key and its quoted value": {
+		`start DB_PASSWORD=\x1b[1;32m"hunter2secret"`, []string{"hunter2", "secret\""},
+	},
+	"colour and a space between a key and its quoted value": {
+		"start DB_PASSWORD=\x1b[1;32m \"hunter2secret\"", []string{"hunter2", "secret\""},
+	},
+	"incomplete CSI before a token": {
+		"start \x1b[31ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"token split by a reset": {
+		"start ghp_abcdefgh\x1b[0mijklmnopqrstuvwxyz0123456789 end",
+		[]string{"ghp_abcdefgh", "ijklmnopqrstuvwxyz0123456789"},
+	},
+	"token split past the length that already reads as one": {
+		"start ghp_abcdefghijklmnopqrstuvwxyz\x1b[0m0123456789 end",
+		[]string{"ghp_abcdefgh", "0123456789"},
 	},
 	"split token glued to a word": {
-		"start foo\x1b[31m" + splitToken(fakeGitHubToken) + " end",
-		[]string{"start foo", "[REDACTED:github-token]", "end"}, []string{fakeGitHubToken},
+		"start foo\x1b[31mghp_abcdefgh\x1b[0mijklmnopqrstuvwxyz0123456789 end",
+		[]string{"ghp_abcdefgh", "ijklmnopqrstuvwxyz0123456789"},
 	},
-	"private tag split by a sequence": {
-		"start <pri\x1b[0mvate>HIDDEN</private> end",
-		[]string{"start", "end"}, []string{"HIDDEN"},
+	"carriage return before a token": {
+		"start foo\rghp_abcdefghijklmnopqrstuvwxyz0123456789",
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"escaped DEL inside JSON": {
+		`start {"note":"ghp_abcdefgh\u007fijklmnopqrstuvwxyz0123456789"}`,
+		[]string{"ghp_abcdefgh", "ijklmnopqrstuvwxyz0123456789"},
+	},
+	"JSON that a raw sequence keeps from parsing": {
+		"start {\"a\":\"\x1b[0m\",\"note\":\"" + `ghp_abcdefgh\u007fijklmnopqrstuvwxyz0123456789"}`,
+		[]string{"ghp_abcdefgh", "ijklmnopqrstuvwxyz0123456789"},
+	},
+	"C1 introducer": {
+		"start \u009b31mghp_abcdefghijklmnopqrstuvwxyz0123456789",
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"hex escape": {
+		`start \X1B[31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"octal escape": {
+		`start \033[31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"short escape": {
+		`start \e[31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"escaped C1": {
+		`start \u009B31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"braced escape": {
+		`start \u{1b}[31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"caret notation": {
+		`start ^[[31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
 	},
 	"no secret": {
-		"start \x1b[1;31mred\x1b[0m\r\nnext\x07 line",
-		[]string{"start red next line"}, []string{"\x1b", "[0m", "REDACTED"},
+		"start \x1b[1;31mred\x1b[0m\r\nnext\x07 line", []string{"red", "next"},
 	},
 }
 
-func TestRecallCompactRedactsAroundControls(t *testing.T) {
+func wantNoControls(t *testing.T, got string) {
+	t.Helper()
+	for _, r := range got {
+		if unicode.IsControl(r) && r != '\n' {
+			t.Errorf("control character %U in the output\n---\n%q", r, got)
+			return
+		}
+	}
+}
+
+func TestRecallCompactLeavesOutControlCodes(t *testing.T) {
 	for name, c := range controlCases {
 		t.Run(name, func(t *testing.T) {
 			recallHistory(t)
-			got := output(compactHook(writeTranscript(t, typed(0, c.text), queued(1, "later "+c.text, "human"))))
-			wantAll(t, got, "later start")
-			wantAll(t, got, c.want...)
+			got := output(compactHook(writeTranscript(t, typed(0, "the task"), queued(1, c.text, "human"), typed(2, "the latest"))))
+			wantAll(t, got, "the task", "the latest", hiddenOne, "prev closing")
 			wantNone(t, got, c.unwant...)
+			wantNone(t, got, "start")
+			wantNoControls(t, got)
 		})
 	}
 }
 
 // The closing excerpt goes through ingest first, as in real use.
-func TestRecallClosingRedactsAroundControls(t *testing.T) {
+func TestRecallClosingLeavesOutControlCodes(t *testing.T) {
 	for name, c := range controlCases {
 		t.Run(name, func(t *testing.T) {
-			indexTranscript(t, typed(0, "go"), row{
-				"type": "assistant", "sessionId": "cur-11111", "cwd": "/p", "timestamp": "2026-12-01T10:01:00.000Z",
-				"message": row{"role": "assistant", "content": c.text},
-			})
-			got := recallDigest(recallHook{}, "/p", "3650d", 5, 600, false)
-			wantAll(t, got, "Last session left off")
-			wantAll(t, got, c.want...)
+			got := closingDigest(t, c.text)
+			wantAll(t, got, "Last session left off", hiddenClosing, "Recent sessions")
 			wantNone(t, got, c.unwant...)
+			wantNone(t, got, "start")
+			wantNoControls(t, got)
 		})
 	}
 }
 
-// The index holds the text as typed, sequences included, so that is what finds
-// the seq, while the quote shows the text without them.
-func TestRecallCompactFindsSeqOfMessageWithControls(t *testing.T) {
-	path := indexTranscript(t,
-		typed(0, "build the \x1b[1mimporter\x1b[0m"),
-		row{"type": "assistant", "sessionId": "cur-11111", "cwd": "/p", "message": row{"role": "assistant", "content": "ok"}},
-		typed(1, "never \x1b[31mpush\x1b[0m to main"),
-	)
-	got := output(compactHook(path))
-	wantAll(t, got, "seq 0: build the importer\n", "seq 2: never push to main\n")
-	wantNone(t, got, "\x1b", "[31m")
+// closingDigest is the digest of a project whose one session ended with text.
+func closingDigest(t *testing.T, text string) string {
+	t.Helper()
+	indexTranscript(t, typed(0, "go"), row{
+		"type": "assistant", "sessionId": "cur-11111", "cwd": "/p", "timestamp": "2026-12-01T10:01:00.000Z",
+		"message": row{"role": "assistant", "content": text},
+	})
+	return recallDigest(recallHook{}, "/p", "3650d", 5, 600, false)
+}
+
+// Text without control codes is quoted as written, white space aside, however
+// close it comes to looking like an escape.
+func TestRecallQuotesTextWithoutControlCodes(t *testing.T) {
+	cases := map[string]struct{ text, want string }{
+		"CJK and emoji":     {"把匯入器做完 🙂 不要動 schema", "把匯入器做完 🙂 不要動 schema"},
+		"newline and tab":   {"one\n\ttwo\r\nthree", "one two three"},
+		"code":              {"run `go test ./...` then `x := a[0]`", "run `go test ./...` then `x := a[0]`"},
+		"JSON":              {`use {"a":"line\nnext\ttab \"q\"","n":[1,2]} as is`, `use {"a":"line\nnext\ttab \"q\"","n":[1,2]} as is`},
+		"escapes and paths": {`printf '\n\t\x41\u00e9\u0009\u{1F600}' > C:\example\2024`, `printf '\n\t\x41\u00e9\u0009\u{1F600}' > C:\example\2024`},
+		"regexp":            {`match ^[a-z]+\d$ and ^[[:alpha:]] twice`, `match ^[a-z]+\d$ and ^[[:alpha:]] twice`},
+		"token":             {"deploy with ghp_abcdefghijklmnopqrstuvwxyz0123456789, then stop", "deploy with [REDACTED:github-token], then stop"},
+		"password":          {`set DB_PASSWORD="hunter2secret", then stop`, `set DB_PASSWORD=[REDACTED:secret], then stop`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			closing := closingDigest(t, c.text)
+			wantAll(t, closing, "):\n  "+c.want+"\n")
+			recallHistory(t)
+			got := output(compactHook(writeTranscript(t, typed(0, c.text), typed(1, "later "+c.text))))
+			wantAll(t, got, ": "+c.want+"\n", ": later "+c.want+"\n")
+			for _, out := range []string{closing, got} {
+				wantNone(t, out, "control codes", "ghp_", "hunter2")
+			}
+		})
+	}
+}
+
+// Leaving out the first request must not promote the second one to its place.
+func TestRecallCompactFirstRequestLeftOut(t *testing.T) {
+	recallHistory(t)
+	coloured := typed(0, "the \x1b[1mtask\x1b[0m")
+	got := output(compactHook(writeTranscript(t, coloured, typed(1, "second"), typed(2, "\x1b[1mthird"), typed(2, "\x1b[1mthird"))))
+	wantAll(t, got, "First request:\n  (not shown)\nLater messages, oldest first:\n",
+		"(messages not shown because they contain terminal control codes: 2)")
+	if strings.Index(got, ": second") < strings.Index(got, "Later messages") {
+		t.Errorf("the second message must not read as the first request\n%s", got)
+	}
+	got = output(compactHook(writeTranscript(t, coloured)))
+	wantAll(t, got, "First request:\n  (not shown)\n", hiddenOne, "prev closing")
+	wantNone(t, got, "Later messages", "task")
+}
+
+// Command output the user did not type is not counted, whatever it holds.
+func TestRecallCompactDoesNotCountUntypedControlCodes(t *testing.T) {
+	recallHistory(t)
+	got := output(compactHook(writeTranscript(t, typed(0, "the task"),
+		typed(1, "<local-command-stdout>\x1b[1mNOISE\x1b[0m</local-command-stdout>"))))
+	wantAll(t, got, "the task")
+	wantNone(t, got, "NOISE", "control codes")
+}
+
+// With the least room the section may have, the first request takes it all: the
+// section must still say that there was more.
+func TestRecallCompactSaysWhenLaterMessagesDoNotFit(t *testing.T) {
+	recallHistory(t)
+	path := writeTranscript(t, typed(0, strings.Repeat("f", 900)),
+		typed(1, "\x1b[1mcoloured"), typed(2, strings.Repeat("x", 900)))
+	got := compactSection(compactHook(path), compactMinChars)
+	wantAll(t, got, strings.Repeat("f", 700)+" … [truncated]", "(later messages not shown: no room)")
+	wantNone(t, got, "xxx", "Later messages, oldest first")
+	if n := len([]rune(got)); n > compactMinChars {
+		t.Errorf("section is %d runes, room %d", n, compactMinChars)
+	}
+}
+
+func BenchmarkRecallControlCodes(b *testing.B) {
+	text := strings.Repeat("ab\x07", 64<<10/3)
+	b.Run("closing", func(b *testing.B) {
+		for b.Loop() {
+			applyTailBound(&sessions.Recall{LastAssistant: &sessions.TailExcerpt{Text: text}}, 600)
+		}
+	})
+	b.Run("compact", func(b *testing.B) {
+		for b.Loop() {
+			_, _ = readOwnMessage(ownLine{texts: []string{text}})
+		}
+	})
 }
 
 // indexTranscript writes rows as a session of /p, ingests it into a temp index

@@ -9,15 +9,24 @@ up to 8 of the latest, oldest first. Prompts queued by the user while Claude was
 SHALL count. It SHALL NOT quote slash commands, bash-mode input, command output,
 interrupt markers, tool results, meta or injected text, subagent transcripts or messages
 relayed from agents, task notifications, or compaction summaries. Each message SHALL pass
-through the ingest parser's redaction and stripping as it was typed; if the result holds
-terminal control sequences, they SHALL be removed and the text redacted again, and the
-quote SHALL hold neither a sequence nor a secret that removing one joined up or glued to
-the word before it. The `seq` lookup SHALL use the text as indexed, sequences included.
+through the ingest parser's redaction and stripping once, as it was typed, and nothing
+SHALL be removed from the result.
+
+A message that contains a terminal control code, as typed or after the ingest parser,
+SHALL NOT be quoted at all. A control code is a C0 character other than newline and tab
+(a carriage return counts unless a newline follows it), DEL, a C1 character, or one of
+these spelled out, in any letter case: `\u001b`, `\u{1b}`, `\x1b`, `\033`, `\e[` and the
+same forms of the other control characters, or `^[[31m`. The one-letter escapes `\n`,
+`\t`, `\r`, `\b` and `\f` SHALL NOT count. The section SHALL say how many of the messages
+it went through were left out for this reason; when the first request is one of them, its
+place SHALL read `(not shown)` and the next message SHALL NOT be labelled as the first
+request.
+
 A first quote longer than 700
 characters, or a later one longer than 300, SHALL be cut and marked `… [truncated]`.
 The section SHALL be at most 3,000 characters, SHALL fit the room the digest leaves
 under 9,500 without shrinking the digest, and SHALL say when earlier messages are left
-out. It SHALL name the session's id prefix, and give each indexed message its `seq`.
+out, or when no later message fits. It SHALL name the session's id prefix, and give each indexed message its `seq`.
 When the transcript cannot be read within 3 seconds or holds no such message, the
 section SHALL be left out and the output SHALL be the digest alone. For any other
 `source` the output SHALL be the digest alone.
@@ -50,8 +59,19 @@ section SHALL be left out and the output SHALL be the digest alone. For any othe
 - **WHEN** a message holds a token split by a control sequence, a token right after a
   control character, or a private block whose closing tag follows an unterminated
   control sequence
-- **THEN** the quote SHALL show neither the token nor the private text, nor any control
-  sequence
+- **THEN** no part of the message SHALL be quoted, and the section SHALL say that one
+  message was not shown
+
+#### Scenario: Control codes spelled out
+
+- **WHEN** a message holds JSON with `\u001b[31m` right before a token
+- **THEN** no part of the message SHALL be quoted
+
+#### Scenario: First request left out
+
+- **WHEN** the first message contains a control code and the second does not
+- **THEN** "First request" SHALL read `(not shown)` and the second message SHALL be
+  listed under the later messages
 
 #### Scenario: Missing transcript
 
@@ -79,8 +99,10 @@ fallback lists the same rows; a promoted orphan subagent counts). The header SHA
 timestamp (the session's end time when the message row is undated) and the
 session's id prefix. Assistant turns that are tool-use only or blank SHALL be
 skipped when locating it, and the section SHALL be omitted when no such message
-exists. Terminal control sequences SHALL be removed from the excerpt, and an excerpt
-that held any SHALL be redacted again as the compaction quotes are. A project idle longer than the activity window therefore still opens
+exists. When the indexed text of that message contains a terminal control code, as
+defined for the compaction quotes, or shows that redaction took one for a value (a
+`[REDACTED:…]` marker with text joined to it, or a `[REDACTED:secret]` marker followed by
+a quoted string), the excerpt SHALL be replaced by a one-line notice. A project idle longer than the activity window therefore still opens
 with where it left off, even when the other sections are empty. The digest SHALL then include the project's most recent sessions
 (title, date, turn count), the files it recently touched — limited to paths under
 the project root (same `/` boundary), the per-section limit applying after that
@@ -125,6 +147,12 @@ session startup.
 - **WHEN** the most recent session's final assistant turn carries only a tool
   call and its preceding assistant turn carries text
 - **THEN** the excerpt SHALL come from the preceding text turn
+
+#### Scenario: Control codes in the closing message
+
+- **WHEN** the message the excerpt would come from contains a terminal control code
+- **THEN** the section SHALL keep its header and print
+  `(not shown because of terminal control codes)` instead of any of the text
 
 #### Scenario: No assistant text
 

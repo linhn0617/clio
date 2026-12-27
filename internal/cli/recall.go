@@ -85,7 +85,8 @@ func recallDigest(hook recallHook, project, since string, limit, tailRunes int, 
 }
 
 // applyTailBound collapses the closing-message excerpt to one line and cuts it
-// at runes runes (with an ellipsis); 0 drops the section entirely.
+// at runes runes (with an ellipsis); 0 drops the section entirely. A message with
+// terminal control codes is replaced by a notice; see hasControls.
 func applyTailBound(r *sessions.Recall, runes int) {
 	if r.LastAssistant == nil {
 		return
@@ -94,9 +95,13 @@ func applyTailBound(r *sessions.Recall, runes int) {
 		r.LastAssistant = nil
 		return
 	}
-	text := strings.Join(strings.Fields(printable("assistant", r.LastAssistant.Text)), " ")
+	text := strings.Join(strings.Fields(r.LastAssistant.Text), " ")
 	if text == "" {
 		r.LastAssistant = nil // nothing to show: keep the no-history silence intact
+		return
+	}
+	if indexedHasControls(r.LastAssistant.Text) {
+		r.LastAssistant.Text = "(not shown because of terminal control codes)"
 		return
 	}
 	if rs := []rune(text); len(rs) > runes {

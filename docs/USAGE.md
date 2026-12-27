@@ -440,9 +440,9 @@ clio doctor           # diagnose paths, DB integrity, ingest health / 健康檢�
 clio mcp              # run the stdio MCP server (Claude Code launches this) / 跑 MCP server（通常由 Claude Code 啟動）
 ```
 
-When the hook runs after a compaction (`source: compact`), `recall` first quotes what you typed in that conversation, verbatim: your first request and your latest messages, at most 3,000 characters, each long one cut and marked. It reads them from the session transcript, so it works even when the index lags; indexed messages carry the `seq` that MCP `read_session` takes. Slash commands, tool results, agent messages and compaction summaries are left out.
+When the hook runs after a compaction (`source: compact`), `recall` first quotes what you typed in that conversation, verbatim: your first request and your latest messages, at most 3,000 characters, each long one cut and marked. It reads them from the session transcript, so it works even when the index lags; indexed messages carry the `seq` that MCP `read_session` takes. Slash commands, tool results, agent messages and compaction summaries are left out. A message that contains terminal control codes (or their spelled-out form, such as `\u001b[31m`) is not quoted, because they can keep a secret from being redacted; a line says how many were left out. The previous session's closing message follows the same rule on every start.
 
-壓縮後觸發時（`source: compact`），`recall` 會先逐字引用你在這個對話裡打的訊息：第一則請求與最近幾則，最多 3,000 字，過長的會截斷並標明。內容讀自 session 逐字稿，索引落後也能用；已索引的訊息附 `seq`，可直接給 MCP `read_session`。slash command、工具結果、agent 訊息與壓縮摘要不引用。
+壓縮後觸發時（`source: compact`），`recall` 會先逐字引用你在這個對話裡打的訊息：第一則請求與最近幾則，最多 3,000 字，過長的會截斷並標明。內容讀自 session 逐字稿，索引落後也能用；已索引的訊息附 `seq`，可直接給 MCP `read_session`。slash command、工具結果、agent 訊息與壓縮摘要不引用。含終端機控制碼（或其字面寫法，例如 `\u001b[31m`）的訊息也不引用，因為控制碼可能讓機密躲過遮蔽；會有一行說明略過幾則。每次開場的上一個 session 收尾訊息適用同一條規則。
 
 In hook mode `file-history` answers each file once per conversation (each subagent counts separately); the markers live in `hook-seen/` beside the database and expire after 7 days.
 

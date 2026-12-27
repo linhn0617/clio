@@ -12,7 +12,10 @@ instructions and prohibitions the user added since.
   the first one and the latest ones, at most 3,000 characters.
 - They are read from the payload's `transcript_path`, not the index, which can lag and
   does not hold prompts typed while Claude was working. Each goes through the ingest
-  parser, so redaction, `<private>` and harness stripping match the index. An indexed
+  parser, so redaction, `<private>` and harness stripping match the index. A message
+  with terminal control codes, real or spelled out, is left out whole and counted in a
+  notice: such codes defeat the redaction rules, and removing them can expose a secret.
+  The digest's closing excerpt follows the same rule. An indexed
   message carries its `seq` for the MCP `read_session` tool.
 - No LLM, no summary, no schema change, no ingest; other sources print what they did.
 
@@ -20,4 +23,4 @@ instructions and prohibitions the user added since.
 
 - New: `internal/cli/recall_compact.go`.
 - Changed: `internal/cli/recall.go`, `internal/sessions/{sessions,title}.go`,
-  `docs/USAGE.md`, `CHANGELOG.md`.
+  `docs/USAGE.md`, `README.md`, `README_zh-TW.md`, `CHANGELOG.md`.
