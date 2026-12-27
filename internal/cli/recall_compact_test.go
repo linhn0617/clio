@@ -263,10 +263,10 @@ const (
 	fakeGoogleHead, fakeGoogleTail = "AIzaabcdefghijklmnopqrst", "uvwxyz012345678"
 )
 
-// The notices printed in place of text that holds control codes.
+// The notices printed in place of text that is not safe to quote.
 const (
-	hiddenOne     = "(messages not shown because they contain terminal control codes: 1)"
-	hiddenClosing = "(not shown because of terminal control codes)"
+	hiddenOne     = "(messages not shown because they contain terminal control codes or exceed 1 MB: 1)"
+	hiddenClosing = "(not shown: may contain a secret)"
 )
 
 // controlCases are texts whose control codes keep a secret from the redaction
@@ -377,6 +377,62 @@ var controlCases = map[string]struct {
 		`start ^[[31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
 		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
 	},
+	"braced zero, \\u": {
+		`start ghp_abcdefgh\u{0}ijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefgh", "ijklmnopqrstuvwxyz0123456789"},
+	},
+	"braced zeros, \\x": {
+		`start ghp_abcdefgh\x{00}ijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefgh", "ijklmnopqrstuvwxyz0123456789"},
+	},
+	"octal C1": {
+		`start \23331mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"octal C1 that a year could start with": {
+		`start \205ghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"short octal escape, charset": {
+		`start \33(Bghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"short octal escape, title": {
+		`start \33]0;t\7ghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"short octal escape at the end": {
+		`start ghp_abcdefghijklmnopqrstuvwxyz0123456789 \33`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"caret notation with colons": {
+		`start ^[[38:5:196mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"caret notation, charset": {
+		`start ^[(Bghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"short octal escape, colour": {
+		`start \33[31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"octal DEL": {
+		`start ghp_abcdefgh\177ijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefgh", "ijklmnopqrstuvwxyz0123456789"},
+	},
+	"long unicode escape": {
+		`start \U0000001b[31mghp_abcdefghijklmnopqrstuvwxyz0123456789`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"short escape at the end": {
+		`start ghp_abcdefghijklmnopqrstuvwxyz0123456789 \e`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
+	"escape that only decoding JSON reveals": {
+		`start {"a":"\u005cu001b[31mghp_abcdefghijklmnopqrstuvwxyz0123456789"}`,
+		[]string{"ghp_abcdefghijkl", "mnopqrstuvwxyz0123456789"},
+	},
 	"no secret": {
 		"start \x1b[1;31mred\x1b[0m\r\nnext\x07 line", []string{"red", "next"},
 	},
@@ -438,6 +494,9 @@ func TestRecallQuotesTextWithoutControlCodes(t *testing.T) {
 		"JSON":              {`use {"a":"line\nnext\ttab \"q\"","n":[1,2]} as is`, `use {"a":"line\nnext\ttab \"q\"","n":[1,2]} as is`},
 		"escapes and paths": {`printf '\n\t\x41\u00e9\u0009\u{1F600}' > C:\example\2024`, `printf '\n\t\x41\u00e9\u0009\u{1F600}' > C:\example\2024`},
 		"regexp":            {`match ^[a-z]+\d$ and ^[[:alpha:]] twice`, `match ^[a-z]+\d$ and ^[[:alpha:]] twice`},
+		"regexp classes":    {`^[[:alpha:]_] or ^[(0-9)+] or ^[(A-Z] or ^[[:^digit:]]`, `^[[:alpha:]_] or ^[(0-9)+] or ^[(A-Z] or ^[[:^digit:]]`},
+		"Windows paths":     {`D:\apps C:\vendor \examples \2024 \2031-01 \20240131 \0a1b2c`, `D:\apps C:\vendor \examples \2024 \2031-01 \20240131 \0a1b2c`},
+		"question":          {"Is it ghp_abcdefghijklmnopqrstuvwxyz0123456789? Yes, ghp_abcdefghijklmnopqrstuvwxyz0123456789!", "Is it [REDACTED:github-token]? Yes, [REDACTED:github-token]!"},
 		"token":             {"deploy with ghp_abcdefghijklmnopqrstuvwxyz0123456789, then stop", "deploy with [REDACTED:github-token], then stop"},
 		"password":          {`set DB_PASSWORD="hunter2secret", then stop`, `set DB_PASSWORD=[REDACTED:secret], then stop`},
 	}
@@ -449,7 +508,7 @@ func TestRecallQuotesTextWithoutControlCodes(t *testing.T) {
 			got := output(compactHook(writeTranscript(t, typed(0, c.text), typed(1, "later "+c.text))))
 			wantAll(t, got, ": "+c.want+"\n", ": later "+c.want+"\n")
 			for _, out := range []string{closing, got} {
-				wantNone(t, out, "control codes", "ghp_", "hunter2")
+				wantNone(t, out, "control codes", "not shown", "ghp_", "hunter2")
 			}
 		})
 	}
@@ -461,7 +520,7 @@ func TestRecallCompactFirstRequestLeftOut(t *testing.T) {
 	coloured := typed(0, "the \x1b[1mtask\x1b[0m")
 	got := output(compactHook(writeTranscript(t, coloured, typed(1, "second"), typed(2, "\x1b[1mthird"), typed(2, "\x1b[1mthird"))))
 	wantAll(t, got, "First request:\n  (not shown)\nLater messages, oldest first:\n",
-		"(messages not shown because they contain terminal control codes: 2)")
+		"(messages not shown because they contain terminal control codes or exceed 1 MB: 2)")
 	if strings.Index(got, ": second") < strings.Index(got, "Later messages") {
 		t.Errorf("the second message must not read as the first request\n%s", got)
 	}
@@ -477,6 +536,24 @@ func TestRecallCompactDoesNotCountUntypedControlCodes(t *testing.T) {
 		typed(1, "<local-command-stdout>\x1b[1mNOISE\x1b[0m</local-command-stdout>"))))
 	wantAll(t, got, "the task")
 	wantNone(t, got, "NOISE", "control codes")
+}
+
+// A message too large to redact in time is left out and counted, first or not. One
+// at the limit still goes through, and large text the user did not type is ignored.
+func TestRecallCompactLeavesOutHugeMessages(t *testing.T) {
+	recallHistory(t)
+	sized := func(prefix string, n int) string { return prefix + strings.Repeat("x ", n)[:n-len(prefix)] }
+	got := output(compactHook(writeTranscript(t, typed(0, "the task"),
+		typed(1, sized("ATLIMIT ", compactMaxText)),
+		typed(2, []row{{"type": "text", "text": "SMALLPART"}, {"type": "text", "text": sized("HUGE ", compactMaxText)}}),
+		typed(3, sized("<local-command-stdout>", compactMaxText+1)),
+		typed(4, "the latest"))))
+	wantAll(t, got, "the task", "ATLIMIT x x", "the latest", hiddenOne, "prev closing")
+	wantNone(t, got, "SMALLPART", "HUGE", "local-command")
+
+	got = output(compactHook(writeTranscript(t, typed(0, sized("HUGE ", compactMaxText+1)), typed(1, "second"))))
+	wantAll(t, got, "First request:\n  (not shown)\nLater messages, oldest first:\n", ": second", hiddenOne)
+	wantNone(t, got, "HUGE")
 }
 
 // With the least room the section may have, the first request takes it all: the

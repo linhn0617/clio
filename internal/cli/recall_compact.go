@@ -42,6 +42,9 @@ const (
 	// compactMaxLine skips a transcript line too large to be worth decoding
 	// (a typed message with pasted images still fits).
 	compactMaxLine = 16 << 20
+	// compactMaxText hides a message whose text is larger, in bytes: redacting it
+	// could outlast the hook, and then nothing at all would be printed.
+	compactMaxText = 1 << 20
 	truncatedMark  = " … [truncated]"
 )
 
@@ -75,7 +78,7 @@ type ownMessage struct {
 	text   string // what to quote; empty when hidden
 	stored string // the indexed content of its first block, to find its seq
 	key    string // the indexed content of all its blocks, to spot repeats
-	hidden bool   // it contains control codes, so it must not be quoted
+	hidden bool   // it has control codes or is over compactMaxText: not to be quoted
 }
 
 // compactSection renders the quotes within maxChars runes, or "" on any problem.
@@ -142,7 +145,7 @@ func compactSection(hook recallHook, maxChars int) string {
 		noneFit   = "  (later messages not shown: no room)\n"
 	)
 	hiddenNote := func(n int) string {
-		return fmt.Sprintf("  (messages not shown because they contain terminal control codes: %d)\n", n)
+		return fmt.Sprintf("  (messages not shown because they contain terminal control codes or exceed 1 MB: %d)\n", n)
 	}
 	room := maxChars - len([]rune(head)) - len(laterHead) - max(len(omitted), len(noneFit)) - len(hiddenNote(len(lines)))
 
@@ -307,12 +310,21 @@ var writtenForUser = []string{"Caveat:", "This session is being continued", "Ano
 // readOwnMessage reports whether anything the user said remains of a line. The
 // texts go through the ingest parser as they were typed, so they are redacted and
 // stripped of private and harness blocks exactly as indexed text is. A message
-// with control codes, before or after that, is hidden whole; see hasControls.
+// with control codes, before or after that, is hidden whole; see hasControls. So
+// is one over compactMaxText, which skips the parser: its raw text says whose it is.
 func readOwnMessage(l ownLine) (ownMessage, bool) {
 	var m ownMessage
 	var kept []string
+	size := 0
 	for _, typed := range l.texts {
-		stored := parsedContent(l.ts, typed)
+		size += len(typed)
+	}
+	m.hidden = size > compactMaxText
+	for _, typed := range l.texts {
+		stored := typed
+		if size <= compactMaxText {
+			stored = parsedContent(l.ts, typed)
+		}
 		if !sessions.IsPrompt(stored) || slices.ContainsFunc(writtenForUser, func(p string) bool { return strings.HasPrefix(stored, p) }) {
 			continue
 		}
@@ -345,15 +357,20 @@ func parsedContent(ts, text string) string {
 }
 
 // escapedControl matches a control character spelled out: \u001b, \u{1b}, \x1b,
-// \033, \e[ and the like, or ^[[31m as cat -v shows it. Tab and newline do not
-// count, nor do the one-letter escapes (\n, \t, \r, \b, \f), which are common in
-// code and regular expressions.
+// \033, \33, \233, \e[ and the like, or ^[[31m and ^[(B as cat -v shows them. Tab
+// and newline do not count, nor do the one-letter escapes (\n, \t, \r, \b, \f),
+// which are common in code and regular expressions. The list is not complete, on
+// purpose: \a, \v, \e before a letter, \0 before a letter or digit other than the
+// octal forms, and ^G also start ordinary paths, names and patterns (D:\apps,
+// \examples, ^Go). \200 to \207 before another digit read as a year (\2024).
 var escapedControl = regexp.MustCompile(`(?i)` +
 	`\\(?:u(?:0000)?00|x)(?:0[0-8b-f]|1[0-9a-f]|7f|[89][0-9a-f])` +
-	`|\\[ux]\{0*(?:[1-8b-f]|1[0-9a-f]|7f|[89][0-9a-f])\}` +
-	`|\\0(?:0[0-7]|1[03-7]|[23][0-7])|\\33\[|\\177` +
+	`|\\[ux]\{(?:0+|0*(?:[1-8b-f]|1[0-9a-f]|7f|[89][0-9a-f]))\}` +
+	`|\\0(?:0[0-7]|1[03-7]|[23][0-7])|\\33(?:[^0-7]|$)|\\177` +
+	`|\\2(?:0[0-7](?:[^0-9]|$)|[1-3][0-7])` +
 	`|\\e(?:[^a-z]|$)` +
-	`|\^\[\[[0-9;?]*[a-z]`)
+	// A colon cannot come first: ^[[:alpha:]] is a regular expression.
+	`|\^\[\[(?:[0-9;<=>?][0-9:;<=>?]*)?[a-z]|(?-i:\^\[\(B)`)
 
 // hasControls reports whether text contains a terminal control code, as the
 // character itself or spelled out. Such text is never quoted. The redaction rules
@@ -368,12 +385,14 @@ func hasControls(text string) bool {
 
 // besideRedacted matches what is left when redaction took a control code for the
 // value of a key, as in KEY=<colour>"value": the code is gone from the indexed
-// text, and the real value stands right after the marker.
+// text, and the real value stands right after the marker. A ? or ! there is taken
+// for the end of a sentence.
 // debt: an unquoted value after a space (KEY=<colour> value) looks like prose after
 // a redacted value and is not caught; ingest would have to record the control code.
-var besideRedacted = regexp.MustCompile(`\[REDACTED:[a-z-]+\][0-9A-Za-z!@#$%^+?~]|\[REDACTED:secret\][ \t]+["']`)
+var besideRedacted = regexp.MustCompile(`\[REDACTED:[a-z-]+\][0-9A-Za-z@#$%^+~]|\[REDACTED:secret\][ \t]+["']`)
 
-// indexedHasControls is hasControls for text known only as indexed.
+// indexedHasControls is hasControls for text known only as indexed, where it also
+// has to go by what redaction left behind.
 func indexedHasControls(text string) bool {
 	return hasControls(text) || besideRedacted.MatchString(text)
 }

@@ -15,17 +15,39 @@ SHALL be removed from the result.
 A message that contains a terminal control code, as typed or after the ingest parser,
 SHALL NOT be quoted at all. A control code is a C0 character other than newline and tab
 (a carriage return counts unless a newline follows it), DEL, a C1 character, or one of
-these spelled out, in any letter case: `\u001b`, `\u{1b}`, `\x1b`, `\033`, `\e[` and the
-same forms of the other control characters, or `^[[31m`. The one-letter escapes `\n`,
-`\t`, `\r`, `\b` and `\f` SHALL NOT count. The section SHALL say how many of the messages
-it went through were left out for this reason; when the first request is one of them, its
-place SHALL read `(not shown)` and the next message SHALL NOT be labelled as the first
-request.
+these spelled-out forms, in any letter case unless noted:
+
+- `\u001b`, `\U0000001b`, `\x1b`, `\u{1b}` or `\x{1b}` (any number of leading zeros in
+  braces), and the same forms of the other control characters except tab and newline;
+- octal `\000` to `\037` except `\011` and `\012`; `\33` at the end or before anything but
+  an octal digit; `\177`; `\200` to `\237`, except that `\200` to `\207` before another
+  digit SHALL NOT count, since `\2024` reads as a year;
+- `\e` at the end or before anything but a letter;
+- `^[[` and a letter, with or without parameters (`^[[31m`, `^[[38:5:196m`), where a colon
+  SHALL NOT come first, so that `^[[:alpha:]]` does not count; and `^[(B`, capital B only.
+
+Other spellings SHALL NOT count, among them the one-letter escapes `\n`, `\t`, `\r`, `\b`,
+`\f`, `\a` and `\v`, `\e` before a letter, `\0` outside the forms above, and `^G`: they also
+begin ordinary paths, names and patterns.
+
+A message whose text exceeds 1 MB (1,048,576 bytes) SHALL NOT be quoted either, nor
+passed through the parser. The section SHALL say how many of the messages it went through
+were left out for either reason; when the first request is one of them, its place SHALL
+read `(not shown)` and the next message SHALL NOT be labelled as the first request.
+
+These rules cover the control characters themselves in full, and spelled-out ones only in
+the forms listed. A secret that the ingest redaction rules do not recognize in the first
+place, such as a token with a letter joined to its front, is outside this requirement: it
+SHALL appear as `clio search` shows it.
+
+Messages with the same content SHALL be listed once: the latest of them, or the first
+request when it is one of them.
 
 A first quote longer than 700
 characters, or a later one longer than 300, SHALL be cut and marked `… [truncated]`.
 The section SHALL be at most 3,000 characters, SHALL fit the room the digest leaves
-under 9,500 without shrinking the digest, and SHALL say when earlier messages are left
+under 9,500 without shrinking the digest, and SHALL be left out when that room is less
+than 1,200 characters. It SHALL say when earlier messages are left
 out, or when no later message fits. It SHALL name the session's id prefix, and give each indexed message its `seq`.
 When the transcript cannot be read within 3 seconds or holds no such message, the
 section SHALL be left out and the output SHALL be the digest alone. For any other
@@ -67,6 +89,23 @@ section SHALL be left out and the output SHALL be the digest alone. For any othe
 - **WHEN** a message holds JSON with `\u001b[31m` right before a token
 - **THEN** no part of the message SHALL be quoted
 
+#### Scenario: Text that resembles a control code
+
+- **WHEN** a message holds `^[[:alpha:]]`, `D:\apps`, `\examples` or `\2024`, and no
+  control code
+- **THEN** it SHALL be quoted
+
+#### Scenario: Oversized message
+
+- **WHEN** the text of one message exceeds 1 MB
+- **THEN** no part of it SHALL be quoted, it SHALL be counted among the messages not
+  shown, and the other messages SHALL be quoted as usual
+
+#### Scenario: Little room left
+
+- **WHEN** the digest leaves fewer than 1,200 characters under 9,500
+- **THEN** no quotes SHALL be printed and the digest SHALL be unchanged
+
 #### Scenario: First request left out
 
 - **WHEN** the first message contains a control code and the second does not
@@ -100,9 +139,11 @@ timestamp (the session's end time when the message row is undated) and the
 session's id prefix. Assistant turns that are tool-use only or blank SHALL be
 skipped when locating it, and the section SHALL be omitted when no such message
 exists. When the indexed text of that message contains a terminal control code, as
-defined for the compaction quotes, or shows that redaction took one for a value (a
-`[REDACTED:…]` marker with text joined to it, or a `[REDACTED:secret]` marker followed by
-a quoted string), the excerpt SHALL be replaced by a one-line notice. A project idle longer than the activity window therefore still opens
+defined for the compaction quotes, or suggests that redaction took one for a value, the
+excerpt SHALL be replaced by a one-line notice. The latter means a `[REDACTED:…]` marker
+directly followed by an ASCII letter or digit or one of `@ # $ % ^ + ~`, or a
+`[REDACTED:secret]` marker followed by spaces or tabs and then a quotation mark (`"` or
+`'`). Other characters after a marker, `?` and `!` included, SHALL NOT count. A project idle longer than the activity window therefore still opens
 with where it left off, even when the other sections are empty. The digest SHALL then include the project's most recent sessions
 (title, date, turn count), the files it recently touched — limited to paths under
 the project root (same `/` boundary), the per-section limit applying after that
@@ -152,7 +193,14 @@ session startup.
 
 - **WHEN** the message the excerpt would come from contains a terminal control code
 - **THEN** the section SHALL keep its header and print
-  `(not shown because of terminal control codes)` instead of any of the text
+  `(not shown: may contain a secret)` instead of any of the text
+
+#### Scenario: Text joined to a redaction marker in the closing message
+
+- **WHEN** that message is indexed as `[REDACTED:secret]hunter2`
+- **THEN** the same notice SHALL replace the text
+- **WHEN** it is indexed as `Is it [REDACTED:github-token]?`
+- **THEN** the text SHALL be shown
 
 #### Scenario: No assistant text
 

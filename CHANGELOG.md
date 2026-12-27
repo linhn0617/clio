@@ -15,9 +15,9 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 - After a compaction, the `clio recall` SessionStart hook also quotes what you typed
   in that conversation, verbatim: the first request and the latest messages, at most
   3,000 characters, read from the session transcript (openspec change
-  `recall-after-compaction`). A message that contains terminal control codes is not
-  quoted; a line says how many were left out. Other session starts print what they did
-  before. No new setup is needed if the hook is installed.
+  `recall-after-compaction`). A message that contains terminal control codes or
+  exceeds 1 MB is not quoted; a line says how many were left out. No new setup is
+  needed if the hook is installed.
 - **Google Antigravity CLI (`agy`) as an opt-in source** (`--source antigravity`,
   and the MCP `source` enum). clio reads the transcripts under
   `~/.gemini/antigravity-cli/brain/` and a temporary copy of
@@ -33,6 +33,10 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 
 ### Changed
 
+- On every session start, `clio recall` replaces the previous session's closing message
+  with `(not shown: may contain a secret)` when it contains terminal control codes, or
+  when text joined to a `[REDACTED:…]` marker suggests that part of a secret was left
+  behind. The rest of the digest is unchanged.
 - A `.jsonl` under `~/.codex/sessions` that is not a rollout is no longer indexed
   as an empty Claude Code session; `clio doctor` counts it, and any row an earlier
   version stored for it, as ignored.

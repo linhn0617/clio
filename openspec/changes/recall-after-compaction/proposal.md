@@ -13,11 +13,16 @@ instructions and prohibitions the user added since.
 - They are read from the payload's `transcript_path`, not the index, which can lag and
   does not hold prompts typed while Claude was working. Each goes through the ingest
   parser, so redaction, `<private>` and harness stripping match the index. A message
-  with terminal control codes, real or spelled out, is left out whole and counted in a
-  notice: such codes defeat the redaction rules, and removing them can expose a secret.
-  The digest's closing excerpt follows the same rule. An indexed
-  message carries its `seq` for the MCP `read_session` tool.
-- No LLM, no summary, no schema change, no ingest; other sources print what they did.
+  with terminal control codes, real or in one of the spelled-out forms the spec lists,
+  is left out whole and counted in a notice: such codes defeat the redaction rules, and
+  removing them can expose a secret. So is a message over 1 MB, which could outlast the
+  hook. An indexed message carries its `seq` for the MCP `read_session` tool.
+- On every start, not only after a compaction, the digest's closing excerpt is replaced by
+  a notice when it holds such a code, or when text joined to a redaction marker suggests
+  that part of a secret is still there. The rest of the digest is unchanged.
+- What the ingest redaction rules never recognize (a token with a letter joined to its
+  front, say) is out of scope: it shows here as it does in `clio search`.
+- No LLM, no summary, no schema change, no ingest.
 
 ## Impact
 
