@@ -46,6 +46,18 @@ func TestStrip(t *testing.T) {
 		{"two byte esc keeps utf8 intact", "a\x1b好b", "ab"},
 		{"csi aborted by new esc", "a\x1b[12\x1b[2Jb", "ab"},
 		{"osc aborted by non-st esc", "a\x1b]0;t\x1b[2Jb", "ab"},
+		{"designate g0 ascii", "a\x1b(Bb", "ab"},
+		{"designate g1 line drawing", "a\x1b)0b", "ab"},
+		{"screen alignment", "a\x1b#8b", "ab"},
+		{"esc before an indented line", "x\x1b    indented line", "x   indented line"},
+		{"esc before a space and a word", "a\x1b Go on", "aGo on"},
+		{"nf cut short before a space", "a\x1b( word", "a word"},
+		{"nf with two intermediates", "a\x1b$)Cb", "ab"},
+		{"nf after a colour reset", "\x1b[1mbold\x1b(B\x1b[m text", "bold text"},
+		{"nf without a final byte", "a\x1b(\nb", "a\nb"},
+		{"nf before wide text", "a\x1b(好b", "a好b"},
+		{"nf aborted by new esc", "a\x1b(\x1b[2Jb", "ab"},
+		{"unterminated nf", "keep\x1b(", "keep"},
 		{"empty", "", ""},
 	}
 	for _, c := range cases {

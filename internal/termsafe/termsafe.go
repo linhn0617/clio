@@ -9,9 +9,9 @@ import (
 	"unicode/utf8"
 )
 
-// Strip drops ESC sequences (CSI, OSC, DCS/APC/PM/SOS, and two-byte forms),
-// C0 controls other than \n and \t, DEL, and C1 controls. A C1 control is
-// recognised both UTF-8 encoded (U+0080–U+009F) and as a raw byte 0x80–0x9F
+// Strip drops ESC sequences (CSI, OSC, DCS/APC/PM/SOS, nF such as ESC ( B, and
+// two-byte forms), C0 controls other than \n and \t, DEL, and C1 controls. A C1
+// control is recognised both UTF-8 encoded (U+0080–U+009F) and as a raw byte 0x80–0x9F
 // outside any valid UTF-8 sequence, and the C1 introducers (CSI, OSC, DCS, SOS,
 // PM, APC) and ST act like their ESC forms: some terminals honour them. \r goes
 // too: it would let a line overwrite the one before it on screen. An
@@ -115,10 +115,28 @@ func skipEscape(s string, i int) int {
 		return skipString(s, i+1, true)
 	case 'P', '_', '^', 'X': // DCS, APC, PM, SOS: end at ST only
 		return skipString(s, i+1, false)
-	default: // two-char sequence; step a whole rune so UTF-8 is never split
-		_, n := utf8.DecodeRuneInString(s[i:])
-		return i + n
 	}
+	if s[i] > 0x20 && s[i] <= 0x2f {
+		return skipNF(s, i)
+	}
+	// Two-char sequence; step a whole rune so UTF-8 is never split. A space counts as the
+	// second character, not as the start of an nF sequence: ESC SP F is rare, and an
+	// indented line after a stray ESC must not lose its first letter.
+	_, n := utf8.DecodeRuneInString(s[i:])
+	return i + n
+}
+
+// skipNF skips the rest of an nF sequence (ECMA-35), such as ESC ( B: intermediate
+// bytes 0x21–0x2F from i on, then one final byte 0x30–0x7E. Anything else there, a space
+// included, is not part of the sequence and is left alone.
+func skipNF(s string, i int) int {
+	for i < len(s) && s[i] > 0x20 && s[i] <= 0x2f {
+		i++
+	}
+	if i < len(s) && s[i] >= 0x30 && s[i] <= 0x7e {
+		i++
+	}
+	return i
 }
 
 // skipCSI skips CSI parameters/intermediates and one final byte 0x40–0x7E.
