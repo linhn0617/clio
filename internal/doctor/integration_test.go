@@ -200,6 +200,38 @@ func TestHookBinaryCheck(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a pattern matcher gets a note that its coverage is unknown", func(t *testing.T) {
+		entry := func(matcher, cond string) string {
+			return `{"matcher":"` + matcher + `","hooks":[{"type":"command",` + cond + `"command":"` + good + ` file-history --hook"}]}`
+		}
+		const unknown = "; clio cannot tell which tools file-history hook matcher ^(Read|Bash)$ covers"
+		for pt, note := range map[string]string{
+			entry("^(Read|Bash)$", ""):                                             unknown,
+			entry("Edit", "") + "," + entry("^(Read|Bash)$", ""):                   unknown,
+			entry("Read", `"if":"Read(*.ts)",`) + "," + entry("^(Read|Bash)$", ""): unknown,
+			entry("Read|Bash", "") + "," + entry("^(Read|Bash)$", ""):              "",
+		} {
+			writeJSON(t, settings, `{"hooks":{
+			  "SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"`+good+` recall"}]}],
+			  "PreToolUse":[`+pt+`]}}`)
+			if r, want := checkHookBinary(settings), "recall: "+good+"; file-history: "+good+note; !r.OK || r.Detail != want {
+				t.Errorf("%s:\n got %+v\nwant %q", pt, r, want)
+			}
+		}
+	})
+	t.Run("recall entries that all have an if get a note", func(t *testing.T) {
+		cond := `{"type":"command","if":"x","command":"` + good + ` recall"}`
+		for hooks, note := range map[string]string{
+			cond + "," + cond: `; every recall hook entry has an "if" condition`,
+			cond + `,{"type":"command","command":"` + good + ` recall"}`: "",
+		} {
+			writeJSON(t, settings, `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[`+hooks+`]}],
+			  "PreToolUse":[{"matcher":"Read|Bash","hooks":[{"type":"command","command":"`+good+` file-history --hook"}]}]}}`)
+			if r, want := checkHookBinary(settings), "recall: "+good+"; file-history: "+good+note; !r.OK || r.Detail != want {
+				t.Errorf("%s:\n got %+v\nwant %q", hooks, r, want)
+			}
+		}
+	})
 	t.Run("ok detail reports each hook separately", func(t *testing.T) {
 		writeJSON(t, settings, settingsWith(good+" recall", good+" file-history --hook"))
 		r := checkHookBinary(settings)

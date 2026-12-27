@@ -115,12 +115,12 @@ func TestInstallPointsClioHooksAtCurrentBinary(t *testing.T) {
 				`"SessionStart":[{"hooks":[` + newRecall + `],"matcher":"startup|fork"},{"hooks":[` + newRecall + `],` + all + `}]}`,
 		},
 		{
-			// What a pattern matches is not enumerated: only a list it matches, or the
-			// same pattern again, is known to repeat it.
+			// What a pattern matches is not known: only the same pattern again repeats
+			// it, and it does not stand in for the list Read and Bash upgrade to.
 			"patterns",
 			`{"PreToolUse":[{"hooks":[` + newFH + `],"matcher":"Read"},{"hooks":[` + newFH + `],"matcher":"^(Read|Bash|Edit)$"},` +
 				`{"hooks":[` + newFH + `],"matcher":"^(Read|Bash|Edit)$"},{"hooks":[` + newFH + `],"matcher":"^Read"},{"hooks":[` + newFH + `],"matcher":"Bash"}]}`,
-			`{"PreToolUse":[{"hooks":[` + newFH + `],"matcher":"^(Read|Bash|Edit)$"},{"hooks":[` + newFH + `],"matcher":"^Read"}],` + ssNew + `}`,
+			`{"PreToolUse":[{"hooks":[` + newFH + `],"matcher":"Read|Bash"},{"hooks":[` + newFH + `],"matcher":"^(Read|Bash|Edit)$"},{"hooks":[` + newFH + `],"matcher":"^Read"}],` + ssNew + `}`,
 		},
 		{
 			"conditional entries, Read before Bash",

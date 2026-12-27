@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/linhn0617/clio/internal/shellwords"
@@ -44,6 +45,7 @@ type FileHistoryInstall struct {
 	Collapsed int    // duplicate clio file-history entries removed
 	Misplaced string // matcher of a clio entry left in place, when the entries together miss Read or Bash
 	Limited   bool   // Read or Bash is missed (instead of Misplaced) and an entry has an "if"
+	Pattern   string // instead of either: a matcher left in place whose reach clio does not know
 	Refresh
 }
 
@@ -52,6 +54,8 @@ type RecallInstall struct {
 	Added     bool // no clio recall entry existed; a matched group was added
 	Upgraded  bool // an entry in an unmatched group got the matcher, in place or in its own group
 	Collapsed int  // duplicate clio recall entries removed
+	// Conditional: every recall entry has an "if". They stay, and none is added.
+	Conditional bool
 	Refresh
 }
 
@@ -140,6 +144,7 @@ func installRecall(root map[string]any, command string) (res RecallInstall, err 
 	if !res.Added {
 		res.Collapsed = before - countEntries(ss, isClioRecall)
 	}
+	res.Conditional = recallConditional(ss)
 	res.Refresh = refreshCommands(ss, recallBinary, command)
 	hooks["SessionStart"] = ss
 	root["hooks"] = hooks
@@ -200,7 +205,8 @@ func hasCondition(fields map[string]any) bool {
 }
 
 // dropDuplicates removes the clio entries (those match accepts) that would only
-// repeat another one, whose matcher fires on everything theirs does. Of two equal
+// repeat another one, whose matcher is known to fire on everything theirs does
+// (matcherWithin: only name lists are compared, a pattern stays). Of two equal
 // ones the first stays. Entries that each fire on something of their own all stay,
 // as do the user's (isUserEntry) and foreign hooks; a group left empty is removed.
 func dropDuplicates(groups []any, match func(string) bool) []any {
@@ -434,7 +440,7 @@ func hookIsClioRecall(h any) bool {
 //     moves, to a new Read|Bash group (Upgraded).
 //   - Entries that then only repeat another one are removed (Collapsed).
 //   - Entries that still miss one of the two are the user's placement: their
-//     matchers stay, the gap is reported (Misplaced or Limited), and no second
+//     matchers stay, the gap is reported (Misplaced, Limited or Pattern), and no second
 //     group is added (it would fire twice on the tool they already cover).
 //   - An entry with a field clio does not write (isUserEntry) is left as it is.
 //   - With no clio entry at all, a Read|Bash group is added (Added).
@@ -457,9 +463,12 @@ func installFileHistory(root map[string]any, command string) (res FileHistoryIns
 		}
 		pt = dropDuplicates(pt, isClioFileHistory)
 		res.Collapsed = before - countEntries(pt, isClioFileHistory)
-		if covered, limited := fileHistoryCoverage(pt); limited {
+		switch c, pattern := fileHistoryCoverage(pt); c {
+		case Unknown:
+			res.Pattern = fmt.Sprint(pattern)
+		case Limited:
 			res.Limited = true
-		} else if !covered {
+		case NotCovered:
 			res.Misplaced = fmt.Sprint(clioEntries(pt, isClioFileHistory)[0].matcher)
 		}
 	}
@@ -523,100 +532,113 @@ func hasFullEntry(groups []any, match func(string) bool, events []string) bool {
 	return false
 }
 
-// fileHistoryCoverage reports whether the clio file-history entries fire on every
-// Read and Bash between them. An entry with an "if" does not count, since it fires
-// only when that matches; limited reports that one exists while the others leave
-// Read or Bash uncovered.
-func fileHistoryCoverage(pt []any) (covered, limited bool) {
+// Coverage says whether clio's file-history entries run on every Read and Bash.
+type Coverage int
+
+const (
+	NotCovered Coverage = iota // Read or Bash is missed
+	Covered                    // the entries cover the two between them
+	Limited                    // Read or Bash is missed, but an entry with an "if" exists
+	Unknown                    // the name lists miss one, and what a pattern covers is not known
+)
+
+// fileHistoryCoverage judges the clio file-history entries together. An entry with
+// an "if" does not count, since it fires only when that matches, and neither does
+// one under a pattern (see matcherNames). For Unknown, pattern is the first such
+// matcher.
+func fileHistoryCoverage(pt []any) (c Coverage, pattern any) {
 	entries := clioEntries(pt, isClioFileHistory)
-	covered = true
+	covered := true
 	for _, tool := range fileHistoryTools {
 		found := false
 		for _, e := range entries {
 			found = found || (!hasCondition(e.fields) && matcherCoversTool(e.matcher, tool))
-			limited = limited || hasCondition(e.fields)
 		}
 		covered = covered && found
 	}
-	return covered, limited && !covered
-}
-
-// exactListRe is Claude Code's "exact string / list" matcher alphabet: letters,
-// digits, `_`, `-`, spaces, `,` and `|`.
-var exactListRe = regexp.MustCompile(`^[A-Za-z0-9_\- ,|]+$`)
-
-// matcherList splits an exact-list matcher on `|` and `,`, trimming each item.
-func matcherList(m string) []string {
-	items := strings.FieldsFunc(m, func(r rune) bool { return r == '|' || r == ',' })
-	for i := range items {
-		items[i] = strings.TrimSpace(items[i])
+	if covered {
+		return Covered, nil
 	}
-	return items
+	for _, e := range entries {
+		if hasCondition(e.fields) {
+			c = Limited
+		} else if isPattern(e.matcher) {
+			return Unknown, e.matcher
+		}
+	}
+	return c, nil
 }
 
-// matcherCoversTool reports whether a hook matcher fires for the named tool,
-// following Claude Code's hooks documentation (Matcher patterns): "*", "" or an
-// absent matcher match everything; a matcher made only of letters, digits, `_`,
-// `-`, spaces, `,` and `|` is a list of exact names; anything else is a
-// JavaScript regex tested unanchored. Go's regexp stands in for the JS engine
-// (equivalent on the simple patterns in real configs); a pattern that does not
-// compile, or a non-string matcher, is treated as not covering.
+// recallConditional reports whether clio recall entries exist and all have an "if".
+func recallConditional(ss []any) bool {
+	entries := clioEntries(ss, isClioRecall)
+	for _, e := range entries {
+		if !hasCondition(e.fields) {
+			return false
+		}
+	}
+	return len(entries) > 0
+}
+
+// matchesAll reports a matcher that fires on everything: absent, "" or "*".
+func matchesAll(matcher any) bool {
+	return matcher == nil || matcher == "" || matcher == "*"
+}
+
+// matcherNames splits a matcher that is a plain list of names: separated by `|` or
+// `,`, each made of letters, digits, `_` and `-`, with spaces allowed around it.
+// Anything else but a match-all is a pattern (ok is false). Claude Code runs a
+// pattern as a JavaScript regex, which Go's regexp reads differently, so clio does
+// not interpret one: a wrong guess would remove the entry that works.
+func matcherNames(matcher any) (names []string, ok bool) {
+	m, _ := matcher.(string)
+	names = strings.FieldsFunc(m, func(r rune) bool { return r == '|' || r == ',' })
+	for i, n := range names {
+		names[i] = strings.Trim(n, " ")
+		if names[i] == "" || strings.Trim(names[i], nameChars) != "" {
+			return nil, false
+		}
+	}
+	return names, len(names) > 0
+}
+
+const nameChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+
+// isPattern reports a matcher whose reach clio does not know (see matcherNames).
+func isPattern(matcher any) bool {
+	_, ok := matcherNames(matcher)
+	return !ok && !matchesAll(matcher)
+}
+
+// matcherCoversTool reports whether a matcher is known to fire for the named tool:
+// it matches everything or lists the name.
 func matcherCoversTool(matcher any, tool string) bool {
-	if matcher == nil {
-		return true
-	}
-	m, ok := matcher.(string)
-	if !ok {
-		return false
-	}
-	if m == "" || m == "*" {
-		return true
-	}
-	if exactListRe.MatchString(m) {
-		for _, item := range matcherList(m) {
-			if item == tool {
-				return true
-			}
-		}
-		return false
-	}
-	re, err := regexp.Compile(m)
-	return err == nil && re.MatchString(tool)
+	names, _ := matcherNames(matcher)
+	return matchesAll(matcher) || slices.Contains(names, tool)
 }
 
-// matcherWithin reports whether matcher b fires on everything a does. What a
-// pattern matches is not enumerated, so a pattern is only within itself or a
-// matcher that matches everything: when unsure the answer is no.
+// matcherWithin reports whether matcher b is known to fire on everything a does: b
+// matches everything, the two are the same, or both are name lists and b has every
+// name of a.
 func matcherWithin(a, b any) bool {
-	if b == nil || b == "" || b == "*" || reflect.DeepEqual(a, b) {
+	if matchesAll(b) || reflect.DeepEqual(a, b) {
 		return true
 	}
-	m, ok := a.(string)
-	if !ok || !exactListRe.MatchString(m) {
-		return false
+	names, ok := matcherNames(a)
+	for _, n := range names {
+		ok = ok && matcherCoversTool(b, n)
 	}
-	for _, item := range matcherList(m) {
-		if !matcherCoversTool(b, item) {
-			return false
-		}
-	}
-	return true
+	return ok
 }
 
-// isExactReadMatcher reports the shape an older clio wrote: an exact-list matcher
-// whose every item is "Read" (so `Read` and ` Read `, but not `Read|Bash`).
+// isExactReadMatcher reports the shape an older clio wrote: a name list whose every
+// item is "Read" (so `Read` and ` Read `, but not `Read|Bash`).
 func isExactReadMatcher(matcher any) bool {
-	m, ok := matcher.(string)
-	if !ok || !exactListRe.MatchString(m) {
-		return false
+	names, ok := matcherNames(matcher)
+	for _, n := range names {
+		ok = ok && n == readMatcher
 	}
-	items := matcherList(m)
-	for _, it := range items {
-		if it != readMatcher {
-			return false
-		}
-	}
-	return len(items) > 0
+	return ok
 }
 
 // groupHooks returns a group's hooks array, or nil/false for a malformed group.
@@ -633,21 +655,33 @@ func groupHooks(g any) (gm map[string]any, hs []any, ok bool) {
 // registered: its entries fire on every Read and Bash between them. An older
 // Read-only entry is not (install-hook upgrades it).
 func HasPreToolUseReadHook(settingsPath string) (bool, error) {
-	covered, _, err := FileHistoryCoverage(settingsPath)
-	return covered, err
+	c, err := FileHistoryCoverage(settingsPath)
+	return c == Covered, err
 }
 
-// FileHistoryCoverage is HasPreToolUseReadHook that also reports limited: Read or
-// Bash is left uncovered and an entry has an "if", so it fires only at times.
-func FileHistoryCoverage(settingsPath string) (covered, limited bool, err error) {
+// FileHistoryCoverage reports how far the file-history entries in settingsPath
+// cover Read and Bash.
+func FileHistoryCoverage(settingsPath string) (Coverage, error) {
+	pt, err := eventGroups(settingsPath, "PreToolUse")
+	c, _ := fileHistoryCoverage(pt)
+	return c, err
+}
+
+// RecallConditional reports whether every clio recall entry in settingsPath has an
+// "if" (false when there is none).
+func RecallConditional(settingsPath string) (bool, error) {
+	ss, err := eventGroups(settingsPath, "SessionStart")
+	return recallConditional(ss), err
+}
+
+func eventGroups(settingsPath, event string) ([]any, error) {
 	root, err := load(settingsPath)
 	if err != nil {
-		return false, false, err
+		return nil, err
 	}
 	hooks, _ := root["hooks"].(map[string]any)
-	pt, _ := hooks["PreToolUse"].([]any)
-	covered, limited = fileHistoryCoverage(pt)
-	return covered, limited, nil
+	groups, _ := hooks[event].([]any)
+	return groups, nil
 }
 
 // HasAnyClioHookEntries reports whether any clio hook entry exists at all,

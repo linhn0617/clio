@@ -15,11 +15,15 @@ type HookEntry struct {
 	// OldMatcher marks a file-history entry under the matcher an older clio wrote
 	// ("Read"), which install-hook upgrades to Read|Bash.
 	OldMatcher bool
-	// Uncovered and Conditional say why the file-history hook does not run on every
-	// Read and Bash; both stay empty when the entries without an "if" cover the two
-	// between them. install-hook leaves such entries alone: they are the user's.
-	Uncovered   string // this entry's matcher, when it misses Read or Bash
-	Conditional bool   // this entry has an "if"
+	// Uncovered, Pattern and Conditional say why the file-history hook does not, or
+	// may not, run on every Read and Bash; all stay empty when the entries without an
+	// "if" are known to cover the two between them. install-hook leaves such entries
+	// alone: they are the user's.
+	Uncovered string // this entry's matcher, when it misses Read or Bash
+	Pattern   string // this entry's matcher, when clio does not know what it covers
+	// Conditional marks an entry with an "if"; on a recall entry, only when every
+	// recall entry has one.
+	Conditional bool
 }
 
 // ClioHookCommands returns every clio recall hook (SessionStart) and file-history
@@ -39,18 +43,25 @@ func ClioHookCommands(settingsPath string) (recall, fileHistory []HookEntry, err
 
 // entriesMatching collects the hook entries resolve recognises. With fileHistory set
 // it also judges them with install-hook's rules: the older "Read" shape it upgrades,
-// and why the entries together do not cover both Read and Bash.
+// and why the entries together do not, or may not, cover both Read and Bash.
 func entriesMatching(groups []any, resolve func(string) (string, bool, bool), fileHistory bool) []HookEntry {
-	covered, _ := fileHistoryCoverage(groups)
+	coverage, _ := fileHistoryCoverage(groups)
+	allConditional := recallConditional(groups)
 	var out []HookEntry
 	for _, e := range clioEntries(groups, func(cmd string) bool { _, _, ok := resolve(cmd); return ok }) {
 		bin, unquoted, _ := resolve(e.fields["command"].(string))
 		entry := HookEntry{Binary: bin, Unquoted: unquoted}
 		switch {
 		case !fileHistory:
+			entry.Conditional = allConditional
 		case isExactReadMatcher(e.matcher) && !isUserEntry(e.fields):
 			entry.OldMatcher = true
-		case covered:
+		case coverage == Covered:
+		case coverage == Unknown:
+			// The other entries' gaps may be filled by the pattern.
+			if isPattern(e.matcher) && !hasCondition(e.fields) {
+				entry.Pattern = fmt.Sprint(e.matcher)
+			}
 		case hasCondition(e.fields):
 			entry.Conditional = true
 		case !matcherCoversTool(e.matcher, "Read") || !matcherCoversTool(e.matcher, "Bash"):

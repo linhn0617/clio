@@ -88,10 +88,12 @@ func installHooks(out io.Writer, noFileContext bool) error {
 		added = append(added, "the file-history PreToolUse(Read|Bash) hook")
 	}
 	removedFile := noFileContext && hadFile
+	changed := res
+	changed.Recall.Conditional = false // a remark on what is there, not a change
 	switch {
 	case len(added) > 0:
 		fmt.Fprintf(out, "Registered %s in %s.\n", strings.Join(added, " and "), settingsPath)
-	case !removedFile && res == (claudeconfig.HookInstall{}):
+	case !removedFile && changed == (claudeconfig.HookInstall{}):
 		fmt.Fprintf(out, "clio hooks already registered in %s; nothing to add.\n", settingsPath)
 	}
 	if recall.Upgraded {
@@ -109,9 +111,17 @@ func installHooks(out io.Writer, noFileContext bool) error {
 	if fh.Misplaced != "" {
 		fmt.Fprintf(out, "Warning: file-history hook is registered under matcher %q, which does not cover both Read and Bash; edit ~/.claude/settings.json to \"Read|Bash\" to enable Bash file context.\n", fh.Misplaced)
 	}
+	if fh.Pattern != "" {
+		fmt.Fprintf(out, "Warning: clio cannot tell which tools the file-history matcher %q covers, because it reads only plain lists of names. "+
+			"clio left it as it is; to be sure of every Read and Bash, change it to \"Read|Bash\" in ~/.claude/settings.json.\n", fh.Pattern)
+	}
 	if fh.Limited {
 		fmt.Fprintln(out, "Warning: the file-history hook does not run on every Read and Bash: an entry with an \"if\" condition runs only when the condition matches. "+
 			"clio left it as it is; to cover every Read and Bash, add an entry without \"if\" under \"Read|Bash\" in ~/.claude/settings.json.")
+	}
+	if recall.Conditional {
+		fmt.Fprintln(out, "Note: every clio recall entry has an \"if\" condition. clio left them as they are; "+
+			"to run recall unconditionally, add an entry without \"if\" in ~/.claude/settings.json.")
 	}
 	if n := recall.Updated + fh.Updated; n > 0 {
 		fmt.Fprintf(out, "Updated %d clio hook(s) to %s.\n", n, exe)

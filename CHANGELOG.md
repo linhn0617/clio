@@ -90,17 +90,22 @@ while Claude was working to sessions already indexed, run `clio index --full`.
   and removes duplicate recall entries as well as file-history ones. Before, after
   moving or renaming the binary it reported "nothing to add" and left the hooks on
   the old path, and among duplicates it could keep the one whose binary was gone.
-  Other programs' hooks are not touched, and a matcher or timeout you set is kept,
-  except on the shapes older versions wrote: a file-history hook under `Read` moves
-  to `Read|Bash`, a recall hook without a matcher gets the default one, and either
-  of these that shares a group with another program's hook moves to a group of its
-  own with the default 10 s timeout. Among duplicates the entry whose matcher covers
-  the others stays; entries that each cover something of their own all stay. An entry
-  with an `if`, or any other field clio does not write, stays exactly as it is apart
-  from the updated path.
+  Other programs' hooks are not touched. An entry that stays keeps the matcher and
+  timeout you set, except on the shapes older versions wrote: a file-history hook
+  under `Read` moves to `Read|Bash`, a recall hook without a matcher gets the default
+  one, and either of these that shares a group with another program's hook moves to a
+  group of its own with the default 10 s timeout. Among duplicates the entry whose matcher covers
+  the others stays, or the first of equal ones; the others are removed, and a timeout
+  set on them goes with them. Entries that each cover something of their own all stay.
+  Only matchers that are plain lists of names (`Read|Bash`), or that match everything,
+  are compared. A pattern such as `^(Read|Bash)$` always stays as you wrote it, except
+  that a second entry with the same pattern is removed, so clio can run twice on a tool
+  that both a pattern and the default entry match. An entry with an `if`, or any other
+  field clio does not write, stays exactly as it is apart from the updated path.
 - `clio install-hook`, `clio setup` and `clio doctor` no longer say the file-history
   hook misses Read or Bash when several entries cover the two between them, and say
-  so when it is limited by an `if`.
+  so when it is limited by an `if` or when they cannot tell what a pattern covers. They
+  also say so when every recall entry has an `if`.
 - `clio install-hook` refuses to run, and changes nothing, when the program has a
   file name it would not recognise in the hooks later (such as `clio-v0.25`);
   rename it to `clio`. Hooks an earlier version wrote under such a name have to be

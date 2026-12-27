@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -619,7 +620,7 @@ func runInstallOver(t *testing.T, pt string) (out string, settings string) {
 const fhEntry = `{"type":"command","command":"/fake/bin/clio file-history --hook","timeout":10}`
 
 func TestInstallHookWarnsWhenMatcherDoesNotCoverReadAndBash(t *testing.T) {
-	for _, m := range []string{"Read|Edit", "Bash", "^Read$", "Rea.", "Rea", "Edit"} {
+	for _, m := range []string{"Read|Edit", "Bash", "Rea", "Edit"} {
 		out, after := runInstallOver(t, `[{"matcher":"`+m+`","hooks":[`+fhEntry+`]}]`)
 		want := `file-history hook is registered under matcher "` + m + `", which does not cover both Read and Bash; edit ~/.claude/settings.json to "Read|Bash" to enable Bash file context`
 		if !strings.Contains(out, want) {
@@ -655,5 +656,87 @@ func TestInstallHookReportsRealMutations(t *testing.T) {
 	out, _ = runInstallOver(t, `[{"matcher":"Bash","hooks":[{"type":"command","command":"/opt/other.sh"}]}]`)
 	if !strings.Contains(out, "Registered the file-history PreToolUse(Read|Bash) hook") {
 		t.Errorf("fresh file-history add:\n%s", out)
+	}
+}
+
+const recallIfEntry = `{"type":"command","if":"x","command":"/fake/bin/clio recall","timeout":10}`
+
+// What a pattern covers is unknown to clio, so it neither says the hook misses
+// Read or Bash nor that all is well, and leaves the matcher.
+func TestInstallHookAndSetupSayWhenMatcherIsAPattern(t *testing.T) {
+	const unknown = "clio cannot tell which tools the file-history matcher \"^(Read|Bash)$\" covers"
+	fhIf := `{"type":"command","if":"Read(*.ts)","command":"/fake/bin/clio file-history --hook"}`
+	for _, pt := range []string{
+		`[{"matcher":"^(Read|Bash)$","hooks":[` + fhEntry + `]}]`,
+		`[{"matcher":"Edit","hooks":[` + fhEntry + `]},{"matcher":"^(Read|Bash)$","hooks":[` + fhEntry + `]}]`,
+		`[{"matcher":"Read","hooks":[` + fhIf + `]},{"matcher":"^(Read|Bash)$","hooks":[` + fhEntry + `]}]`,
+	} {
+		out, after := runInstallOver(t, pt)
+		if !strings.Contains(out, unknown) || strings.Contains(out, "does not") || strings.Contains(out, "Upgraded") {
+			t.Errorf("%s: install-hook output:\n%s", pt, out)
+		}
+		if !strings.Contains(after, `"^(Read|Bash)$"`) || strings.Contains(after, `"Read|Bash"`) {
+			t.Errorf("%s: matcher changed:\n%s", pt, after)
+		}
+
+		_, settings := setupSetupHome(t)
+		if err := os.WriteFile(settings, []byte(`{"hooks":{"PreToolUse":`+pt+`}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runSetup(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, unknown) || strings.Contains(out, "not active") || strings.Contains(out, "limited by") ||
+			!strings.Contains(out, "    PreToolUse(Read|Bash): clio cannot tell which tools the matcher covers (see the warning above)\n") {
+			t.Errorf("%s: setup output:\n%s", pt, out)
+		}
+	}
+	// Name lists that cover both leave nothing unknown.
+	out, _ := runInstallOver(t, `[{"matcher":"^Edit","hooks":[`+fhEntry+`]},{"matcher":"Read|Bash","hooks":[`+fhEntry+`]}]`)
+	if !strings.Contains(out, "nothing to add") || strings.Contains(out, "Warning") {
+		t.Errorf("Read|Bash beside a pattern:\n%s", out)
+	}
+}
+
+// Recall entries that all have an "if" are left alone, but not passed off as unconditional.
+func TestInstallHookAndSetupSayWhenRecallIsConditional(t *testing.T) {
+	const note = "Note: every clio recall entry has an \"if\" condition"
+	plain := `{"type":"command","command":"/fake/bin/clio recall","timeout":10}`
+	for ss, conditional := range map[string]bool{
+		`[{"matcher":"startup","hooks":[` + recallIfEntry + `]}]`:                                              true,
+		`[{"hooks":[` + recallIfEntry + `,` + recallIfEntry + `]}]`:                                            true,
+		`[{"matcher":"startup","hooks":[` + recallIfEntry + `]},{"matcher":"resume","hooks":[` + plain + `]}]`: false,
+	} {
+		_, settings := setupSetupHome(t)
+		body := `{"hooks":{"SessionStart":` + ss + `,"PreToolUse":[{"matcher":"Read|Bash","hooks":[` + fhEntry + `]}]}}`
+		if err := os.WriteFile(settings, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := readSettingsJSON(t, settings)
+		var sb strings.Builder
+		cmd := newInstallHookCmd()
+		cmd.SetArgs(nil)
+		cmd.SetOut(&sb)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(sb.String(), note); got != conditional || !strings.Contains(sb.String(), "nothing to add") {
+			t.Errorf("%s: install-hook output:\n%s", ss, sb.String())
+		}
+		out, err := runSetup(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := "    SessionStart: clio recall\n"
+		if conditional {
+			line = "    SessionStart: clio recall, limited by an \"if\" condition (see the note above)\n"
+		}
+		if strings.Contains(out, note) != conditional || !strings.Contains(out, line) {
+			t.Errorf("%s: setup output:\n%s", ss, out)
+		}
+		if after := readSettingsJSON(t, settings); !reflect.DeepEqual(after, before) {
+			t.Errorf("%s: settings changed to %v", ss, after)
+		}
 	}
 }

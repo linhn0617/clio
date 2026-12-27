@@ -131,21 +131,32 @@ func printSetupSummary(out io.Writer, noFileContext bool) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\nclio is set up.\n  MCP server %q in %s\n  Hooks in %s:\n    SessionStart: clio recall\n",
-		mcpServerName, cfgPath, settingsPath)
+	recallConditional, err := claudeconfig.RecallConditional(settingsPath)
+	if err != nil {
+		return err
+	}
+	recall := "clio recall"
+	if recallConditional {
+		recall += ", limited by an \"if\" condition (see the note above)"
+	}
+	fmt.Fprintf(out, "\nclio is set up.\n  MCP server %q in %s\n  Hooks in %s:\n    SessionStart: %s\n",
+		mcpServerName, cfgPath, settingsPath, recall)
 	if !noFileContext {
 		// An entry the user moved under another matcher stays there, and
 		// installHooks has just warned about it: report what is in the file,
 		// not what was asked for.
-		active, limited, err := claudeconfig.FileHistoryCoverage(settingsPath)
+		coverage, err := claudeconfig.FileHistoryCoverage(settingsPath)
 		if err != nil {
 			return err
 		}
-		if active {
+		switch coverage {
+		case claudeconfig.Covered:
 			fmt.Fprintln(out, "    PreToolUse(Read|Bash): clio file-history --hook")
-		} else if limited {
+		case claudeconfig.Unknown:
+			fmt.Fprintln(out, "    PreToolUse(Read|Bash): clio cannot tell which tools the matcher covers (see the warning above)")
+		case claudeconfig.Limited:
 			fmt.Fprintln(out, "    PreToolUse(Read|Bash): limited by an \"if\" condition (see the warning above)")
-		} else {
+		default:
 			fmt.Fprintln(out, "    PreToolUse(Read|Bash): not active (see the warning above)")
 		}
 	}
