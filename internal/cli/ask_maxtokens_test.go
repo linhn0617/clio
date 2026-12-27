@@ -18,9 +18,15 @@ import (
 	"github.com/linhn0617/clio/internal/lock"
 )
 
+// askFixtureTS is the timestamp of every row addAskSession and addAskMsg insert.
+// Some tests seed two databases and compare the output; with a per-row
+// time.Now(), a seed that crosses a second boundary makes a later session newer,
+// and the recency bonus reorders it (see fixtureTS in internal/ask/ask_test.go).
+var askFixtureTS = time.Now().Unix()
+
 func addAskSession(t *testing.T, d *db.DB, uuid, project string) {
 	t.Helper()
-	now := time.Now().Unix()
+	now := askFixtureTS
 	if _, err := d.Exec(`INSERT INTO sessions(uuid, project_path, source_file, started_at, ended_at, turn_count) VALUES (?,?,?,?,?,1)`,
 		uuid, project, uuid+".jsonl", now, now); err != nil {
 		t.Fatal(err)
@@ -30,7 +36,7 @@ func addAskSession(t *testing.T, d *db.DB, uuid, project string) {
 func addAskMsg(t *testing.T, d *db.DB, sess string, seq int, role, content string) {
 	t.Helper()
 	if _, err := d.Exec(`INSERT INTO messages(session_uuid, seq, ts, role, content, raw_json) VALUES (?,?,?,?,?,?)`,
-		sess, seq, time.Now().Unix(), role, content, "{}"); err != nil {
+		sess, seq, askFixtureTS, role, content, "{}"); err != nil {
 		t.Fatal(err)
 	}
 }
