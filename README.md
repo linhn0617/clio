@@ -51,7 +51,7 @@ Entries about other projects come from their READMEs, docs and source code as of
 
 **1. Install the binary**
 
-**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), put it on your `PATH`, and verify it against `SHASUMS256.txt`. The binaries are not
+**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`. For example, on an Apple silicon Mac: `sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio`. The binaries are not
 code-signed: on macOS the first run may be blocked by Gatekeeper — allow it under
 System Settings → Privacy & Security, or clear the quarantine flag with
 `xattr -d com.apple.quarantine <path-to-clio>`.

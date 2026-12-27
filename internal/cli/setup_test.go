@@ -283,3 +283,37 @@ func TestSetupUninstallWithoutClaudeCode(t *testing.T) {
 		t.Errorf("uninstall created %s: %v", claudeDir, err)
 	}
 }
+
+// A release download keeps its asset name (clio-<os>-<arch>) unless the user
+// renames it; setup must still recognise its own hooks, and only its own.
+func TestSetupWithReleaseAssetName(t *testing.T) {
+	_, settings := setupSetupHome(t)
+	osExecutable = func() (string, error) { return "/dl/clio-darwin-arm64", nil } // restored by stubClioExecutable's cleanup
+
+	body := `{"hooks":{` +
+		`"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"/usr/bin/other-tool recall"}]}],` +
+		`"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"/opt/x/clio-something file-history --hook"}]}]}}`
+	if err := os.WriteFile(settings, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	foreignRecall := "/usr/bin/other-tool recall"
+	foreignFileHistory := "/opt/x/clio-something file-history --hook"
+
+	for i := 0; i < 2; i++ {
+		out, err := runSetup(t)
+		if err != nil {
+			t.Fatalf("run %d: %v", i+1, err)
+		}
+		if !strings.Contains(out, "PreToolUse(Read|Bash): clio file-history --hook") {
+			t.Errorf("run %d: summary does not report the file-history hook as active:\n%s", i+1, out)
+		}
+	}
+	assertHooks(t, settings,
+		[]string{foreignRecall, "/dl/clio-darwin-arm64 recall"},
+		[]string{foreignFileHistory, "/dl/clio-darwin-arm64 file-history --hook"})
+
+	if _, err := runSetup(t, "--uninstall"); err != nil {
+		t.Fatal(err)
+	}
+	assertHooks(t, settings, []string{foreignRecall}, []string{foreignFileHistory})
+}

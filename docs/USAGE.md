@@ -22,12 +22,14 @@ are shared; prose is given in both languages.
 
 **Prebuilt (recommended)** — download the asset for your platform from the
 [latest release](https://github.com/linhn0617/clio/releases/latest)
-(macOS/Linux `amd64`+`arm64`, Windows `amd64`), put it on your `PATH`, verify
-against `SHASUMS256.txt`.
+(macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against
+`SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on
+your `PATH`, e.g. `sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio`.
 
 **預編譯（推薦）** —— 從 [latest release](https://github.com/linhn0617/clio/releases/latest)
-下載你平台的檔案（macOS/Linux `amd64`+`arm64`、Windows `amd64`），放進 `PATH`，
-用 `SHASUMS256.txt` 驗證。
+下載你平台的檔案（macOS/Linux `amd64`+`arm64`、Windows `amd64`），用
+`SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，例如
+`sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio`。
 
 **Or via `go install`** / **或用 `go install`：**
 

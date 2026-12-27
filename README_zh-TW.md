@@ -51,7 +51,7 @@ clio 主要缺的是語意搜尋，cass、claude-history 和 claude-mem 都有�
 
 **1. 安裝執行檔**
 
-**預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（目前為 [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0)；macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，放進 `PATH`，並用 `SHASUMS256.txt` 驗證。binary 未經簽章：macOS
+**預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（目前為 [**v0.24.0**](https://github.com/linhn0617/clio/releases/tag/v0.24.0)；macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，用 `SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，後面的指令都以 `clio` 稱呼它。例如 Apple silicon 的 Mac：`sudo install -m 755 clio-darwin-arm64 /usr/local/bin/clio`。binary 未經簽章：macOS
 首次執行可能被 Gatekeeper 擋下——到「系統設定 → 隱私權與安全性」允許，或用
 `xattr -d com.apple.quarantine <clio 路徑>` 清除隔離旗標。
 

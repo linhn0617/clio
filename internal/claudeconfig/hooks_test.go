@@ -922,3 +922,50 @@ func installPT(t *testing.T, pt string) string {
 	}
 	return path
 }
+
+// Release downloads keep their asset name unless renamed, so clio must recognise
+// them; anything else with "clio" in it is someone else's and must survive uninstall.
+func TestIsClioHookCommandsReleaseAssetNames(t *testing.T) {
+	ours := []string{
+		"clio", "clio.exe",
+		"clio-darwin-amd64", "clio-darwin-arm64",
+		"clio-linux-amd64", "clio-linux-arm64",
+		"clio-windows-amd64.exe", "clio-windows-arm64.exe",
+		"clio-darwin-arm64.exe", "clio-windows-amd64",
+	}
+	foreign := []string{
+		"clio-something", "cliox", "myclio", "clio-darwin", "clio-arm64",
+		"clio-darwin-arm64-old", "clio-darwin-arm64.bak", "clio-freebsd-amd64",
+		"clio-linux-386", "xclio-linux-amd64", "clio_linux_amd64", "clio.exe.old",
+		"clio-tools", "other-tool",
+	}
+	check := func(bin string, want bool) {
+		if got := isClioRecall(bin + " recall"); got != want {
+			t.Errorf("isClioRecall(%q) = %v, want %v", bin+" recall", got, want)
+		}
+		if got := isClioFileHistory(bin + " file-history --hook"); got != want {
+			t.Errorf("isClioFileHistory(%q) = %v, want %v", bin+" file-history --hook", got, want)
+		}
+	}
+	for _, name := range ours {
+		check(name, true)
+		check("/opt/bin/"+name, true)
+		check("'/Users/me/My Tools/"+name+"'", true)
+	}
+	for _, name := range foreign {
+		check(name, false)
+		check("/opt/other/"+name, false)
+	}
+	check("/opt/clio-darwin-arm64/other-tool", false)
+
+	// The arguments are still matched exactly.
+	for _, c := range []string{
+		"/x/clio-darwin-arm64 recall --all",
+		"/x/clio-darwin-arm64 file-history",
+		"/x/clio-darwin-arm64 file-history --hook extra",
+	} {
+		if isClioRecall(c) || isClioFileHistory(c) {
+			t.Errorf("%q must not be identified as clio's hook", c)
+		}
+	}
+}

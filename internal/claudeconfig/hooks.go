@@ -601,10 +601,16 @@ func ShellQuote(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
-// isClioName reports whether a binary path's base name is clio (clio.exe on Windows).
+// clioNameRe is the base names clio is installed under: `clio`, or a release
+// asset left as downloaded (`clio-<os>-<arch>`, the OS and arch names
+// release.yml builds with), each optionally with .exe. Deliberately not `clio-*`:
+// a hook recognised here is removed on uninstall, so another tool's hook must
+// never match.
+var clioNameRe = regexp.MustCompile(`^clio(-(darwin|linux|windows)-(amd64|arm64))?(\.exe)?$`)
+
+// isClioName reports whether a binary path's base name is one of clio's.
 func isClioName(path string) bool {
-	base := filepath.Base(path)
-	return base == "clio" || base == "clio.exe"
+	return clioNameRe.MatchString(filepath.Base(path))
 }
 
 // clioBinaryOf returns the binary path of a `<…/clio> args…` command: the exact

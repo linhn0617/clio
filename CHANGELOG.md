@@ -77,6 +77,13 @@ while Claude was working to sessions already indexed, run `clio index --full`.
 
 ### Fixed
 
+- clio's hooks are now recognised when the binary keeps its release file name
+  (`clio-<os>-<arch>`, for example `clio-darwin-arm64`), not only when it is named
+  `clio`. Before, each `install-hook` added another recall and file-history entry,
+  `uninstall-hook` reported that nothing was registered and `clio doctor` did not
+  see them. If you installed that way: running `install-hook` again removes the
+  duplicate file-history entries but not the duplicate recall entries; to get back
+  to one of each, run `clio uninstall-hook` and then `clio install-hook`.
 - **Messages typed while Claude Code was working were not indexed.** Claude Code
   records them as a queued-command attachment with no user event, so `search`,
   `show` and `read_session` never saw them. They are now indexed as user messages,
