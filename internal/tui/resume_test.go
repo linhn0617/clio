@@ -31,7 +31,7 @@ func TestCtrlRResume(t *testing.T) {
 		}
 	}
 	model := func(active tab, id string) Model {
-		m := step(t, newTest(d), tea.WindowSizeMsg{Width: 200, Height: 20})
+		m := step(t, newTest(d), tea.WindowSizeMsg{Width: 80, Height: 24})
 		m.active = active
 		m.search.results = []searchHit{{sessionUUID: id}}
 		m.browse.sessions = []sessions.Session{{UUID: id}}

@@ -39,11 +39,11 @@ type Model struct {
 	ctx           context.Context
 	resume        string // set by Ctrl-R: printed by the caller after the UI exits
 	resumeGen     int    // see resumeMsg
-	notice        string // shown in the tab bar until the next key
+	notice        string // shown in place of the tab bar until the next key
 }
 
 // noResumeNotice explains a Ctrl-R that found nothing to print.
-const noResumeNotice = "can't resume: transcript deleted, a Codex subagent, or a tool with no resume command"
+const noResumeNotice = "can't resume: transcript deleted, or session type not supported"
 
 // Resume is the command chosen with Ctrl-R, or "".
 func (m Model) Resume() string { return m.resume }
@@ -201,6 +201,9 @@ func (m Model) View() string {
 }
 
 func (m Model) tabBar() string {
+	if m.notice != "" { // in place of the labels: beside them it is cut at 80 columns
+		return clampRow("⚠ "+m.notice, m.width) + "\n"
+	}
 	var b strings.Builder
 	b.WriteString("clio ")
 	for i, n := range tabNames {
@@ -209,9 +212,6 @@ func (m Model) tabBar() string {
 		} else {
 			b.WriteString("  " + n)
 		}
-	}
-	if m.notice != "" {
-		b.WriteString("  ⚠ " + m.notice)
 	}
 	return clampRow(b.String(), m.width) + "\n"
 }
