@@ -104,7 +104,7 @@ func TestShowMarkdownStripsTerminalEscapes(t *testing.T) {
 	msgs := []sessions.Message{{Role: "assistant", Content: hostile}}
 	children := []sessions.Session{{UUID: "c1", AgentType: "a\x1b[2Jb", Title: "sub\x1b]52;c;QQ==\x07"}}
 	var buf bytes.Buffer
-	writeShowMarkdown(&buf, sess, msgs, children)
+	writeShowMarkdown(&buf, sess, msgs, children, "")
 	out := buf.String()
 	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
 		t.Fatalf("output carries a control byte: %q", out)

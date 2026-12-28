@@ -56,7 +56,7 @@ clio 主要缺的是語意搜尋，agentsview、cass、claude-history 和 claude
 - **claude-mem**：由 LLM 濃縮並帶進新 session 的筆記、網頁檢視器、可選的雲端同步。
 - **cass**：支援的 agent 多出許多、可跨多台電腦搜尋。
 - **engram**：由 agent 刻意記下的決策，可透過 Git 或可選的雲端分享。
-- **claude-history**：從 TUI 接續（resume）或分支（fork）對話。
+- **claude-history**：分支（fork）對話，以及從 TUI 直接接續（resume）；clio 是印出指令讓你貼上。
 
 其他專案的內容依據它們 2026 年 12 月時的 README、文件與原始碼，現況請以各專案為準。
 

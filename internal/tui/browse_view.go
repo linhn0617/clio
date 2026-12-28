@@ -331,7 +331,7 @@ func (v browseView) statusLine() string {
 	if v.err != nil {
 		return "⚠ " + v.err.Error()
 	}
-	return fmt.Sprintf("%d sessions · ↑/↓ navigate · ⏎ expand · tab switch view · esc quit", len(v.sessions))
+	return fmt.Sprintf("%d sessions · ↑/↓ navigate · ⏎ expand · ^R resume · tab switch view · esc quit", len(v.sessions))
 }
 
 // humanTokens compacts a token count for the list row ("1.2M", "34k").

@@ -56,7 +56,7 @@ The others also offer things clio does not, for example:
 - **claude-mem**: notes condensed by an LLM and loaded into new sessions, a web viewer, and optional cloud sync.
 - **cass**: many more agents, and search across several machines.
 - **engram**: decisions the agent records on purpose, shareable through Git or an optional cloud.
-- **claude-history**: resuming or forking a conversation from its TUI.
+- **claude-history**: forking a conversation, and resuming one directly from its TUI (clio prints the command for you to paste).
 
 Entries about other projects come from their READMEs, docs and source code as of December 2026; check there for current behaviour.
 
@@ -137,7 +137,7 @@ Claude calls clio over MCP to answer. While Claude Code runs, clio's MCP server 
 
 ```
 clio tui                        # interactive dashboard: search/browse/activity/ask
-clio search "驗證 流程"          # full-text search (CJK + code)
+clio search "驗證 流程"          # full-text search (CJK + code); prints how to resume each session
 clio ask "how did we fix that auth bug"   # cited evidence bundle for a question (no generation)
 clio list --since 7d --touched auth.ts    # browse recent sessions, filter by activity
 clio show <session-id>          # print a full conversation (markdown|json|raw)

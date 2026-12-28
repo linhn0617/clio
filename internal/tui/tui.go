@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/linhn0617/clio/internal/db"
+	"github.com/linhn0617/clio/internal/sessions"
 )
 
 // tabNames are the tab-bar labels, indexed by tab.
@@ -35,6 +36,65 @@ type Model struct {
 	browse        browseView
 	activity      activityView
 	ask           askView
+	ctx           context.Context
+	resume        string // set by Ctrl-R: printed by the caller after the UI exits
+	resumeGen     int    // see resumeMsg
+	notice        string // shown in place of the tab bar until the next key
+}
+
+// noResumeNotice explains a Ctrl-R that found nothing to print.
+const noResumeNotice = "can't resume: transcript deleted, or session type not supported"
+
+// Resume is the command chosen with Ctrl-R, or "".
+func (m Model) Resume() string { return m.resume }
+
+// resumeMsg carries the looked-up command. A key pressed since the Ctrl-R bumps
+// resumeGen, so an answer the user has moved on from is dropped.
+type resumeMsg struct {
+	gen int
+	id  string
+	cmd string
+	err error
+}
+
+// selectedSession is the session Ctrl-R acts on, or "".
+func (m Model) selectedSession() string {
+	switch m.active {
+	case tabSearch:
+		return m.search.selectedSession()
+	case tabBrowse:
+		return m.browse.selectedSession()
+	}
+	return ""
+}
+
+// lookupResume reads the selected session's resume command off the UI goroutine:
+// the index has one connection, which a slow query may be holding.
+func (m Model) lookupResume() tea.Cmd {
+	id, gen, database, ctx := m.selectedSession(), m.resumeGen, m.db, orBackground(m.ctx)
+	if id == "" || database == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		c, err := sessions.ResumeCommand(ctx, database, id)
+		return resumeMsg{gen: gen, id: id, cmd: c, err: err}
+	}
+}
+
+// applyResume quits with the command, or says why there is none.
+func (m Model) applyResume(msg resumeMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case msg.gen != m.resumeGen || msg.id != m.selectedSession():
+		return m, nil
+	case msg.err != nil:
+		m.notice = "can't resume: " + oneLine(msg.err.Error())
+		return m, nil
+	case msg.cmd == "":
+		m.notice = noResumeNotice
+		return m, nil
+	}
+	m.resume = msg.cmd
+	return m, tea.Quit
 }
 
 // New builds the root model over an open index. ctx is threaded into every
@@ -43,6 +103,7 @@ type Model struct {
 func New(ctx context.Context, database *db.DB, source string) Model {
 	return Model{
 		db:       database,
+		ctx:      ctx,
 		search:   searchView{db: database, ctx: ctx, source: source},
 		browse:   browseView{db: database, ctx: ctx, source: source},
 		activity: activityView{db: database, ctx: ctx, source: source},
@@ -68,8 +129,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Reserve the tab-bar row when sizing the sub-views, clamped to ≥1 so a
 		// tiny terminal doesn't underflow to 0 (which renders as an unsized 24).
 		return m.routeAll(tea.WindowSizeMsg{Width: msg.Width, Height: max(msg.Height-1, 1)})
+	case resumeMsg:
+		return m.applyResume(msg)
 	case tea.KeyMsg:
+		m.notice = ""
+		m.resumeGen++
 		switch msg.String() {
+		case "ctrl+r":
+			return m, m.lookupResume()
 		case "ctrl+c", "esc":
 			return m, tea.Quit
 		case "tab":
@@ -134,6 +201,9 @@ func (m Model) View() string {
 }
 
 func (m Model) tabBar() string {
+	if m.notice != "" { // in place of the labels: beside them it is cut at 80 columns
+		return clampRow("⚠ "+m.notice, m.width) + "\n"
+	}
 	var b strings.Builder
 	b.WriteString("clio ")
 	for i, n := range tabNames {

@@ -67,6 +67,12 @@ func newShowCmd() *cobra.Command {
 				return err
 			}
 
+			// Best effort: a failed lookup only leaves the command out.
+			resume, rerr := sessions.ResumeCommand(cmd.Context(), database, sess.UUID)
+			if rerr != nil {
+				resume = ""
+			}
+
 			switch format {
 			case "json":
 				type subagentOut struct {
@@ -95,7 +101,8 @@ func newShowCmd() *cobra.Command {
 					Messages  []jsonMessage    `json:"messages"`
 					Subagents []subagentOut    `json:"subagents,omitempty"`
 					RawPruned bool             `json:"raw_pruned,omitempty"`
-				}{sess, toJSONMessages(msgs), subs, rawPruned})
+					Resume    string           `json:"resume,omitempty"`
+				}{sess, toJSONMessages(msgs), subs, rawPruned, resume})
 			case "raw":
 				sawPruned, err := writeRaw(os.Stdout, msgs)
 				if err != nil {
@@ -121,7 +128,7 @@ func newShowCmd() *cobra.Command {
 				}
 				return nil
 			case "markdown", "":
-				writeShowMarkdown(os.Stdout, sess, msgs, children)
+				writeShowMarkdown(os.Stdout, sess, msgs, children, resume)
 				if includeSubagents {
 					for _, c := range children {
 						cmsgs, _, err := sessions.GetMessages(cmd.Context(), database, c.UUID, 0, limit, !noToolOutput, true)
@@ -148,11 +155,14 @@ func newShowCmd() *cobra.Command {
 }
 
 // writeShowMarkdown renders the human-readable `show` view of one session.
-func writeShowMarkdown(w io.Writer, sess sessions.Session, msgs []sessions.Message, children []sessions.Session) {
+func writeShowMarkdown(w io.Writer, sess sessions.Session, msgs []sessions.Message, children []sessions.Session, resume string) {
 	fmt.Fprintf(w, "# %s\n\n_%s · %s · %d turns_\n\n",
 		termsafe.Strip(orPlaceholder(sess.Title, "(untitled session)")), termsafe.Strip(sess.ProjectPath), formatTS(sess.StartedAt), sess.TurnCount)
 	if note := subagentNote(sess); note != "" {
 		fmt.Fprintf(w, "_%s_\n\n", note)
+	}
+	if resume != "" {
+		fmt.Fprintf(w, "Resume: %s\n\n", resume)
 	}
 	writeMarkdownMessages(w, msgs)
 	if sec := formatSubagentsSection(children); sec != "" {
