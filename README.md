@@ -152,6 +152,7 @@ clio file-history internal/search/rank.go  # which past sessions read/edited thi
 clio doctor                     # health check, plus hook / MCP / lease / index-freshness checks
 clio doctor --quick             # skips the whole-database scans (db integrity, FTS content check, FTS bloat); FTS row counts still compared
 clio prune-raw --older-than 30d --vacuum   # reclaim space: blank restorable old raw_json (reversible via index --full; with raw-retention set, run clio config raw-retention off first)
+clio forget <id>                # delete one session from the index and keep it out (or --project <path>; lists and asks first)
 clio config raw-retention 14d   # keep raw_json only for sessions active in the last 14 days, from now on; sessions with no timestamp keep it too (restore: clio config raw-retention off, then clio index --full)
 ```
 
@@ -173,7 +174,7 @@ Short queries (1-2 characters, e.g. most CJK words) automatically fall back to a
 
 ### When Claude Code deletes old transcripts
 
-Claude Code deletes session transcripts older than `cleanupPeriodDays` (default **30** days) from `~/.claude/projects/`. clio keeps the indexed copy of a session after its transcript is deleted, so search, `ask`, `show` and usage keep working on older history. To keep the original transcripts as well, raise `cleanupPeriodDays` in `~/.claude/settings.json` (e.g. `"cleanupPeriodDays": 365`). `clio doctor` reports how many sessions are retained this way; `clio index --purge-missing` deletes them from the index (it refuses while `clio mcp` holds the index lock, and refuses when many tracked files went missing within 24 hours of each other (batches more than 24 hours apart count separately), which usually means an unmounted directory rather than deletions — add `--force` to delete anyway).
+Claude Code deletes session transcripts older than `cleanupPeriodDays` (default **30** days) from `~/.claude/projects/`. clio keeps the indexed copy of a session after its transcript is deleted, so search, `ask`, `show` and usage keep working on older history. To keep the original transcripts as well, raise `cleanupPeriodDays` in `~/.claude/settings.json` (e.g. `"cleanupPeriodDays": 365`). `clio doctor` reports how many sessions are retained this way; `clio index --purge-missing` deletes them from the index (it refuses while `clio mcp` holds the index lock, and refuses when many tracked files went missing within 24 hours of each other (batches more than 24 hours apart count separately), which usually means an unmounted directory rather than deletions — add `--force` to delete anyway). To remove chosen sessions only, use `clio forget`.
 
 ## What clio indexes
 

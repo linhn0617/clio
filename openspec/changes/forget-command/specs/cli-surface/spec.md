@@ -9,7 +9,9 @@ list the sessions and ask before deleting; `--yes` SHALL skip the question and `
 SHALL delete nothing. Without a terminal to ask on and without `--yes`, it SHALL refuse.
 It SHALL NOT change or delete a transcript, and SHALL say when one still exists. It SHALL
 say that deleted text can remain in the database file until a vacuum, unless `--vacuum`
-was given.
+was given; `--vacuum` SHALL fail rather than claim success when such text may remain.
+`--list` SHALL print the ids of forgotten sessions. `clio doctor` SHALL NOT report a
+forgotten transcript as missing from the index.
 
 #### Scenario: Forget one session
 
@@ -27,10 +29,27 @@ was given.
 - **WHEN** the user forgets `/x/foo` and `/x/foo-bar` is also indexed
 - **THEN** the sessions of `/x/foo-bar` SHALL be kept
 
+#### Scenario: Guessed project
+
+- **WHEN** a session names no folder, so that its stored project is a guess from the
+  transcript's directory name
+- **THEN** `--project` SHALL list it and leave it in the index
+
+#### Scenario: Interrupted question
+
+- **WHEN** the user presses Ctrl-C at the question
+- **THEN** the command SHALL exit and delete nothing
+
 #### Scenario: MCP server running
 
 - **WHEN** `clio mcp` holds the index lock
 - **THEN** the command SHALL exit with an error and delete nothing
+
+#### Scenario: Vacuum
+
+- **WHEN** `clio forget <id> --vacuum` succeeds
+- **THEN** the database file and its write-ahead log SHALL hold no conversation text that only the
+  forgotten session contained
 
 #### Scenario: Undo
 

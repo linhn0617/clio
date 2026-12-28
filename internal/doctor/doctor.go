@@ -671,12 +671,14 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 	}
 	defer rows.Close()
 	var tracked []string
+	isTracked := map[string]bool{}
 	for rows.Next() {
 		var path string
 		if serr := rows.Scan(&path); serr != nil {
 			return false, "", serr
 		}
 		tracked = append(tracked, path)
+		isTracked[path] = true
 	}
 	if rerr := rows.Err(); rerr != nil {
 		return false, "", rerr
@@ -687,6 +689,11 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 		if rs.IsTranscript != nil {
 			transcripts[rs.Dir] = rs.IsTranscript
 		}
+	}
+
+	forgotten, ferr := ingest.NewWithBuiltinSources(database, nil).ForgottenFiles()
+	if ferr != nil {
+		return false, "", ferr
 	}
 
 	ok = true
@@ -700,9 +707,13 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 		}
 		isTranscript := transcripts[root]
 		accepted := func(p string) bool { return isTranscript == nil || isTranscript(root, p) }
-		var onDisk, n int
+		var onDisk, n, left int
 		for _, p := range files {
-			if accepted(p) {
+			switch {
+			case !accepted(p):
+			case !isTracked[p] && forgotten(p):
+				left++ // kept out on purpose: not a gap
+			default:
 				onDisk++
 			}
 		}
@@ -716,7 +727,10 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 		}
 		part := fmt.Sprintf("%s: %d on disk, %d tracked", filepath.Base(root), onDisk, n)
 		if isTranscript != nil {
-			part += fmt.Sprintf(", %d ignored", len(files)-onDisk)
+			part += fmt.Sprintf(", %d ignored", len(files)-onDisk-left)
+		}
+		if left > 0 {
+			part += fmt.Sprintf(", %d forgotten", left)
 		}
 		parts = append(parts, part)
 	}

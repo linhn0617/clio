@@ -298,6 +298,10 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 	if scoped, ok := pass[src.Name()]; ok {
 		src = scoped
 	}
+	// Before the file is read; commit checks again under the write lock.
+	if skip, err := isForgotten(ing.db, pathIDs(src, path)...); err != nil || skip {
+		return 0, false, err
+	}
 	fi, err := os.Stat(path)
 	if err != nil {
 		return 0, false, err
@@ -423,6 +427,9 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 	}
 	n, err := ing.commit(kind, res.Session, res.Messages, res.ClioIDs, res.Usage, fst, rawCutoff)
 	if err != nil {
+		if errors.Is(err, errForgotten) {
+			return 0, false, nil
+		}
 		if errors.Is(err, errSourceConflict) {
 			return 0, false, nil // refused as a cross-source conflict (recorded for doctor)
 		}
@@ -615,6 +622,14 @@ func (ing *Ingester) commit(kind changeKind, sess model.Session, msgs []model.Me
 	}
 	if fi.Size() != fs.LastSize || fi.ModTime().UnixNano() != fs.LastMTime {
 		return 0, errStaleSnapshot
+	}
+
+	// Forgotten since the file was opened, or under an id only its content names.
+	ids := append(db.SubagentParents(fs.SourceFile), sess.UUID, sess.ParentSession)
+	if skip, err := isForgotten(tx, ids...); err != nil {
+		return 0, err
+	} else if skip {
+		return 0, errForgotten
 	}
 
 	// Cross-source uuid collision, detected inside the write transaction so it is

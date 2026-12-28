@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the transcript has been deleted, for a Codex subagent, or when the tool has no
   resume command (Antigravity). The
   JSON output of `search` gains `Resume` and that of `show` gains `resume`.
+- `clio forget <id>` and `clio forget --project <path>` delete sessions, with their
+  subagents, from the index and keep them from being indexed again. They list what would
+  be deleted and ask first; `--vacuum` also clears the deleted text from the database
+  file, `--undo` allows a session again. Transcripts are never touched. Migration 0020
+  adds one small table.
 
 ## [0.26.1] - 2026-12-28
 

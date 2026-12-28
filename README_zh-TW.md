@@ -151,6 +151,7 @@ clio file-history internal/search/rank.go  # 哪些過去的 session 讀過／�
 clio doctor                     # 健康檢查，另含 hook／MCP／lease／索引新鮮度檢查
 clio doctor --quick             # 略過全庫掃描（db integrity、FTS 內容檢查、FTS bloat）；FTS 筆數比對照常執行
 clio prune-raw --older-than 30d --vacuum   # 回收空間：清空可還原的舊 raw_json（用 index --full 可復原；若設了 raw-retention，先 clio config raw-retention off）
+clio forget <id>                # 從索引刪掉一個 session 並不再收回（或 --project <路徑>；會先列出再詢問）
 clio config raw-retention 14d   # 之後只保留最近 14 天內有活動的 session 的 raw_json，沒有時間戳的 session 也保留（還原：clio config raw-retention off，再 clio index --full）
 ```
 
@@ -172,7 +173,7 @@ hook 讓 Claude 自動在 session 之間帶上下文。`clio setup` 會一併安
 
 ### Claude Code 刪掉舊逐字稿時
 
-Claude Code 會把超過 `cleanupPeriodDays`（預設 **30** 天）的 session 逐字稿從 `~/.claude/projects/` 刪掉。逐字稿被刪後，clio 仍保留該 session 已索引的副本，所以搜尋、`ask`、`show` 與用量在較舊的歷史上照常可用。若也想保留原始逐字稿，請在 `~/.claude/settings.json` 調高 `cleanupPeriodDays`（例如 `"cleanupPeriodDays": 365`）。`clio doctor` 會顯示以這種方式保留的 session 數；`clio index --purge-missing` 會把它們從索引刪除（`clio mcp` 持有索引鎖時會拒絕；24 小時內（含）大量消失時也會拒絕（相隔超過 24 小時的批次分開計算），那通常是目錄沒掛載而不是真的刪除，可加 `--force` 覆寫）。
+Claude Code 會把超過 `cleanupPeriodDays`（預設 **30** 天）的 session 逐字稿從 `~/.claude/projects/` 刪掉。逐字稿被刪後，clio 仍保留該 session 已索引的副本，所以搜尋、`ask`、`show` 與用量在較舊的歷史上照常可用。若也想保留原始逐字稿，請在 `~/.claude/settings.json` 調高 `cleanupPeriodDays`（例如 `"cleanupPeriodDays": 365`）。`clio doctor` 會顯示以這種方式保留的 session 數；`clio index --purge-missing` 會把它們從索引刪除（`clio mcp` 持有索引鎖時會拒絕；24 小時內（含）大量消失時也會拒絕（相隔超過 24 小時的批次分開計算），那通常是目錄沒掛載而不是真的刪除，可加 `--force` 覆寫）。只想刪掉指定的 session，用 `clio forget`。
 
 ## clio 索引哪些內容
 

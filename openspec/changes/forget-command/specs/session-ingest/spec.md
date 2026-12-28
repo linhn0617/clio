@@ -5,7 +5,9 @@
 The system SHALL keep the ids of forgotten sessions and SHALL skip their transcripts, and
 those of their subagents, in every index pass, including `--full` and the file watcher.
 Deleting the rows and recording the id SHALL happen in one transaction. The record SHALL
-hold no title, path or text.
+hold no title, path or text. A subagent belongs to a session when it names it as its
+parent or when its transcript lies anywhere beneath that session's `subagents` folder. An
+empty id SHALL never be recorded or matched.
 
 #### Scenario: Transcript still exists
 

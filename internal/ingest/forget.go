@@ -1,0 +1,197 @@
+package ingest
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/linhn0617/clio/internal/db"
+)
+
+// errForgotten aborts a commit whose session, or its parent, was forgotten.
+var errForgotten = errors.New("session was forgotten")
+
+// ErrNotIndexed means Forget found no such session.
+var ErrNotIndexed = errors.New("session is not in the index")
+
+type rowQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// isForgotten reports whether any of ids was forgotten. Empty ones never count: a
+// top-level session has an empty parent.
+func isForgotten(q rowQuerier, ids ...string) (bool, error) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	var n int
+	err := q.QueryRow(`SELECT count(*) FROM forgotten_sessions WHERE session_uuid <> ''
+		AND session_uuid IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...).Scan(&n)
+	return n > 0, err
+}
+
+// pathIDs returns the id of the session a transcript belongs to, then those of the
+// sessions whose folder holds it as a subagent's, without reading the file. The first
+// can be empty: some Codex files name their session only inside.
+func pathIDs(src Source, path string) []string {
+	return append([]string{src.SessionIDFromPath(path)}, db.SubagentParents(path)...)
+}
+
+// ForgottenFiles returns a test for transcripts that are left out of the index
+// because their session was forgotten. It reads the file when the path does not tell,
+// so ask only about files that are not indexed.
+func (ing *Ingester) ForgottenFiles() (func(path string) bool, error) {
+	list, err := ing.Forgotten(context.Background())
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") { // read-only, not migrated yet
+			return func(string) bool { return false }, nil
+		}
+		return nil, err
+	}
+	ids := make(map[string]bool, len(list))
+	for _, f := range list {
+		ids[f.UUID] = f.UUID != ""
+	}
+	return func(path string) bool {
+		src := ing.sourceFor(path)
+		if src == nil || len(list) == 0 {
+			return false
+		}
+		for _, id := range pathIDs(src, path) {
+			if ids[id] {
+				return true
+			}
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		res, err := src.ParseFile(ing, f, 0, 0, path)
+		return err == nil && (ids[res.Session.UUID] || ids[res.Session.ParentSession])
+	}, nil
+}
+
+// ForgottenSession is one row of forgotten_sessions.
+type ForgottenSession struct {
+	UUID string
+	At   int64
+}
+
+// Forgotten lists the forgotten sessions, newest first.
+func (ing *Ingester) Forgotten(ctx context.Context) ([]ForgottenSession, error) {
+	rows, err := ing.db.QueryContext(ctx, `SELECT session_uuid, forgotten_at FROM forgotten_sessions ORDER BY forgotten_at DESC, session_uuid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ForgottenSession
+	for rows.Next() {
+		var f ForgottenSession
+		if err := rows.Scan(&f.UUID, &f.At); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// Forget deletes a session and its subagents from the index and records the id, in one
+// transaction, so that no later pass reads them back in. Only the given id is recorded:
+// its subagents are skipped through it, which lets Unforget restore them together.
+func (ing *Ingester) Forget(ctx context.Context, uuid string) error {
+	if uuid == "" {
+		return errors.New("a session without an id cannot be forgotten")
+	}
+	tx, err := ing.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	gone := map[string]bool{}
+	files := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT uuid, source_file FROM sessions s WHERE uuid = ? OR `+db.SubagentOfSQL("s"),
+		append([]any{uuid}, db.SubagentOfArgs(uuid)...)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, file string
+		if err := rows.Scan(&id, &file); err != nil {
+			return err
+		}
+		gone[id], files[file] = true, true
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if !gone[uuid] {
+		return fmt.Errorf("%w: %s", ErrNotIndexed, uuid)
+	}
+
+	// A session can have more than one tracked file (a copy in another folder), and
+	// ingest_state holds their paths.
+	rows, err = tx.QueryContext(ctx, `SELECT source_file FROM ingest_state`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var file string
+		if err := rows.Scan(&file); err != nil {
+			return err
+		}
+		if src := ing.sourceFor(file); src != nil {
+			ids := pathIDs(src, file)
+			if gone[ids[0]] || slices.Contains(ids[1:], uuid) {
+				files[file] = true
+			}
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+
+	for id := range gone {
+		for _, q := range []string{
+			`DELETE FROM tool_calls WHERE message_id IN (SELECT id FROM messages WHERE session_uuid = ?)`,
+			`DELETE FROM tool_targets WHERE session_uuid = ?`,
+			`DELETE FROM messages WHERE session_uuid = ?`, // messages_fts follows by trigger
+			`DELETE FROM session_usage WHERE session_uuid = ?`,
+			`DELETE FROM source_conflicts WHERE uuid = ?`,
+			`DELETE FROM sessions WHERE uuid = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, q, id); err != nil {
+				return err
+			}
+		}
+	}
+	for file := range files {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM ingest_state WHERE source_file = ?`, file); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO forgotten_sessions(session_uuid, forgotten_at) VALUES (?, ?)`, uuid, time.Now().Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Unforget lets the session be indexed again and reports whether it was forgotten. The
+// next pass reads it in, if its transcript still exists.
+func (ing *Ingester) Unforget(ctx context.Context, uuid string) (bool, error) {
+	res, err := ing.db.ExecContext(ctx, `DELETE FROM forgotten_sessions WHERE session_uuid = ?`, uuid)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}

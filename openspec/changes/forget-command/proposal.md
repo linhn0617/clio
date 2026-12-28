@@ -14,7 +14,10 @@ it back in.
   `--dry-run` only lists.
 - **session-ingest**: a forgotten session is remembered by id, so no index run brings it
   back, `--full` included. `clio forget --undo <session-id>` lifts that; the session
-  returns with the next index run if its transcript still exists.
+  returns with the next index run if its transcript still exists. `--list` prints the
+  forgotten ids, as nothing else shows them any more.
+- `clio doctor` counts forgotten transcripts apart, so that they are not reported as a
+  gap in the index.
 - clio still never deletes or changes a transcript.
 
 ## Design
@@ -28,10 +31,18 @@ it back in.
 - **Running `clio mcp`.** The command refuses, as `--purge-missing` does: a server from an
   older version does not know the table and would index the session again.
 - **Bytes on disk.** Deleted rows stay in free pages of the database file until it is
-  vacuumed. The command says so, and `--vacuum` does it right away, as in `prune-raw`.
-  It needs free disk space of about the size of the index.
+  vacuumed. The command says so, and `--vacuum` does it right away; `clio forget
+  --vacuum` alone does it later. Unlike `prune-raw`, it fails if the full-text index or
+  the write-ahead log could not be cleaned, as either can hold deleted text. It needs
+  free disk space of up to about twice the size of the index.
 
 ## Not covered
+
+- Ids of the session's calls to clio's own MCP tools (`excluded_tool_uses`) and the
+  account's last quota reading (`quota_snapshots`). Neither table records a session, and
+  neither holds conversation text.
+- A clio older than this command, which does not know the list and would index the
+  session again.
 
 - Text from the session that another session quotes, for example a recall digest or the
   output of a `clio search` run by an agent. It belongs to that other session.
@@ -42,4 +53,4 @@ it back in.
 
 - New migration (one table, no rewrite of existing rows).
 - New: `internal/cli/forget.go`. Changed: `internal/ingest`, `internal/cli/root.go`,
-  `docs/USAGE.md`, both READMEs, `CHANGELOG.md`.
+  `internal/doctor`,   `docs/USAGE.md`, both READMEs, `CHANGELOG.md`.

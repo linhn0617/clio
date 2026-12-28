@@ -427,6 +427,51 @@ instead of blank lines; `--format markdown` is unaffected.
 一律 fail-closed）。prune 過的 session 跑 `clio show --format raw|json` 會印提示與
 還原指令而非空行；`--format markdown` 不受影響。
 
+### `clio forget` — delete chosen sessions / 刪除指定的 session
+
+Deletes one session, or every indexed session of a project, from the index together with
+its subagents, and keeps it out of later index runs, `--full` included. It lists what
+would be deleted and asks first. Transcripts are never touched; when one still exists the
+command says so. If the transcript is already gone, clio has the only copy and deleting
+it cannot be undone.
+
+With `--project`, a session whose project clio could only guess (its transcript names no
+folder) is left alone and listed; forget it by its id.
+
+從索引刪掉一個 session，或某個專案所有已索引的 session，連同子代理；之後的索引（含
+`--full`）也不會再收回來。會先列出要刪的內容再詢問。逐字稿不會動，還在的話會告訴你。
+逐字稿已經不在時，clio 手上是唯一一份，刪掉就無法復原。
+
+`--project` 遇到專案路徑只能用猜的 session（逐字稿沒有記錄資料夾）會略過並列出來；
+要刪的話用它的 id。
+
+| Flag | English | 中文 |
+|------|---------|------|
+| `--project <path>` | Every indexed session of this path and anything beneath; later sessions there are indexed as usual | 這個路徑（含底下）所有已索引的 session；之後的新 session 照常索引 |
+| `--dry-run` | List only | 只列出 |
+| `--yes`, `-y` | Do not ask (needed without a terminal) | 不詢問（沒有終端機時必須加） |
+| `--vacuum` | Rebuild the database file so no deleted text stays in it; also works on its own afterwards. Needs free disk space of up to about twice the size of the index | 重整資料庫檔，讓刪掉的文字不留在檔案裡；也可以事後單獨跑。需要的磁碟空間最多約為索引大小的兩倍 |
+| `--list` | Ids of forgotten sessions | 列出已忘掉的 session id |
+| `--undo <id>` | Let a session (full id) be indexed again, if its transcript still exists | 讓某個 session（完整 id）可以再被索引，前提是逐字稿還在 |
+
+```bash
+clio forget 3f2a91c0 --dry-run             # preview / 預覽
+clio forget 3f2a91c0 --vacuum              # one session, and clean the file / 一個 session，並清乾淨檔案
+clio forget --project ~/Projects/secret    # a whole project / 整個專案
+```
+
+Not covered: text of the session that another session quotes, such as an agent's `clio
+search` output. Usage totals drop by what the session used. What stays, besides the id
+and the time: the random ids of the session's calls to clio's own MCP tools, and the
+account's last quota reading, neither of which is conversation text. A clio older than
+this command does not know the list and would index a forgotten session again. Stop `clio mcp` (Claude Code)
+first; the command refuses while it runs.
+
+不包含：其他 session 引用過的內容（例如代理跑 `clio search` 的輸出）。用量總計會減少。除了 id 與時間，還會留下該 session 呼叫 clio 自己的 MCP 工具
+時的隨機 id，以及帳號最後一次的額度讀數，兩者都不是對話文字。沒有這個指令的舊版 clio 不認得
+這份名單，會把忘掉的 session 再收回來。
+要先停掉 `clio mcp`（Claude Code），執行中會拒絕。
+
 ### `clio config raw-retention` — keep raw_json for a rolling window / 滾動保留 raw_json
 
 Set once, and clio keeps `raw_json` only for sessions whose last activity is
@@ -687,6 +732,8 @@ EN:
   PreToolUse hook injects session titles; both come from your own index only.
   After a compaction the SessionStart hook also quotes your own messages from that
   conversation's transcript, redacted as at ingest.
+- [`clio forget`](#clio-forget--delete-chosen-sessions--刪除指定的-session) deletes chosen
+  sessions from the index and keeps them out; no conversation text of theirs is kept.
 - All local; no telemetry, no cloud sync.
 - `setup`/`install-mcp`/`install-hook`/`uninstall-*` *do* rewrite `~/.claude.json` /
   `~/.claude/settings.json` (read-modify-atomic-write, with a `.bak` of the
@@ -711,6 +758,8 @@ EN:
   --tail-runes 0` 可關掉那一節），PreToolUse hook 注入的是 session 標題；都只來自你自己
   的索引。
   壓縮後 SessionStart hook 另外會引用該對話逐字稿裡你自己打的訊息，遮蔽方式同 ingest。
+- [`clio forget`](#clio-forget--delete-chosen-sessions--刪除指定的-session) 可從索引刪掉指定的
+  session 並不再收回；不保留它的任何對話文字。
 - 全部本機；無遙測、無雲端同步。
 - `setup`/`install-mcp`/`install-hook`/`uninstall-*` **會**改寫 `~/.claude.json` /
   `~/.claude/settings.json`（read-modify-atomic-write，並保留改動前內容的
@@ -742,6 +791,7 @@ clio show <uuid-or-prefix> [--format markdown|json|raw] [--no-tool-output]
 clio activity --by file|command|tool|pattern|url [--since 7d] [--project X]
 clio index [--full]                              # (re)index manually
 clio config raw-retention [14d|off]              # rolling raw_json retention (restore: clio config raw-retention off, then clio index --full)
+clio forget <id> | --project X [--dry-run] [--yes] [--vacuum]   # delete from the index and keep out (--list, --undo <id>)
 clio recall [--tail-runes N]                     # recent-activity digest (current project), headed by the last session's closing message
 clio file-history <path> [--since 7d] [--limit N] # sessions that touched a file, newest first
 clio doctor                                      # health check
