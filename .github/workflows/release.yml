@@ -45,20 +45,35 @@ jobs:
           go run ./cmd/clio-mcpb -version "$VERSION" -dist dist
           cd dist && shasum -a 256 * > SHASUMS256.txt
 
+      # The MCP Registry keeps the hash of the first clio.mcpb for good, so a re-run must
+      # not replace the files of a release that is out. A draft left by an interrupted
+      # upload is not out (this endpoint answers 404) and its files are uploaded again.
+      - name: Check whether the release is already out
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if out="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --silent 2>&1)"; then
+            echo "overwrite=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$out" == *"HTTP 404"* ]]; then
+            echo "overwrite=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$out"
+            exit 1
+          fi
+
       - name: Publish release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: dist/*
-          # The MCP Registry keeps the hash of the first clio.mcpb for good, so a re-run
-          # must not replace the files of a release that is already out.
-          overwrite_files: false
+          overwrite_files: ${{ steps.existing.outputs.overwrite }}
           generate_release_notes: true
 
   # Publishes the release's server.json to the MCP Registry, which accepts an identity token
-  # from any job of any repository of this owner. So id-token: write goes only to jobs that
-  # run no code from this repository or its dependencies: this one and coverage-upload in ci.yml.
-  # A version in the Registry cannot be replaced or removed, and a pre-release would be
-  # listed as the latest, so tags with a hyphen (v1.2.3-rc.1) stop at the GitHub release.
+  # from any job of any repository of this owner. So this is the only job with
+  # id-token: write, and it runs no code from this repository or its dependencies.
+  # A version in the Registry cannot be replaced, and a pre-release would be listed as
+  # the latest, so tags with a hyphen (v1.2.3-rc.1) stop at the GitHub release.
   registry:
     needs: release
     if: ${{ !contains(github.ref_name, '-') }}
@@ -84,7 +99,10 @@ jobs:
       - name: Check that server.json describes this release
         run: |
           jq -e --arg v "${GITHUB_REF_NAME#v}" --arg h "$(shasum -a 256 clio.mcpb | cut -d' ' -f1)" \
-            '.version == $v and .packages[0].fileSha256 == $h' server.json
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/clio.mcpb" \
+            '.name == "io.github.linhn0617/clio" and .version == $v and (has("remotes") | not)
+             and (.packages | length) == 1 and .packages[0].identifier == $url
+             and .packages[0].fileSha256 == $h' server.json
 
       - name: Publish
         run: |
