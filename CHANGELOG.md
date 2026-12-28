@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Code token usage was counted once per transcript line instead of once per
+  response, so `clio usage` and the usage summaries reported totals about two to three
+  times too high. Usage is now deduplicated by `message.id`. Migration 0019 records
+  which algorithm computed each total, and the next index run recomputes the old
+  ones from their transcripts; messages are not rewritten. Restart Claude Code after
+  upgrading so that the old `clio mcp` exits; totals it writes in the meantime are
+  recomputed by the next index run of the new version.
+- Limitation: a session whose transcript has been deleted cannot be recomputed. Its
+  old, possibly overstated totals stay and are marked `[stale]`; `clio doctor` counts
+  these sessions.
+- The `stale` fields in JSON output (`usage_stale` in `clio list --json`, `stale` and
+  `stale_sessions` in `clio usage --json` and the MCP usage summary) are now also true
+  for Claude Code sessions whose totals an older clio computed and that have not been
+  recomputed yet. They used to mean only that the last usage scan had failed.
+
 ## [0.26.0] - 2026-12-28
 
 There is no new migration and no reindex is required.

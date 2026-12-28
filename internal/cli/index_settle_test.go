@@ -71,3 +71,17 @@ func TestCheckPrunedResidualsSkipsStillChangingFiles(t *testing.T) {
 		t.Errorf("err = %v, stderr = %q; want the residual reported", err, errOut.String())
 	}
 }
+
+func TestPrintIndexSummaryReportsRecomputedUsage(t *testing.T) {
+	var out, errOut bytes.Buffer
+	printIndexSummary(&out, &errOut, ingest.Stats{FilesScanned: 3, FilesSkipped: 3, UsageRecomputed: 2})
+	want := "indexed: 3 files (0 ingested, 3 skipped), 0 messages added\nusage recomputed for 2 session(s) from unchanged transcripts\n"
+	if out.String() != want {
+		t.Fatalf("out=%q want %q", out.String(), want)
+	}
+	out.Reset()
+	printIndexSummary(&out, &errOut, ingest.Stats{FilesScanned: 1, FilesSkipped: 1})
+	if strings.Contains(out.String(), "usage") {
+		t.Fatalf("nothing recomputed, yet: %q", out.String())
+	}
+}

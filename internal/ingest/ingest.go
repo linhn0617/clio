@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/linhn0617/clio/internal/db"
@@ -42,6 +43,11 @@ type Ingester struct {
 	// before any writes. Tests use it to mutate the on-disk file and exercise
 	// the re-validation guard. Always nil in production.
 	preCommitHook func()
+	// preRescanHook, if non-nil, runs just before a usage-only rescan reads the
+	// file. Tests only.
+	preRescanHook func(*os.File)
+	// usageRecomputed counts successful usage-only recomputes, for Stats.
+	usageRecomputed atomic.Int64
 	// settle paces a forced ingest's retries of a file that changed while it was
 	// read. New sets the production values; tests shorten them.
 	settle settlePolicy
@@ -105,6 +111,9 @@ type Stats struct {
 	// `clio index` reuses both for its sweep and its residual check.
 	RawCutoff    int64
 	RawRetention string
+	// UsageRecomputed counts sessions whose outdated usage aggregate was
+	// recomputed from a transcript that had nothing new to index.
+	UsageRecomputed int
 }
 
 // IngestAll walks projectsDir and ingests every .jsonl file. force re-ingests
@@ -137,6 +146,7 @@ func (ing *Ingester) IngestAll(ctx context.Context, projectsDir string, force bo
 		}
 	}
 	st := Stats{RawCutoff: cutoff, RawRetention: retention}
+	recomputedBefore := ing.usageRecomputed.Load()
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
 		if seen[f] { // de-dup overlapping roots
@@ -185,6 +195,7 @@ func (ing *Ingester) IngestAll(ctx context.Context, projectsDir string, force bo
 			}
 		}
 	}
+	st.UsageRecomputed = int(ing.usageRecomputed.Load() - recomputedBefore)
 	for name, s := range pass {
 		if b, ok := s.(projectBackfiller); ok {
 			if err := b.backfillProjects(ing); err != nil {
@@ -303,7 +314,7 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 		kind = changeFull
 	}
 	if kind == changeSkip {
-		return 0, false, nil
+		return 0, false, ing.recomputeOutdatedUsage(src, path, prior, size, mtime)
 	}
 
 	// A whole-file-replay source (e.g. an op-log format) cannot be resumed
@@ -362,7 +373,12 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 		return 0, false, err
 	}
 	if res.Consumed == 0 {
-		return 0, false, nil // no complete new line yet
+		// No complete new line yet. The committed region is unchanged (verified
+		// above), so an outdated aggregate is recomputed from it now.
+		if kind == changeIncremental {
+			return 0, false, ing.recomputeOutdatedUsage(src, path, prior, size, mtime)
+		}
+		return 0, false, nil
 	}
 	newOffset := startOffset + res.Consumed
 
@@ -679,22 +695,8 @@ func (ing *Ingester) commit(kind changeKind, sess model.Session, msgs []model.Me
 	// This block is main-commit-path only by construction: the cross-source
 	// conflict early-exit above returns before reaching it (usage no-op).
 	if usage != nil {
-		switch usage.Outcome {
-		case usageReplace:
-			if _, err := tx.Exec(`DELETE FROM session_usage WHERE session_uuid = ?`, sess.UUID); err != nil {
-				return 0, fmt.Errorf("clear session usage: %w", err)
-			}
-			for _, u := range usage.Rows {
-				if _, err := tx.Exec(`INSERT INTO session_usage(session_uuid, source, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, tool_tokens, total_tokens, categories_json)
-					VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-					sess.UUID, u.Source, u.Model, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheCreation, u.Reasoning, u.Tool, u.TotalTokens, nullEmpty(u.CategoriesJSON)); err != nil {
-					return 0, fmt.Errorf("insert session usage: %w", err)
-				}
-			}
-		case usageDelete:
-			if _, err := tx.Exec(`DELETE FROM session_usage WHERE session_uuid = ?`, sess.UUID); err != nil {
-				return 0, fmt.Errorf("delete session usage: %w", err)
-			}
+		if err := writeSessionUsage(tx, sess.UUID, usage); err != nil {
+			return 0, err
 		}
 		for _, q := range usage.Snapshots {
 			// Timestamp-guarded: an older rollout scanned after a newer one must
@@ -734,6 +736,96 @@ func (ing *Ingester) commit(kind changeKind, sess model.Session, msgs []model.Me
 		return 0, err
 	}
 	return inserted, nil
+}
+
+// writeSessionUsage applies a completed usage scan to the session's aggregate
+// rows; usageNoop and usageScanFailed write nothing.
+func writeSessionUsage(tx *sql.Tx, uuid string, usage *usageResult) error {
+	if usage.Outcome != usageReplace && usage.Outcome != usageDelete {
+		return nil
+	}
+	if _, err := tx.Exec(`DELETE FROM session_usage WHERE session_uuid = ?`, uuid); err != nil {
+		return fmt.Errorf("clear session usage: %w", err)
+	}
+	if usage.Outcome == usageDelete {
+		return nil
+	}
+	for _, u := range usage.Rows {
+		if _, err := tx.Exec(`INSERT INTO session_usage(session_uuid, source, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, tool_tokens, total_tokens, categories_json, usage_version)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+			uuid, u.Source, u.Model, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheCreation, u.Reasoning, u.Tool, u.TotalTokens, nullEmpty(u.CategoriesJSON), db.UsageVersion); err != nil {
+			return fmt.Errorf("insert session usage: %w", err)
+		}
+	}
+	return nil
+}
+
+// recomputeOutdatedUsage recomputes, from the already committed region of a
+// Claude file with nothing new to index, a usage aggregate that an older
+// algorithm computed; messages and watermarks are left alone. size and mtime are
+// what this pass saw. Only the file the session row points at may do it. A
+// failed or raced scan leaves the rows outdated, so a later pass retries.
+func (ing *Ingester) recomputeOutdatedUsage(src Source, path string, prior *FileState, size, mtime int64) error {
+	if src.Name() != model.SourceClaudeCode {
+		return nil
+	}
+	uuid := sessionUUIDFromPath(path)
+	outdated := `SELECT 1 FROM session_usage u JOIN sessions s ON s.uuid = u.session_uuid
+		WHERE s.uuid = ? AND s.source_file = ? AND ` + ing.db.OutdatedUsageSQL("u") + ` LIMIT 1`
+	var one int
+	if err := ing.db.QueryRow(outdated, uuid, path).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if ing.preRescanHook != nil {
+		ing.preRescanHook(f)
+	}
+	usage := scanClaudeUsage(f, prior.LastByteOffset, path, ing.log)
+
+	tx, err := ing.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if usage.Outcome == usageScanFailed {
+		if _, err := tx.Exec(`UPDATE ingest_state SET usage_stale = 1 WHERE source_file = ?`, path); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if ing.preCommitHook != nil {
+		ing.preCommitHook()
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.Size() != size || fi.ModTime().UnixNano() != mtime {
+		return nil // changed since it was read: the next pass takes it
+	}
+	// Re-checked under the write lock: another process may have recomputed it,
+	// or moved the session to another file.
+	if err := tx.QueryRow(outdated, uuid, path).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := writeSessionUsage(tx, uuid, usage); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE ingest_state SET usage_skipped = ?, usage_unmapped = ?, usage_stale = 0 WHERE source_file = ?`,
+		usage.Skipped, usage.Unmapped, path); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	ing.usageRecomputed.Add(1)
+	return nil
 }
 
 // blankExpiredRaw applies the raw retention window to the rows this commit
