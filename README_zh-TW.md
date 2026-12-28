@@ -4,6 +4,8 @@
 
 [English](./README.md) | 繁體中文
 
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/linhn0617/clio)
+
 ![在終端機執行 clio：索引三個 session，接著 search、ask、list](./docs/demo/demo.gif)
 
 clio 把 Claude Code 的 session 檔（`~/.claude/projects/*.jsonl`）索引進本機的 SQLite + FTS5 資料庫，提供兩條介面：
@@ -53,7 +55,7 @@ clio 主要缺的是語意搜尋，cass、claude-history 和 claude-mem 都有�
 
 **1. 安裝執行檔**
 
-**預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（目前為 [**v0.25.0**](https://github.com/linhn0617/clio/releases/tag/v0.25.0)；macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，用 `SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，後面的指令都以 `clio` 稱呼它：
+**預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（目前為 [**v0.26.0**](https://github.com/linhn0617/clio/releases/tag/v0.26.0)；macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，用 `SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，後面的指令都以 `clio` 稱呼它：
 
 ```
 # macOS（Apple silicon；Intel 用 clio-darwin-amd64）
@@ -81,7 +83,7 @@ brew install linhn0617/tap/clio
 **或用 `go install`：**
 
 ```
-go install github.com/linhn0617/clio/cmd/clio@v0.25.0   # 或用 @latest 取得最新
+go install github.com/linhn0617/clio/cmd/clio@v0.26.0   # 或用 @latest 取得最新
 ```
 
 這會把 `clio` 放進 `$(go env GOPATH)/bin`，確認該目錄在 `PATH` 裡。
@@ -103,7 +105,7 @@ clio setup
 
 想分開安裝的話，執行 `clio install-mcp`（第 1、2 步），需要 hook 再執行 `clio install-hook`（第 3 步）。`clio setup` 自 v0.25.0 加入；較舊的版本請執行這兩個指令。
 
-**或用 Claude Code plugin 安裝**：不執行 `clio setup`，改由 plugin 提供 MCP server 和兩個 hook，索引自己建。兩種方式擇一，不要同時用，而且 clio 要比 v0.25.0 新（見 [plugin/README.md](./plugin/README.md)）：
+**或用 Claude Code plugin 安裝**：不執行 `clio setup`，改由 plugin 提供 MCP server 和兩個 hook，索引自己建。兩種方式擇一，不要同時用，而且 clio 要 v0.26.0 以上（見 [plugin/README.md](./plugin/README.md)）：
 
 ```
 claude plugin marketplace add linhn0617/clio

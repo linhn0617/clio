@@ -4,6 +4,8 @@ Local full-text search over your Claude Code conversation history, for you in th
 
 English | [繁體中文](./README_zh-TW.md)
 
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/linhn0617/clio)
+
 ![clio indexing three sessions, then search, ask and list in a terminal](./docs/demo/demo.gif)
 
 clio indexes Claude Code's session files (`~/.claude/projects/*.jsonl`) into a local SQLite + FTS5 database and exposes them through two interfaces:
@@ -53,7 +55,7 @@ Entries about other projects come from their READMEs, docs and source code as of
 
 **1. Install the binary**
 
-**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.25.0**](https://github.com/linhn0617/clio/releases/tag/v0.25.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`:
+**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.26.0**](https://github.com/linhn0617/clio/releases/tag/v0.26.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`:
 
 ```
 # macOS (Apple silicon; Intel: clio-darwin-amd64)
@@ -82,7 +84,7 @@ Recent Homebrew versions refuse formulae from a tap you have not trusted; if it 
 **Or with `go install`:**
 
 ```
-go install github.com/linhn0617/clio/cmd/clio@v0.25.0   # or @latest for the newest
+go install github.com/linhn0617/clio/cmd/clio@v0.26.0   # or @latest for the newest
 ```
 
 This drops `clio` into `$(go env GOPATH)/bin` — make sure that's on your `PATH`.
@@ -104,7 +106,7 @@ Running it again is safe: it points hooks left by an earlier install at the curr
 
 To install the two parts separately, run `clio install-mcp` (steps 1 and 2) and, if you want the hooks, `clio install-hook` (step 3). `clio setup` was added in v0.25.0; with an older release, use these two commands.
 
-**Or as a Claude Code plugin** — instead of running `clio setup`, you can get the MCP server and the two hooks from a plugin and build the index yourself. Use one or the other, not both, and a clio newer than v0.25.0 (see [plugin/README.md](./plugin/README.md)):
+**Or as a Claude Code plugin** — instead of running `clio setup`, you can get the MCP server and the two hooks from a plugin and build the index yourself. Use one or the other, not both, and clio v0.26.0 or later (see [plugin/README.md](./plugin/README.md)):
 
 ```
 claude plugin marketplace add linhn0617/clio
