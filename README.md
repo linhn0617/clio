@@ -58,7 +58,7 @@ Entries about other projects come from their READMEs, docs and source code as of
 
 **1. Install the binary**
 
-**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.26.0**](https://github.com/linhn0617/clio/releases/tag/v0.26.0); macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`:
+**Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (current: [**v0.26.1**](https://github.com/linhn0617/clio/releases/tag/v0.26.1); macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`:
 
 ```
 # macOS (Apple silicon; Intel: clio-darwin-amd64)
@@ -87,7 +87,7 @@ Recent Homebrew versions refuse formulae from a tap you have not trusted; if it 
 **Or with `go install`:**
 
 ```
-go install github.com/linhn0617/clio/cmd/clio@v0.26.0   # or @latest for the newest
+go install github.com/linhn0617/clio/cmd/clio@v0.26.1   # or @latest for the newest
 ```
 
 This drops `clio` into `$(go env GOPATH)/bin` — make sure that's on your `PATH`.
