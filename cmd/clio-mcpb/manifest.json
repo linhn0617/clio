@@ -3,7 +3,7 @@
   "name": "clio",
   "display_name": "clio",
   "version": "@VERSION@",
-  "description": "Full-text search over past Claude Code conversations. Local SQLite index, no LLM calls.",
+  "description": "Search Claude Code history locally; indexed sessions stay searchable after transcripts are deleted.",
   "author": { "name": "linhn0617", "url": "https://github.com/linhn0617" },
   "repository": { "type": "git", "url": "https://github.com/linhn0617/clio" },
   "homepage": "https://github.com/linhn0617/clio",
