@@ -46,16 +46,22 @@ jobs:
           cd dist && shasum -a 256 * > SHASUMS256.txt
 
       - name: Publish release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: dist/*
+          # The MCP Registry keeps the hash of the first clio.mcpb for good, so a re-run
+          # must not replace the files of a release that is already out.
+          overwrite_files: false
           generate_release_notes: true
 
-  # Publishes the release's server.json to the MCP Registry. A job of its own, so that
-  # nothing that builds or tests can request the identity token. If it fails, re-run just
-  # this job: a version already in the Registry cannot be replaced.
+  # Publishes the release's server.json to the MCP Registry, which accepts an identity token
+  # from any job of any repository of this owner. So id-token: write goes only to jobs that
+  # run no code from this repository or its dependencies: this one and coverage-upload in ci.yml.
+  # A version in the Registry cannot be replaced or removed, and a pre-release would be
+  # listed as the latest, so tags with a hyphen (v1.2.3-rc.1) stop at the GitHub release.
   registry:
     needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -84,4 +90,5 @@ jobs:
         run: |
           ./mcp-publisher validate server.json
           ./mcp-publisher login github-oidc
-          ./mcp-publisher publish server.json
+          # --skip-existing: a re-run passes if this exact version already went through.
+          ./mcp-publisher publish --skip-existing server.json
