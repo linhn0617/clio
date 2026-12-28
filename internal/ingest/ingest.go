@@ -97,6 +97,22 @@ func (ing *Ingester) AddSource(s Source) {
 	ing.sources = append([]Source{s}, ing.sources...)
 }
 
+// HasMessages reports whether the transcript at path holds a message an ingest
+// would store. It parses the whole file and writes nothing.
+func (ing *Ingester) HasMessages(path string) (bool, error) {
+	src := ing.sourceFor(path)
+	if src == nil {
+		return false, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	res, err := src.ParseFile(ing, f, 0, 0, path)
+	return len(res.Messages) > 0, err
+}
+
 // Stats summarizes an ingest run.
 type Stats struct {
 	FilesScanned  int

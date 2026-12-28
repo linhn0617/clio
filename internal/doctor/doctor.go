@@ -171,12 +171,16 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		}
 	}
 
-	// Orphan sessions (no messages).
-	var orphans int
-	if err := database.QueryRow(`SELECT count(*) FROM sessions s WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_uuid = s.uuid)`).Scan(&orphans); err != nil {
+	// Sessions without messages: those that lost them, and those whose transcript
+	// never held one (Codex opened and closed), which no re-index can change.
+	if lost, empty, err := sessionsWithoutMessages(database); err != nil {
 		add("orphan sessions", false, err.Error())
 	} else {
-		add("orphan sessions", orphans == 0, fmt.Sprintf("%d sessions with no messages", orphans))
+		detail := fmt.Sprintf("%d sessions with missing messages", lost)
+		if empty > 0 {
+			detail += fmt.Sprintf(", %d empty (no message in the transcript)", empty)
+		}
+		add("orphan sessions", lost == 0, detail)
 	}
 
 	// Source-of-truth reconciliation: compare ingest_state against the files. Files
@@ -509,6 +513,44 @@ func ftsContentIntegrityOK(dbPath string) (ok bool, detail string, err error) {
 		return false, "trigram index content mismatch (fts5 integrity-check failed): " + cerr.Error(), nil
 	}
 	return false, "", fmt.Errorf("fts5 integrity-check: %w", cerr)
+}
+
+// sessionsWithoutMessages counts the sessions that have no message in the index:
+// lost ones had a user turn when they were indexed, or their transcript holds a
+// message now; the rest are empty. A deleted transcript leaves only the turn count.
+func sessionsWithoutMessages(database *db.DB) (lost, empty int, err error) {
+	rows, err := database.Query(`SELECT source_file, COALESCE(turn_count,0) FROM sessions s
+		WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_uuid = s.uuid)`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	var unsure []string
+	for rows.Next() {
+		var path string
+		var turns int
+		if err := rows.Scan(&path, &turns); err != nil {
+			return 0, 0, err
+		}
+		if turns > 0 {
+			lost++
+		} else {
+			unsure = append(unsure, path)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, err
+	}
+	rows.Close() // parsing queries the database, which has one connection
+	ing := ingest.NewWithBuiltinSources(database, nil)
+	for _, path := range unsure {
+		if has, err := ing.HasMessages(path); has || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
+			lost++
+		} else {
+			empty++
+		}
+	}
+	return lost, empty, nil
 }
 
 // outdatedUsage counts sessions whose usage an older algorithm computed: those

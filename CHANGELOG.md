@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   old usage totals of a transcript that is now outside the indexed directories. No
   `clio index` could clear either warning. Both are still listed, without failing the
   check.
+- `clio doctor` no longer warns about sessions whose transcript never held a message,
+  such as Codex opened and closed again. It still warns when messages are missing.
 - A usage scan that failed once left its session marked `[stale]` until the transcript
   changed. The next index run now scans it again.
 
