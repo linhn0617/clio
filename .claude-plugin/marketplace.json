@@ -10,7 +10,7 @@
     {
       "name": "clio",
       "source": "./plugin",
-      "description": "Local full-text search over your Claude Code conversation history. Needs the clio binary on PATH."
+      "description": "Local full-text search over your Claude Code conversation history. Indexed sessions stay searchable after Claude Code deletes their transcripts. Needs the clio binary on PATH."
     }
   ]
 }

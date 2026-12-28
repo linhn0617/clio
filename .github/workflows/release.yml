@@ -45,8 +45,76 @@ jobs:
           go run ./cmd/clio-mcpb -version "$VERSION" -dist dist
           cd dist && shasum -a 256 * > SHASUMS256.txt
 
+      # The MCP Registry keeps the hash of the first clio.mcpb for good, so a re-run must
+      # not replace the files of a release that is out. A draft left by an interrupted
+      # upload is not out (this endpoint answers 404) and its files are uploaded again.
+      - name: Check whether the release is already out
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if out="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --silent 2>&1)"; then
+            echo "overwrite=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$out" == *"HTTP 404"* ]]; then
+            echo "overwrite=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$out"
+            exit 1
+          fi
+
       - name: Publish release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: dist/*
+          overwrite_files: ${{ steps.existing.outputs.overwrite == 'true' }}
           generate_release_notes: true
+
+  # Publishes the release's server.json to the MCP Registry, which accepts an identity token
+  # from any job of any repository of this owner. So this is the only job with
+  # id-token: write, and it runs no code from this repository or its dependencies.
+  # A version in the Registry cannot be replaced, and a pre-release would be listed as
+  # the latest, so tags with a hyphen (v1.2.3-rc.1) stop at the GitHub release.
+  registry:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    env:
+      # Bump both together; the hash is in the release's registry_<version>_checksums.txt.
+      MCP_PUBLISHER_VERSION: v1.8.42
+      MCP_PUBLISHER_SHA256: f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694
+    steps:
+      - name: Download mcp-publisher and server.json
+        run: |
+          fetch() { curl --fail --location --silent --show-error --retry 5 --retry-all-errors --output "$1" "$2"; }
+          fetch publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  publisher.tar.gz" | shasum -a 256 -c -
+          tar xzf publisher.tar.gz mcp-publisher
+          release="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          fetch server.json "$release/server.json"
+          fetch clio.mcpb "$release/clio.mcpb"
+
+      # Everything but the free text ($schema, title, description) has to match, and nothing
+      # may be added: mcp-publisher ignores the case of JSON keys and jq does not, so an
+      # extra "Name" would override a checked "name". Only jq's own output is published,
+      # which also drops repeated keys. A new field in cmd/clio-mcpb/server.json has to be
+      # added here.
+      - name: Check that server.json describes this release
+        run: |
+          jq -e --arg v "${GITHUB_REF_NAME#v}" --arg h "$(shasum -a 256 clio.mcpb | cut -d' ' -f1)" \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/clio.mcpb" \
+            'select(del(.["$schema"], .title, .description) == {
+              name: "io.github.linhn0617/clio",
+              repository: {url: "https://github.com/linhn0617/clio", source: "github"},
+              version: $v,
+              packages: [{registryType: "mcpb", identifier: $url, fileSha256: $h, transport: {type: "stdio"}}]
+            })' server.json > checked.json
+
+      - name: Publish
+        run: |
+          ./mcp-publisher validate checked.json
+          ./mcp-publisher login github-oidc
+          # --skip-existing: a re-run passes if this exact version already went through.
+          ./mcp-publisher publish --skip-existing checked.json
