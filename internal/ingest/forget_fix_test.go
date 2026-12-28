@@ -28,7 +28,7 @@ func TestForgetEmptyIDDoesNotStopIndexing(t *testing.T) {
 		t.Error("an empty id was accepted")
 	}
 	// Even with such a row, as from another version.
-	if _, err := d.Exec(`INSERT OR IGNORE INTO forgotten_sessions VALUES ('', 1)`); err != nil {
+	if _, err := d.Exec(`INSERT OR IGNORE INTO forgotten_sessions(session_uuid, forgotten_at) VALUES ('', 1)`); err != nil {
 		t.Fatal(err)
 	}
 	path := fgWrite(t, filepath.Join(root, "-p-x", fgA+".jsonl"), fgLine(fgA, "new", 1))

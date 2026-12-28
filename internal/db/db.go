@@ -172,6 +172,9 @@ func isBusyErr(err error) bool {
 		strings.Contains(msg, "sqlite_busy")
 }
 
+// IsBusy reports whether err says that another process holds the database lock.
+func IsBusy(err error) bool { return isBusyErr(err) }
+
 // EscapeLike escapes %, _, and \ for use in a LIKE pattern with ESCAPE '\'.
 func EscapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)

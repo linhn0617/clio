@@ -22,6 +22,6 @@ hit. JSON output SHALL carry it as `Resume` on each `search` hit and `resume` in
 
 #### Scenario: Session that cannot be resumed
 
-- **WHEN** the transcript has been deleted, the session is a Codex subagent's, the
+- **WHEN** the transcript has been deleted, the session is a subagent whose parent is not indexed, the
   source has no resume command, or the session id is not a UUID
 - **THEN** no command SHALL be printed, and the JSON field SHALL be absent

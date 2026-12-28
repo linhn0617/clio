@@ -102,3 +102,33 @@ func TestForgetProjectToleratesOneAlreadyGone(t *testing.T) {
 		t.Errorf("indexed: %s", got)
 	}
 }
+
+// Raw events pruned, then the transcript deleted: both are normal for an old session,
+// and the project it recorded still counts.
+func TestForgetProjectTakesPrunedSession(t *testing.T) {
+	projects := forgetSandbox(t)
+	d := reopen(t)
+	if _, err := d.Exec(`UPDATE messages SET raw_json = ''`); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	if err := os.Remove(filepath.Join(projects, "-p-foo", fgTwo+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runForgetCmd(t, "--project", "/p/foo", "--yes"); err != nil || !strings.Contains(out, "Forgot 2 sessions.") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestForgetProjectSaysWhatItCannotForget(t *testing.T) {
+	forgetSandbox(t)
+	d := reopen(t)
+	if _, err := d.Exec(`INSERT INTO sessions(uuid, project_path, source_file, source, project_recorded) VALUES ('', '/p/foo', '/gone', 'codex', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	out, err := runForgetCmd(t, "--project", "/p/foo", "--yes")
+	if err != nil || !strings.Contains(out, "no id, so it cannot be forgotten") || !strings.HasSuffix(strings.TrimSpace(out), "1 session was left alone, as listed above.") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

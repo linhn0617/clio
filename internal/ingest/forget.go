@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/linhn0617/clio/internal/db"
+	"github.com/linhn0617/clio/internal/model"
 )
 
 // errForgotten aborts a commit whose session, or its parent, was forgotten.
@@ -36,6 +37,20 @@ func isForgotten(q rowQuerier, ids ...string) (bool, error) {
 	return n > 0, err
 }
 
+// skipForgotten reports whether a session about to be committed was forgotten, itself or
+// as a subagent. A Codex subagent is linked by its content alone, so its id is recorded
+// too: one that it spawned names it, not the session that was asked for.
+func skipForgotten(tx *sql.Tx, sess model.Session, file string) (bool, error) {
+	skip, err := isForgotten(tx, append(db.SubagentParents(file), sess.UUID, sess.ParentSession)...)
+	if err != nil || !skip || sess.Source != model.SourceCodex || sess.UUID == "" || sess.ParentSession == "" {
+		return skip, err
+	}
+	_, err = tx.Exec(`INSERT OR IGNORE INTO forgotten_sessions(session_uuid, forgotten_at, root_uuid)
+		SELECT ?, forgotten_at, COALESCE(NULLIF(root_uuid,''), session_uuid) FROM forgotten_sessions WHERE session_uuid = ?`,
+		sess.UUID, sess.ParentSession)
+	return skip, err
+}
+
 // pathIDs returns the id of the session a transcript belongs to, then those of the
 // sessions whose folder holds it as a subagent's, without reading the file. The first
 // can be empty: some Codex files name their session only inside.
@@ -47,7 +62,7 @@ func pathIDs(src Source, path string) []string {
 // because their session was forgotten. It reads the file when the path does not tell,
 // so ask only about files that are not indexed.
 func (ing *Ingester) ForgottenFiles() (func(path string) bool, error) {
-	list, err := ing.Forgotten(context.Background())
+	list, err := ing.forgotten(context.Background(), "")
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") { // read-only, not migrated yet
 			return func(string) bool { return false }, nil
@@ -84,9 +99,14 @@ type ForgottenSession struct {
 	At   int64
 }
 
-// Forgotten lists the forgotten sessions, newest first.
+// Forgotten lists the sessions that were asked to be forgotten, newest first, without
+// the subagents that went with them.
 func (ing *Ingester) Forgotten(ctx context.Context) ([]ForgottenSession, error) {
-	rows, err := ing.db.QueryContext(ctx, `SELECT session_uuid, forgotten_at FROM forgotten_sessions ORDER BY forgotten_at DESC, session_uuid`)
+	return ing.forgotten(ctx, ` WHERE root_uuid = ''`)
+}
+
+func (ing *Ingester) forgotten(ctx context.Context, where string) ([]ForgottenSession, error) {
+	rows, err := ing.db.QueryContext(ctx, `SELECT session_uuid, forgotten_at FROM forgotten_sessions`+where+` ORDER BY forgotten_at DESC, session_uuid`)
 	if err != nil {
 		return nil, err
 	}
@@ -103,8 +123,8 @@ func (ing *Ingester) Forgotten(ctx context.Context) ([]ForgottenSession, error) 
 }
 
 // Forget deletes a session and its subagents from the index and records the id, in one
-// transaction, so that no later pass reads them back in. Only the given id is recorded:
-// its subagents are skipped through it, which lets Unforget restore them together.
+// transaction, so that no later pass reads them back in. Subagents are skipped through
+// the given id, or recorded under it, so that Unforget restores them together.
 func (ing *Ingester) Forget(ctx context.Context, uuid string) error {
 	if uuid == "" {
 		return errors.New("a session without an id cannot be forgotten")
@@ -115,31 +135,23 @@ func (ing *Ingester) Forget(ctx context.Context, uuid string) error {
 	}
 	defer tx.Rollback()
 
-	gone := map[string]bool{}
-	files := map[string]bool{}
-	rows, err := tx.QueryContext(ctx, `SELECT uuid, source_file FROM sessions s WHERE uuid = ? OR `+db.SubagentOfSQL("s"),
-		append([]any{uuid}, db.SubagentOfArgs(uuid)...)...)
+	fam, err := db.LoadFamilies(ctx, tx)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, file string
-		if err := rows.Scan(&id, &file); err != nil {
-			return err
-		}
-		gone[id], files[file] = true, true
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	if !gone[uuid] {
+	members := fam.Of(uuid)
+	if len(members) == 0 {
 		return fmt.Errorf("%w: %s", ErrNotIndexed, uuid)
+	}
+	gone := map[string]bool{}
+	files := map[string]bool{}
+	for _, m := range members {
+		gone[m.UUID], files[m.SourceFile] = true, true
 	}
 
 	// A session can have more than one tracked file (a copy in another folder), and
 	// ingest_state holds their paths.
-	rows, err = tx.QueryContext(ctx, `SELECT source_file FROM ingest_state`)
+	rows, err := tx.QueryContext(ctx, `SELECT source_file FROM ingest_state`)
 	if err != nil {
 		return err
 	}
@@ -182,13 +194,21 @@ func (ing *Ingester) Forget(ctx context.Context, uuid string) error {
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO forgotten_sessions(session_uuid, forgotten_at) VALUES (?, ?)`, uuid, time.Now().Unix()); err != nil {
 		return err
 	}
+	for _, m := range members[1:] {
+		if m.Source != model.SourceCodex {
+			continue // found again through the session itself
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO forgotten_sessions(session_uuid, forgotten_at, root_uuid) VALUES (?, ?, ?)`, m.UUID, time.Now().Unix(), uuid); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
 // Unforget lets the session be indexed again and reports whether it was forgotten. The
 // next pass reads it in, if its transcript still exists.
 func (ing *Ingester) Unforget(ctx context.Context, uuid string) (bool, error) {
-	res, err := ing.db.ExecContext(ctx, `DELETE FROM forgotten_sessions WHERE session_uuid = ?`, uuid)
+	res, err := ing.db.ExecContext(ctx, `DELETE FROM forgotten_sessions WHERE (session_uuid = ? AND root_uuid = '') OR root_uuid = ?`, uuid, uuid)
 	if err != nil {
 		return false, err
 	}

@@ -33,7 +33,7 @@ forgotten transcript as missing from the index.
 
 - **WHEN** a session names no folder, so that its stored project is a guess from the
   transcript's directory name
-- **THEN** `--project` SHALL list it and leave it in the index
+- **THEN** `--project` SHALL list it, leave it in the index and say so again at the end
 
 #### Scenario: Interrupted question
 

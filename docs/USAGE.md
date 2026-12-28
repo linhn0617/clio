@@ -162,16 +162,15 @@ Example output / 範例輸出:
 
 The `resume:` line reopens that conversation in the tool it came from (`claude --resume`
 or `codex resume`); paste it into a POSIX shell. It appears once per session, under its
-first hit, and `clio show` prints it too. For a Claude Code subagent hit it opens
-the parent. There is no such line when the transcript has been deleted (clio still has
-the text, the tool no longer does), for a Codex subagent (clio does not record its
-parent), or for Antigravity. The `cd` is left out when the project folder is gone or the
+first hit, and `clio show` prints it too. For a subagent hit it opens the parent. There is no such line when the transcript has been deleted (clio still has
+the text, the tool no longer does), for a subagent whose parent is not indexed, or for
+Antigravity. The `cd` is left out when the project folder is gone or the
 transcript does not name it.
 
 `resume:` 那行可以貼到終端機，在原本的工具裡接回那段對話（`claude --resume` 或
-`codex resume`）。每個 session 只在第一筆命中下面印一次，`clio show` 也會印。Claude Code
+`codex resume`）。每個 session 只在第一筆命中下面印一次，`clio show` 也會印。
 子代理的命中會接回母對話。以下情況不印：逐字稿已被刪除（clio 還有內容，但原工具已經沒有）、
-Codex 子代理（clio 沒有記錄它的母對話）、來源是 Antigravity。專案資料夾已不存在，或逐字稿
+母對話不在索引裡的子代理、來源是 Antigravity。專案資料夾已不存在，或逐字稿
 沒有記錄資料夾時，省略 `cd`。
 
 ```json
@@ -300,7 +299,8 @@ clio tui
 Claude Code's Task tool spawns **subagents** (e.g. `general-purpose`, `Explore`),
 each with its own transcript file. clio links a subagent transcript to the
 conversation that spawned it and hides it from listings by default, so your
-history stays uncluttered while the subagent's work stays searchable.
+history stays uncluttered while the subagent's work stays searchable. Codex subagents are
+linked the same way.
 
 Claude Code 的 Task 工具會派出**子代理**（例如 `general-purpose`、`Explore`），每個
 都有自己的逐字稿。clio 把子代理的逐字稿連到「派出它的那場對話」底下，並在清單中預設
@@ -435,22 +435,32 @@ would be deleted and asks first. Transcripts are never touched; when one still e
 command says so. If the transcript is already gone, clio has the only copy and deleting
 it cannot be undone.
 
-With `--project`, a session whose project clio could only guess (its transcript names no
-folder) is left alone and listed; forget it by its id.
+With `--project`, some sessions are left alone and listed, all of them, and counted again
+at the end: those whose project clio could only guess because the transcript names no
+folder, and those indexed by v0.26.1 or older whose transcript and stored raw events were
+both gone at the upgrade, so that nothing confirms the project. Forget these by their id.
+A Codex session without any id cannot be forgotten.
+
+Codex subagents go with their session too, except those indexed by v0.26.1 or older whose
+file was already gone at the upgrade: nothing links them to it.
 
 從索引刪掉一個 session，或某個專案所有已索引的 session，連同子代理；之後的索引（含
 `--full`）也不會再收回來。會先列出要刪的內容再詢問。逐字稿不會動，還在的話會告訴你。
 逐字稿已經不在時，clio 手上是唯一一份，刪掉就無法復原。
 
-`--project` 遇到專案路徑只能用猜的 session（逐字稿沒有記錄資料夾）會略過並列出來；
-要刪的話用它的 id。
+`--project` 會略過以下 session，全部列出來，最後再說一次有幾個：逐字稿沒有記錄資料夾、
+專案路徑只能用猜的；以及 v0.26.1 或更舊版本索引、升級時逐字稿與儲存的原始事件都已不在，
+沒有東西能佐證專案的。要刪的話用它的 id。完全沒有 id 的 Codex session 無法刪除。
+
+Codex 的子代理也會一起刪。例外：v0.26.1 或更舊版本索引、升級時檔案已不在的，查不到它的
+母對話，不會跟著刪。
 
 | Flag | English | 中文 |
 |------|---------|------|
 | `--project <path>` | Every indexed session of this path and anything beneath; later sessions there are indexed as usual | 這個路徑（含底下）所有已索引的 session；之後的新 session 照常索引 |
 | `--dry-run` | List only | 只列出 |
 | `--yes`, `-y` | Do not ask (needed without a terminal) | 不詢問（沒有終端機時必須加） |
-| `--vacuum` | Rebuild the database file so no deleted text stays in it; also works on its own afterwards. Needs free disk space of up to about twice the size of the index | 重整資料庫檔，讓刪掉的文字不留在檔案裡；也可以事後單獨跑。需要的磁碟空間最多約為索引大小的兩倍 |
+| `--vacuum` | Rebuild the database file so no deleted conversation text stays in it; also works on its own afterwards. Needs free disk space of up to about twice the size of the index | 重整資料庫檔，讓刪掉的對話文字不留在檔案裡；也可以事後單獨跑。需要的磁碟空間最多約為索引大小的兩倍 |
 | `--list` | Ids of forgotten sessions | 列出已忘掉的 session id |
 | `--undo <id>` | Let a session (full id) be indexed again, if its transcript still exists | 讓某個 session（完整 id）可以再被索引，前提是逐字稿還在 |
 

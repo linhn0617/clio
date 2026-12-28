@@ -72,7 +72,7 @@ twice the size of the index.`,
 	cmd.Flags().StringVar(&o.project, "project", "", "Forget every indexed session of this project path (and anything beneath)")
 	cmd.Flags().BoolVar(&o.dryRun, "dry-run", false, "List what would be deleted; delete nothing")
 	cmd.Flags().BoolVarP(&o.yes, "yes", "y", false, "Do not ask")
-	cmd.Flags().BoolVar(&o.vacuum, "vacuum", false, "Rebuild the database file so that no deleted text stays in it")
+	cmd.Flags().BoolVar(&o.vacuum, "vacuum", false, "Rebuild the database file so that no deleted conversation text stays in it")
 	cmd.Flags().BoolVar(&o.list, "list", false, "List the ids of forgotten sessions")
 	cmd.Flags().StringVar(&o.undo, "undo", "", "Let this session (full id) be indexed again")
 	return cmd
@@ -124,13 +124,19 @@ func runForget(ctx context.Context, o forgetOpts, out io.Writer) error {
 		return vacuumForgotten(ctx, database, out)
 	}
 
+	// Which sessions belong together must be known before any is listed.
+	if err := ing.BackfillOrigins(ctx); err != nil {
+		if strings.Contains(err.Error(), "no such column") || strings.Contains(err.Error(), "readonly") {
+			return errors.New("the index was made by an older clio and is in use: stop Claude Code (or the clio MCP server) and try again; nothing was changed")
+		}
+		return err
+	}
 	targets, unsure, err := forgetTargets(ctx, database, o)
 	if err != nil {
 		return err
 	}
 	if len(unsure) > 0 {
-		fmt.Fprintf(out, "Left alone, as nothing recorded confirms that they belong to this project (forget them by id if they do):\n")
-		printForgetLines(out, unsure)
+		printForgetUnsure(out, unsure)
 	}
 	if len(targets) == 0 {
 		return errors.New("no other indexed session belongs to this project; nothing was deleted")
@@ -169,9 +175,19 @@ func runForget(ctx context.Context, o forgetOpts, out io.Writer) error {
 		fmt.Fprintln(out, "To index a session again: `clio forget --undo <id>` (ids: `clio forget --list`).")
 	}
 	if o.vacuum {
-		return vacuumForgotten(ctx, database, out)
+		if err := vacuumForgotten(ctx, database, out); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintln(out, "Deleted text can stay in the database file until it is rebuilt: `clio forget --vacuum`.")
 	}
-	fmt.Fprintln(out, "Deleted text can stay in the database file until it is rebuilt: `clio forget --vacuum`.")
+	if n := len(unsure); n > 0 {
+		verb := "were"
+		if n == 1 {
+			verb = "was"
+		}
+		fmt.Fprintf(out, "%s %s left alone, as listed above.\n", countNoun(n, "session"), verb)
+	}
 	return nil
 }
 
@@ -198,8 +214,29 @@ func forgetTargets(ctx context.Context, database *db.DB, o forgetOpts) (targets,
 	return targets, unsure, err
 }
 
-func printForgetLines(out io.Writer, targets []sessions.ForgetTarget) {
-	for _, t := range targets[:min(len(targets), forgetListed)] {
+// printForgetUnsure lists the sessions of a project that are not deleted with it. All
+// of them, since each has to be forgotten by its id.
+func printForgetUnsure(out io.Writer, unsure []sessions.ForgetTarget) {
+	var noID, noProof []sessions.ForgetTarget
+	for _, t := range unsure {
+		if t.UUID == "" {
+			noID = append(noID, t)
+		} else {
+			noProof = append(noProof, t)
+		}
+	}
+	if len(noProof) > 0 {
+		fmt.Fprintln(out, "Left alone, as nothing recorded confirms that they belong to this project (forget them by id if they do):")
+		printForgetLines(out, noProof, len(noProof))
+	}
+	if len(noID) > 0 {
+		fmt.Fprintln(out, "Left alone, as the transcript has no id, so it cannot be forgotten:")
+		printForgetLines(out, noID, len(noID))
+	}
+}
+
+func printForgetLines(out io.Writer, targets []sessions.ForgetTarget, limit int) {
+	for _, t := range targets[:min(len(targets), limit)] {
 		s := t.Session
 		s.SubagentCount = t.Subagents
 		label := ""
@@ -208,7 +245,7 @@ func printForgetLines(out io.Writer, targets []sessions.ForgetTarget) {
 		}
 		fmt.Fprintln(out, "  "+label+formatSessionLine(s))
 	}
-	if n := len(targets) - forgetListed; n > 0 {
+	if n := len(targets) - limit; n > 0 {
 		fmt.Fprintf(out, "  … and %d more\n", n)
 	}
 }
@@ -221,7 +258,7 @@ func printForgetTargets(out io.Writer, targets []sessions.ForgetTarget) (onDisk 
 		subagents += t.Subagents
 		gone += t.Gone
 	}
-	printForgetLines(out, targets)
+	printForgetLines(out, targets, forgetListed)
 	if subagents > 0 {
 		fmt.Fprintf(out, "Includes %s.\n", countNoun(subagents, "subagent session"))
 	}

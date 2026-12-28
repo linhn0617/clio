@@ -24,10 +24,16 @@ it back in.
 
 - **What is stored.** A new table holds the forgotten session id and the time. No title,
   path or text, so the record itself gives nothing away beyond the id.
-- **Subagents** go with their parent, including one whose transcript appears later.
+- **Subagents** go with their parent, including one whose transcript appears later. For
+  Codex this needs the parent (`parent_thread_id`), which ingest now records; the next
+  index pass fills it in for sessions indexed before. As these are linked by content
+  alone, their ids are recorded under the forgotten session, and undo lifts them with it.
 - **Projects.** `--project` matches a path and what lies beneath it, as `clio list` does,
   and forgets the sessions indexed at that moment. A later session in the same folder is
   indexed as usual. Excluding a folder for good is a different feature and not included.
+- **Is the project known?** A Claude Code transcript that names no folder is filed under a
+  guess from its directory name, which can be another project's. A new column records
+  whether the path was named or guessed; `--project` leaves the guessed ones alone.
 - **Running `clio mcp`.** The command refuses, as `--purge-missing` does: a server from an
   older version does not know the table and would index the session again.
 - **Bytes on disk.** Deleted rows stay in free pages of the database file until it is
@@ -51,6 +57,6 @@ it back in.
 
 ## Impact
 
-- New migration (one table, no rewrite of existing rows).
+- New migration (one table, one nullable column filled in by the next index pass).
 - New: `internal/cli/forget.go`. Changed: `internal/ingest`, `internal/cli/root.go`,
   `internal/doctor`,   `docs/USAGE.md`, both READMEs, `CHANGELOG.md`.
