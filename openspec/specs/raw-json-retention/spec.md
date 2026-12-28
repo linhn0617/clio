@@ -78,7 +78,7 @@ count, and skipped-by-reason counts, and SHALL NOT modify the database.
 ### Requirement: pruned raw_json is restorable and restore failure is visible
 Pruning SHALL be reversible for every eligible (restorable) session: a
 subsequent `clio index --full` re-derives and re-stores `raw_json` from the
-source file (Claude re-parse, Codex rollout). With a raw retention window set,
+source file (Claude re-parse, Codex rollout, Antigravity transcript). With a raw retention window set,
 `--full` keeps sessions older than the window blank; the restore path is
 `clio config raw-retention off` followed by `clio index --full`, and the help text
 of `prune-raw` and `index --full` SHALL say so. Because

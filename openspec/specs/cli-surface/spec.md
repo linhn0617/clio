@@ -465,3 +465,101 @@ exactly, report the matching sessions so the user can retry with a longer id.
 - **WHEN** the session id argument is empty or only whitespace
 - **THEN** the system SHALL report an empty id rather than list any sessions
 
+### Requirement: search and show print the command that resumes a session
+
+`clio search` and `clio show` SHALL print a command that reopens the session in the tool
+it came from: `claude --resume <id>` for Claude Code and `codex resume <id>` for Codex,
+always with the full id. When the session's project folder is recorded in the transcript
+(not guessed from a directory name) and exists, the command SHALL first `cd` to it, quoted so that a POSIX shell runs nothing in its name. For a Claude Code
+subagent the command SHALL be its parent's. `search` SHALL print it once per session, under the first
+hit. JSON output SHALL carry it as `Resume` on each `search` hit and `resume` in `show`.
+`show --format raw` SHALL NOT print it. clio SHALL NOT run the command.
+
+#### Scenario: Session that can be resumed
+
+- **WHEN** a hit's transcript still exists and its project folder is `/x/it's`
+- **THEN** the system SHALL print `cd '/x/it'\''s' && claude --resume <full id>`
+
+#### Scenario: Project folder renamed or removed
+
+- **WHEN** the project folder no longer exists, or a Claude Code transcript names no folder
+- **THEN** the command SHALL be printed without the `cd`
+
+#### Scenario: Session that cannot be resumed
+
+- **WHEN** the transcript has been deleted, the session is a subagent whose parent is not indexed, the
+  source has no resume command, or the session id is not a UUID
+- **THEN** no command SHALL be printed, and the JSON field SHALL be absent
+
+### Requirement: forget removes chosen sessions from the index
+
+`clio forget <session-id>` SHALL remove one session, and `clio forget --project <path>`
+every indexed session whose project is that path or lies beneath it, together with their
+subagents: messages, full-text entries, tool data, usage and the session row. It SHALL
+list the sessions and ask before deleting; `--yes` SHALL skip the question and `--dry-run`
+SHALL delete nothing. Without a terminal to ask on and without `--yes`, it SHALL refuse.
+It SHALL NOT change or delete a transcript, and SHALL say when one still exists. It SHALL
+say that deleted text can remain in the database file until a vacuum, unless `--vacuum`
+was given; `--vacuum` SHALL fail rather than claim success when such text may remain.
+`--list` SHALL print the ids of forgotten sessions. `clio doctor` SHALL NOT report a
+forgotten transcript as missing from the index.
+
+#### Scenario: Forget one session
+
+- **WHEN** the user confirms `clio forget <id>`
+- **THEN** `search`, `ask`, `show`, `list` and `usage` SHALL no longer return the session
+  or its subagents
+
+#### Scenario: Ambiguous id
+
+- **WHEN** the id prefix matches several sessions
+- **THEN** nothing SHALL be deleted and the candidates SHALL be listed
+
+#### Scenario: Project with a similar name
+
+- **WHEN** the user forgets `/x/foo` and `/x/foo-bar` is also indexed
+- **THEN** the sessions of `/x/foo-bar` SHALL be kept
+
+#### Scenario: Guessed project
+
+- **WHEN** a session names no folder, so that its stored project is a guess from the
+  transcript's directory name
+- **THEN** `--project` SHALL list it, leave it in the index and say so again at the end
+
+#### Scenario: Interrupted question
+
+- **WHEN** the user presses Ctrl-C at the question
+- **THEN** the command SHALL exit and delete nothing
+
+#### Scenario: MCP server running
+
+- **WHEN** `clio mcp` holds the index lock
+- **THEN** the command SHALL exit with an error and delete nothing
+
+#### Scenario: Vacuum
+
+- **WHEN** `clio forget <id> --vacuum` succeeds
+- **THEN** the database file and its write-ahead log SHALL hold no conversation text that only the
+  forgotten session contained
+
+#### Scenario: Undo
+
+- **WHEN** the user runs `clio forget --undo <full id>` and the transcript still exists
+- **THEN** the next index run SHALL index the session again
+
+#### Scenario: Unresolved Codex parents
+
+- **WHEN** a Codex session or a project is forgotten with Codex origins still pending
+- **THEN** the final output SHALL report how many sessions may be subagents
+
+### Requirement: Nested subagents
+
+CLI, Browse and MCP SHALL list and count all descendants under their conversation across sources.
+MCP activity SHALL count the conversation once per bucket.
+
+#### Scenario: Incomplete or cyclic ancestry
+
+- **WHEN** a parent is absent or filtered out
+- **THEN** its child SHALL remain visible before pagination
+- **AND** cycles SHALL remain reachable without duplicates or self-inclusion
+

@@ -409,8 +409,9 @@ but is not owned by that source.
 ### Requirement: Parsers extract token usage per source
 Ingest SHALL extract token usage during normal indexing for every source, each producing a
 deterministic aggregate from complete state: Claude Code runs a dedicated usage pass over the
-session's **original source file** (extracting only outer uuid, `message.model`, and
-`message.usage`; deduplicated by uuid with the later line winning; grouped by model) — the
+session's **original source file** (extracting only outer uuid, `message.id`,
+`message.model`, and `message.usage`; deduplicated by `message.id`, or by outer uuid when
+there is no string `message.id`, with the later line winning; grouped by model) — the
 filtered `messages` table MUST NOT be used as the usage source, because the parser excludes
 clio-MCP tool-use events that still carry usage; Codex takes the latest cumulative
 `total_token_usage` observed in the session's rollout file (one rollout file is one session —
@@ -432,6 +433,15 @@ snapshots with the event timestamp as `observed_at` under the timestamp-guarded 
 - **WHEN** a Claude session file contains the same message uuid on multiple JSONL lines
 - **THEN** the session's usage aggregate counts that uuid's usage exactly once, using the later
   line's values
+
+#### Scenario: One response written as several lines counts once
+- **WHEN** several assistant lines with different uuids carry the same `message.id`
+- **THEN** that message's usage is counted exactly once, using the later line's values
+
+#### Scenario: A usage-less line removes only its own uuid
+- **WHEN** a later line repeats a uuid without usage and another line of the same
+  `message.id` still carries usage
+- **THEN** the message is still counted, from that other line
 
 #### Scenario: Claude usage on parser-excluded events still counted
 - **WHEN** a Claude session contains an assistant event whose only content block is a clio MCP
