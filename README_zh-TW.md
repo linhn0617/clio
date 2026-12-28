@@ -1,6 +1,10 @@
 # clio
 
-在本機全文搜尋你的 Claude Code 對話歷史：你在終端機查，Claude 透過 MCP 查。查到的是對話本身的摘錄，並標明出自哪個 session。clio 不呼叫任何 LLM，索引留在你自己的電腦上。另見[和同類工具的比較](#clio-和同類工具的比較)。
+在本機全文搜尋你的 Claude Code 對話歷史：你在終端機查，Claude 透過 MCP 查。查到的是對話本身的摘錄，並標明出自哪個 session。clio 不呼叫任何 LLM，索引留在你自己的電腦上。
+
+**Claude Code 預設 30 天後刪除逐字稿；clio 索引過的內容之後仍然搜得到。** [運作方式與移除方法](#claude-code-刪掉舊逐字稿時)
+
+另見[和同類工具的比較](#clio-和同類工具的比較)。
 
 [English](./README.md) | 繁體中文
 
@@ -33,13 +37,14 @@ clio 也能索引 OpenAI Codex CLI（`~/.codex/sessions/`）與 Google Antigravi
 
 ## clio 和同類工具的比較
 
-能讓你和 coding agent 回頭查過去 session 的工具不只一個。claude-mem 和 engram 主要搜尋從 session 整理出來的筆記；clio、cass、claude-history 搜尋的是對話本身，三者有不少共通點：都能在本機做關鍵字搜尋、不必下載模型，也都能讓 agent 搜尋後再打開命中處前後的訊息。
+能讓你和 coding agent 回頭查過去 session 的工具不只一個。claude-mem 和 engram 主要搜尋從 session 整理出來的筆記；clio、agentsview、cass、claude-history 搜尋的是對話本身，四者有不少共通點：都能在本機做關鍵字搜尋、不必下載模型，也都能讓 agent 搜尋後再打開命中處前後的訊息。
 
-clio 主要缺的是語意搜尋，cass、claude-history 和 claude-mem 都有；用 clio 查詢時，用詞必須和當時寫下的文字有重疊。clio、cass、claude-history 讓 agent 使用的方式也不同：clio 提供 MCP server，由 `clio install-mcp` 註冊到 Claude Code；cass 有 CLI，也有 [MCP server](https://github.com/Dicklesworthstone/coding_agent_session_search/blob/main/docs/SEARCH_SERVICE.md#mcp-integration)；claude-history 則是用 skill 執行它的 CLI。
+clio 主要缺的是語意搜尋，agentsview、cass、claude-history 和 claude-mem 都有；用 clio 查詢時，用詞必須和當時寫下的文字有重疊。clio、agentsview、cass、claude-history 讓 agent 使用的方式也不同：clio 提供 MCP server，由 `clio install-mcp` 註冊到 Claude Code；agentsview 也有 [MCP server](https://agentsview.io/docs/mcp/)；cass 有 CLI，也有 [MCP server](https://github.com/Dicklesworthstone/coding_agent_session_search/blob/main/docs/SEARCH_SERVICE.md#mcp-integration)；claude-history 則是用 skill 執行它的 CLI。
 
 | 工具 | 搜尋什麼 | 搜尋方式 | 涵蓋的 agent | 介面 |
 |------|----------|----------|--------------|------|
 | **clio** | 使用者與 assistant 的訊息；工具呼叫、工具輸出與 thinking 要另外指定（[詳情](#clio-索引哪些內容)） | 關鍵字 | Claude Code；Codex CLI 與 Antigravity CLI 要帶 `--source` | MCP、CLI、TUI |
+| [agentsview](https://github.com/kenn-io/agentsview) | 多種 agent 的 session 歷史 | 關鍵字；開啟後可用語意 | 50 種以上，包含 Claude Code 與 Codex | 網頁介面、桌面程式、CLI、MCP |
 | [claude-mem](https://github.com/thedotmack/claude-mem) | 由另一個 LLM agent 撰寫的觀察紀錄與 session 摘要，加上你的 prompt；開啟設定後可搜工具原始資料 | 關鍵字與語意 | Claude Code、Codex、Cursor、OpenCode 等 | MCP、CLI、網頁檢視器、HTTP API |
 | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | 多種 agent 的 session 歷史 | 關鍵字；安裝模型後可用語意 | 很多種，包含 Claude Code、Codex、Gemini CLI、Cursor | CLI、TUI、MCP |
 | [engram](https://github.com/Gentleman-Programming/engram) | agent 存下的記憶，加上從 subagent 回報擷取的學習重點；存下的 prompt 用另一個搜尋查 | 關鍵字 | Claude Code、Codex、OpenCode、Gemini CLI 與其他 MCP client | MCP、CLI、TUI、HTTP API |
@@ -47,6 +52,7 @@ clio 主要缺的是語意搜尋，cass、claude-history 和 claude-mem 都有�
 
 其他工具還有一些 clio 沒有的功能，例如：
 
+- **agentsview**：網頁介面與桌面程式，附費用與活動儀表板；支援的 agent 多出許多；可匯出 HTML；可選擇同步到 PostgreSQL 或 ClickHouse。
 - **claude-mem**：由 LLM 濃縮並帶進新 session 的筆記、網頁檢視器、可選的雲端同步。
 - **cass**：支援的 agent 多出許多、可跨多台電腦搜尋。
 - **engram**：由 agent 刻意記下的決策，可透過 Git 或可選的雲端分享。
@@ -166,7 +172,7 @@ hook 讓 Claude 自動在 session 之間帶上下文。`clio setup` 會一併安
 
 ### Claude Code 刪掉舊逐字稿時
 
-Claude Code 會把超過 `cleanupPeriodDays`（預設 **30** 天）的 session 逐字稿從 `~/.claude/projects/` 刪掉。從本版起，逐字稿被刪後 clio 仍保留該 session 已索引的副本，所以搜尋、`ask`、`show` 與用量在較舊的歷史上照常可用。若也想保留原始逐字稿，請在 `~/.claude/settings.json` 調高 `cleanupPeriodDays`（例如 `"cleanupPeriodDays": 365`）。`clio doctor` 會顯示以這種方式保留的 session 數；`clio index --purge-missing` 會把它們從索引刪除（`clio mcp` 持有索引鎖時會拒絕；24 小時內（含）大量消失時也會拒絕（相隔超過 24 小時的批次分開計算），那通常是目錄沒掛載而不是真的刪除，可加 `--force` 覆寫）。
+Claude Code 會把超過 `cleanupPeriodDays`（預設 **30** 天）的 session 逐字稿從 `~/.claude/projects/` 刪掉。逐字稿被刪後，clio 仍保留該 session 已索引的副本，所以搜尋、`ask`、`show` 與用量在較舊的歷史上照常可用。若也想保留原始逐字稿，請在 `~/.claude/settings.json` 調高 `cleanupPeriodDays`（例如 `"cleanupPeriodDays": 365`）。`clio doctor` 會顯示以這種方式保留的 session 數；`clio index --purge-missing` 會把它們從索引刪除（`clio mcp` 持有索引鎖時會拒絕；24 小時內（含）大量消失時也會拒絕（相隔超過 24 小時的批次分開計算），那通常是目錄沒掛載而不是真的刪除，可加 `--force` 覆寫）。
 
 ## clio 索引哪些內容
 
