@@ -40,7 +40,7 @@ type browseView struct {
 	previewMsgs   []sessions.Message
 	previewErr    error
 	tokens        map[string]int64 // session uuid -> total tokens (absent = no usage data)
-	staleUsage    map[string]bool  // session uuid -> last usage scan failed (values last-known)
+	staleUsage    map[string]bool  // session uuid -> values not current (see sessions.UsageSessionRow)
 }
 
 // browseLoadedMsg carries the recent sessions loaded for the list.

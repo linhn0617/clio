@@ -11,8 +11,9 @@ import (
 
 func addUsage(t *testing.T, d *db.DB, sess, source, model string, input, total int64) {
 	t.Helper()
-	if _, err := d.Exec(`INSERT INTO session_usage(session_uuid, source, model, input_tokens, total_tokens) VALUES (?,?,?,?,?)`,
-		sess, source, model, input, total); err != nil {
+	// Current usage_version: stale here must come from ingest_state.usage_stale only.
+	if _, err := d.Exec(`INSERT INTO session_usage(session_uuid, source, model, input_tokens, total_tokens, usage_version) VALUES (?,?,?,?,?,?)`,
+		sess, source, model, input, total, db.UsageVersion); err != nil {
 		t.Fatal(err)
 	}
 }

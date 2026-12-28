@@ -11,8 +11,8 @@ import (
 // UsageSessionRow is one session's token usage (summed across its per-model
 // rows) with enough identity for jump-through (`clio show <uuid>`). Token
 // counts are raw; no monetary amounts exist anywhere in this schema. Stale
-// means the session file's last usage scan failed: the values are retained
-// last-known, not current.
+// means the values are not current: the session file's last usage scan failed, or
+// an older Claude usage algorithm computed them and they may be overstated.
 type UsageSessionRow struct {
 	SessionUUID   string `json:"session_uuid"`
 	Source        string `json:"source"`
@@ -32,7 +32,7 @@ type UsageSessionRow struct {
 
 // UsageGroupRow is one project/model aggregate within a source. Aggregates
 // span many sessions, so they carry a drill-down key instead of a session id;
-// StaleSessions counts constituents whose usage is stale (stale sessions stay
+// StaleSessions counts constituents marked Stale (stale sessions stay
 // INCLUDED in totals — excluding them would silently understate).
 type UsageGroupRow struct {
 	Source        string `json:"source"`
@@ -97,6 +97,7 @@ func UsageBySession(ctx context.Context, database *db.DB, since int64, projectPr
 		limit = 20
 	}
 	where, args := usageWhere(since, projectPrefix, source, modelFilter)
+	outdated := database.OutdatedUsageSQL("u")
 	q := `WITH per_session AS (
 		SELECT u.session_uuid,
 			COALESCE(s.source,'claude-code') AS source,
@@ -111,7 +112,7 @@ func UsageBySession(ctx context.Context, database *db.DB, since int64, projectPr
 			SUM(u.reasoning_tokens) AS reasoning,
 			SUM(u.tool_tokens) AS tool,
 			SUM(u.total_tokens) AS total,
-			COALESCE(st.usage_stale,0) AS stale
+			MAX(COALESCE(st.usage_stale,0) != 0 OR ` + outdated + `) AS stale
 		FROM session_usage u
 		JOIN sessions s ON s.uuid = u.session_uuid
 		LEFT JOIN ingest_state st ON st.source_file = s.source_file
@@ -161,11 +162,12 @@ func UsageGrouped(ctx context.Context, database *db.DB, by string, since int64, 
 		limit = 20
 	}
 	where, args := usageWhere(since, projectPrefix, source, "")
+	outdated := database.OutdatedUsageSQL("u")
 	q := `WITH grouped AS (
 		SELECT COALESCE(s.source,'claude-code') AS source, ` + keyExpr + ` AS key,
 			COUNT(DISTINCT u.session_uuid) AS sessions,
 			SUM(u.total_tokens) AS total,
-			COUNT(DISTINCT CASE WHEN COALESCE(st.usage_stale,0) != 0 THEN u.session_uuid END) AS stale_sessions
+			COUNT(DISTINCT CASE WHEN COALESCE(st.usage_stale,0) != 0 OR ` + outdated + ` THEN u.session_uuid END) AS stale_sessions
 		FROM session_usage u
 		JOIN sessions s ON s.uuid = u.session_uuid
 		LEFT JOIN ingest_state st ON st.source_file = s.source_file
@@ -197,10 +199,11 @@ func UsageGrouped(ctx context.Context, database *db.DB, by string, since int64, 
 // propagation onto the subtotal line.
 func UsageSourceTotals(ctx context.Context, database *db.DB, since int64, projectPrefix, source, modelFilter string) ([]UsageSourceTotal, error) {
 	where, args := usageWhere(since, projectPrefix, source, modelFilter)
+	outdated := database.OutdatedUsageSQL("u")
 	q := `SELECT COALESCE(s.source,'claude-code') AS source,
 		COUNT(DISTINCT u.session_uuid),
 		SUM(u.total_tokens),
-		COUNT(DISTINCT CASE WHEN COALESCE(st.usage_stale,0) != 0 THEN u.session_uuid END)
+		COUNT(DISTINCT CASE WHEN COALESCE(st.usage_stale,0) != 0 OR ` + outdated + ` THEN u.session_uuid END)
 	FROM session_usage u
 	JOIN sessions s ON s.uuid = u.session_uuid
 	LEFT JOIN ingest_state st ON st.source_file = s.source_file
@@ -229,7 +232,8 @@ func SessionTotalTokens(ctx context.Context, database *db.DB, uuids []string) (m
 	if len(uuids) == 0 {
 		return map[string]int64{}, map[string]bool{}, nil
 	}
-	q := `SELECT u.session_uuid, SUM(u.total_tokens), COALESCE(st.usage_stale,0)
+	q := `SELECT u.session_uuid, SUM(u.total_tokens),
+		MAX(COALESCE(st.usage_stale,0) != 0 OR ` + database.OutdatedUsageSQL("u") + `)
 		FROM session_usage u
 		JOIN sessions s ON s.uuid = u.session_uuid
 		LEFT JOIN ingest_state st ON st.source_file = s.source_file

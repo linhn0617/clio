@@ -731,3 +731,65 @@ func TestClaudeUsageCountersFullReingestReplaces(t *testing.T) {
 		t.Fatalf("skipped=%d want 1 after full re-ingest (replace semantics)", skipped)
 	}
 }
+
+// Claude Code writes one assistant response as several transcript lines (text,
+// thinking, one per tool_use): each has its own outer uuid, all share
+// message.id and repeat the same message.usage.
+func cuRow(uuid, msgID string, output int) string {
+	id := ""
+	if msgID != "" {
+		id = `"id":"` + msgID + `",`
+	}
+	return fmt.Sprintf(`{"type":"assistant","uuid":%q,"timestamp":"2026-07-01T10:00:05Z","sessionId":"sess-u","message":{%s"role":"assistant","model":"model-one","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":10,"output_tokens":%d,"cache_read_input_tokens":3,"cache_creation_input_tokens":2}}}`, uuid, id, output)
+}
+
+func TestClaudeUsageDedupesByMessageID(t *testing.T) {
+	// Every row carries input 10, cache_read 3, cache_creation 2.
+	cuRowNoUsage := `{"type":"assistant","uuid":"r-1","timestamp":"2026-07-01T10:00:06Z","sessionId":"sess-u","message":{"id":"msg-1","role":"assistant","model":"model-one","content":[{"type":"text","text":"x"}]}}`
+	for _, tc := range []struct {
+		name                    string
+		lines                   []string
+		input, output, rd, crea int64
+		skipped                 int64
+	}{
+		{"rows of one message count once", []string{cuRow("r-1", "msg-1", 5), cuRow("r-2", "msg-1", 5), cuRow("r-3", "msg-1", 5)}, 10, 5, 3, 2, 0},
+		{"different messages count separately", []string{cuRow("r-1", "msg-1", 5), cuRow("r-2", "msg-2", 5)}, 20, 10, 6, 4, 0},
+		{"no message.id falls back to uuid", []string{cuRow("r-1", "", 5), cuRow("r-2", "", 5), cuRow("r-2", "", 7)}, 20, 12, 6, 4, 0},
+		{"later line of a message wins", []string{cuRow("r-1", "msg-1", 5), cuRow("r-2", "msg-1", 9)}, 10, 9, 3, 2, 0},
+		{"replayed earlier uuid is the later line", []string{cuRow("r-1", "msg-1", 5), cuRow("r-2", "msg-1", 9), cuRow("r-1", "msg-1", 7)}, 10, 7, 3, 2, 0},
+		{"tombstoned row leaves its message's other rows counted", []string{cuRow("r-2", "msg-1", 5), cuRow("r-1", "msg-1", 9), cuRowNoUsage}, 10, 5, 3, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projects := t.TempDir()
+			path := writeSession(t, projects, "-Users-x-proj", "sess-u", append([]string{cuUser}, tc.lines...)...)
+			database := openTestDB(t)
+			if _, err := New(database, nil).IngestAll(context.Background(), projects, false); err != nil {
+				t.Fatal(err)
+			}
+			got := readUsageRows(t, database, "sess-u")["model-one"]
+			if got.Input != tc.input || got.Output != tc.output || got.CacheRead != tc.rd || got.CacheCreation != tc.crea {
+				t.Fatalf("got %+v; want input %d output %d cache_read %d cache_creation %d", got, tc.input, tc.output, tc.rd, tc.crea)
+			}
+			if skipped, _, _ := readUsageDiag(t, database, path); skipped != tc.skipped {
+				t.Fatalf("usage_skipped=%d want %d", skipped, tc.skipped)
+			}
+		})
+	}
+}
+
+// A message.id that is not a string must not drop the line: it dedupes by uuid.
+func TestClaudeUsageNonStringMessageIDFallsBackToUUID(t *testing.T) {
+	row := func(uuid, rawID string) string {
+		return strings.Replace(cuRow(uuid, "X", 5), `"id":"X"`, `"id":`+rawID, 1)
+	}
+	projects := t.TempDir()
+	writeSession(t, projects, "-Users-x-proj", "sess-u", cuUser, row("r-1", "7"), row("r-2", "7"), row("r-3", `{"a":1}`))
+	database := openTestDB(t)
+	if _, err := New(database, nil).IngestAll(context.Background(), projects, false); err != nil {
+		t.Fatal(err)
+	}
+	got := readUsageRows(t, database, "sess-u")["model-one"]
+	if got.Input != 30 || got.Output != 15 {
+		t.Fatalf("got %+v; want input 30, output 15", got)
+	}
+}

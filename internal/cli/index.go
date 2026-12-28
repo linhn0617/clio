@@ -207,6 +207,9 @@ func sweepRawRetention(ctx context.Context, database *db.DB, roots []string, cut
 func printIndexSummary(stdout, stderr io.Writer, st ingest.Stats) {
 	fmt.Fprintf(stdout, "indexed: %d files (%d ingested, %d skipped), %d messages added\n",
 		st.FilesScanned, st.FilesIngested, st.FilesSkipped, st.MessagesAdded)
+	if st.UsageRecomputed > 0 {
+		fmt.Fprintf(stdout, "usage recomputed for %d session(s) from unchanged transcripts\n", st.UsageRecomputed)
+	}
 	if len(st.StillChanging) == 0 {
 		return
 	}

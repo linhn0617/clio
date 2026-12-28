@@ -171,18 +171,31 @@ type claudeUsageEvent struct {
 	Type    string `json:"type"`
 	UUID    string `json:"uuid"`
 	Message *struct {
+		ID    json.RawMessage            `json:"id"`
 		Model string                     `json:"model"`
 		Usage map[string]json.RawMessage `json:"usage"`
 	} `json:"message"`
 }
 
+// messageID returns message.id when it is a string, else "" so the line dedupes
+// by uuid: an unexpected shape must not fail the decode and drop its usage.
+func messageID(raw json.RawMessage) string {
+	var id string
+	if json.Unmarshal(raw, &id) != nil {
+		return ""
+	}
+	return id
+}
+
 // scanClaudeUsage is the dedicated Claude usage pass: it re-reads the ORIGINAL
 // session file over exactly [0, limit) — the committed complete-line watermark
-// — extracting only (outer uuid, message.model, message.usage). The filtered
+// — extracting only (outer uuid, message.id, message.model, message.usage). The filtered
 // messages table must never be the usage source: the message parser drops
 // clio-MCP tool-use events entirely, yet those events still carry usage, and
-// stored raw_json is redaction-processed. Dedupe is by outer uuid, later line
-// in the file wins. Runs outside the write transaction (design D2).
+// stored raw_json is redaction-processed. Claude Code writes one response as
+// several lines (one per content block), each with its own uuid and a copy of
+// the same usage, so dedupe is by message.id (outer uuid when there is none),
+// later line in the file wins. Runs outside the write transaction (design D2).
 //
 // Failure semantics: an oversized line is skipped and counted (matching text
 // ingest's skip-and-continue), never fatal; a hard read error mid-scan returns
@@ -200,13 +213,16 @@ func scanClaudeUsage(f *os.File, limit int64, path string, log *slog.Logger) *us
 		return res
 	}
 	type lastUsage struct {
+		line  int
+		msgID string
 		model string
 		usage map[string]json.RawMessage // nil = last state for this uuid carried no usage
 	}
 	// perUUID: literal last-wins by outer uuid — the LATER line's state replaces
 	// the earlier one entirely, including "no usage" (a usage-less later
 	// occurrence tombstones previously seen usage; spec: later line in file
-	// wins). uuidOrder keeps first-seen order for deterministic output. A
+	// wins). A tombstone removes only its own uuid: other lines of the same
+	// message still count it. uuidOrder keeps first-seen order. A
 	// usage-bearing line without an outer uuid cannot participate in
 	// deduplication at all and is counted as malformed (usage_skipped), never
 	// summed — summing it could double-count.
@@ -216,7 +232,7 @@ func scanClaudeUsage(f *os.File, limit int64, path string, log *slog.Logger) *us
 	// debt: every tail ingest rescans [0, limit) for usage instead of resuming from the previous
 	// watermark; make it incremental if a re-measurement shows the second pass matters.
 	r := bufio.NewReaderSize(io.LimitReader(f, limit), usageReadBufBytes)
-	for {
+	for lineNo := 0; ; lineNo++ {
 		data, _, terminated, overCap, err := readCappedLine(r, maxLineBytes)
 		if err != nil && err != io.EOF {
 			res.Outcome = usageScanFailed
@@ -284,15 +300,34 @@ func scanClaudeUsage(f *os.File, limit int64, path string, log *slog.Logger) *us
 		if _, seen := perUUID[ev.UUID]; !seen {
 			uuidOrder = append(uuidOrder, ev.UUID)
 		}
-		perUUID[ev.UUID] = lastUsage{model: ev.Message.Model, usage: ev.Message.Usage} // later line wins
+		perUUID[ev.UUID] = lastUsage{line: lineNo, msgID: messageID(ev.Message.ID), model: ev.Message.Model, usage: ev.Message.Usage} // later line wins
 	}
 
-	acc := newUsageAcc(model.SourceClaudeCode)
+	// Collapse the surviving uuid states into one per message. The prefixes keep
+	// a message.id from ever colliding with a fallback uuid.
+	perMessage := map[string]lastUsage{}
+	var messageOrder []string
 	for _, id := range uuidOrder {
 		lu := perUUID[id]
 		if lu.usage == nil {
 			continue // tombstoned: last state for this uuid carries no usage
 		}
+		key := "uuid:" + id
+		if lu.msgID != "" {
+			key = "id:" + lu.msgID
+		}
+		prev, seen := perMessage[key]
+		if !seen {
+			messageOrder = append(messageOrder, key)
+		}
+		if !seen || lu.line > prev.line {
+			perMessage[key] = lu
+		}
+	}
+
+	acc := newUsageAcc(model.SourceClaudeCode)
+	for _, key := range messageOrder {
+		lu := perMessage[key]
 		res.Unmapped += acc.addCategories(lu.model, lu.usage, claudeUsageCanon, "")
 	}
 	res.Rows = acc.finish("", true) // session uuid filled by the caller

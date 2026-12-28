@@ -253,8 +253,9 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 	}
 
 	// Usage coverage and diagnostics: sessions with a usage aggregate vs total,
-	// skipped/unmapped counters, and files whose last usage scan failed (stale —
-	// their retained values are last-known, not current). Pre-0011 DBs lack the
+	// skipped/unmapped counters, files whose last usage scan failed (stale —
+	// their retained values are last-known, not current), and aggregates an older
+	// algorithm computed. Pre-0011 DBs lack the
 	// tables/columns; treat that as legacy, not a failure.
 	var usageSessions, totalSessions int64
 	uqerr := database.QueryRow(`SELECT
@@ -276,16 +277,30 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		var uskip, uunmap, ustale int64
 		derr := database.QueryRow(`SELECT COALESCE(SUM(usage_skipped),0), COALESCE(SUM(usage_unmapped),0),
 			COALESCE(SUM(CASE WHEN usage_stale != 0 THEN 1 ELSE 0 END),0) FROM ingest_state`).Scan(&uskip, &uunmap, &ustale)
+		// Aggregates from an older algorithm. A transcript still on disk is
+		// recomputed by the next index; without one the total stays, which is
+		// reported without failing the check.
+		pending, gone, verr := outdatedUsage(database)
+		if derr == nil {
+			derr = verr
+		}
+		note := ""
+		if pending > 0 {
+			note += fmt.Sprintf("; %d session(s) still have usage from an older algorithm; run `clio index` (restart Claude Code first if an older `clio mcp` is still running)", pending)
+		}
+		if gone > 0 {
+			note += fmt.Sprintf("; %d session(s) with a deleted transcript keep usage that may be overstated", gone)
+		}
 		switch {
 		case derr != nil && strings.Contains(derr.Error(), "no such column"):
 			// legacy: skip silently, coverage line above already rendered
 		case derr != nil:
 			add("usage diagnostics", false, derr.Error())
 		case uskip == 0 && uunmap == 0 && ustale == 0:
-			add("usage diagnostics", true, "0 skipped, 0 unmapped, 0 stale files")
+			add("usage diagnostics", pending == 0, "0 skipped, 0 unmapped, 0 stale files"+note)
 		default:
-			add("usage diagnostics", ustale == 0,
-				fmt.Sprintf("%d malformed usage events skipped, %d unmapped category occurrences, %d file(s) with stale usage", uskip, uunmap, ustale))
+			add("usage diagnostics", ustale == 0 && pending == 0,
+				fmt.Sprintf("%d malformed usage events skipped, %d unmapped category occurrences, %d file(s) with stale usage", uskip, uunmap, ustale)+note)
 		}
 	}
 
@@ -491,6 +506,32 @@ func ftsContentIntegrityOK(dbPath string) (ok bool, detail string, err error) {
 		return false, "trigram index content mismatch (fts5 integrity-check failed): " + cerr.Error(), nil
 	}
 	return false, "", fmt.Errorf("fts5 integrity-check: %w", cerr)
+}
+
+// outdatedUsage counts sessions whose usage an older algorithm computed: those
+// whose transcript can still be read (pending) and those it cannot (gone). It
+// stats the files itself, so it does not depend on an earlier purge marking them.
+func outdatedUsage(database *db.DB) (pending, gone int, err error) {
+	rows, err := database.Query(`SELECT DISTINCT u.session_uuid, COALESCE(s.source_file,'')
+		FROM session_usage u JOIN sessions s ON s.uuid = u.session_uuid
+		WHERE ` + database.OutdatedUsageSQL("u"))
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	roots := registry.Roots()
+	for rows.Next() {
+		var uuid, path string
+		if err := rows.Scan(&uuid, &path); err != nil {
+			return 0, 0, err
+		}
+		if _, serr := os.Stat(path); serr != nil || registry.Ignored(roots, path) {
+			gone++
+		} else {
+			pending++
+		}
+	}
+	return pending, gone, rows.Err()
 }
 
 const retainedSuffix = " session(s) kept after their transcript was deleted (clio index --purge-missing to drop)"

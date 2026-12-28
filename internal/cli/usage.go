@@ -271,7 +271,7 @@ func humanDur(d time.Duration) string {
 }
 
 // usageSuffix annotates a session listing line with its token total ("  [1.2M
-// tok]"), a stale marker when the last usage scan failed, and NOTHING when no
+// tok]"), a stale marker when the values are not current, and NOTHING when no
 // usage data exists (placeholder-by-omission, never a zero).
 func usageSuffix(totals map[string]int64, stale map[string]bool, uuid string) string {
 	t, ok := totals[uuid]

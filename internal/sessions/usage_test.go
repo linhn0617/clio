@@ -10,8 +10,8 @@ import (
 
 func seedUsage(t *testing.T, d *db.DB, sess, source, model string, total int64) {
 	t.Helper()
-	if _, err := d.Exec(`INSERT INTO session_usage(session_uuid, source, model, input_tokens, total_tokens) VALUES (?,?,?,?,?)`,
-		sess, source, model, total, total); err != nil {
+	if _, err := d.Exec(`INSERT INTO session_usage(session_uuid, source, model, input_tokens, total_tokens, usage_version) VALUES (?,?,?,?,?,?)`,
+		sess, source, model, total, total, db.UsageVersion); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -127,4 +127,68 @@ func TestSessionTotalTokensPlaceholderSemantics(t *testing.T) {
 	if len(stale) != 0 {
 		t.Fatalf("stale=%v want empty", stale)
 	}
+}
+
+// Only Claude rows from an older algorithm read as stale ("may be overstated");
+// any one such row marks its session. Codex and Antigravity rows also carry the
+// column default and must not.
+func TestUsageMarksOutdatedClaudeRowsOnly(t *testing.T) {
+	ctx := context.Background()
+	d := testDB(t)
+	for _, s := range []struct{ uuid, source string }{{"mixed", "claude-code"}, {"cur", "claude-code"}, {"cx", "codex"}, {"ag", "antigravity"}} {
+		seedSessionWithSource(t, d, s.uuid, "/p/"+s.uuid, s.source, s.uuid+".jsonl")
+		seedUsage(t, d, s.uuid, s.source, "m1", 100)
+	}
+	seedUsage(t, d, "mixed", "claude-code", "m2", 1)
+	if _, err := d.Exec(`UPDATE session_usage SET usage_version = 1 WHERE source != 'claude-code' OR (session_uuid = 'mixed' AND model = 'm2')`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want map[string]bool) {
+		t.Helper()
+		rows, err := UsageBySession(ctx, d, 0, "", "all", "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, marked, err := SessionTotalTokens(ctx, d, []string{"mixed", "cur", "cx", "ag"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if r.Stale != want[r.SessionUUID] || marked[r.SessionUUID] != want[r.SessionUUID] {
+				t.Fatalf("%s stale=%v/%v want %v", r.SessionUUID, r.Stale, marked[r.SessionUUID], want[r.SessionUUID])
+			}
+		}
+		n := int64(0)
+		for _, v := range want {
+			if v {
+				n++
+			}
+		}
+		groups, err := UsageGrouped(ctx, d, "project", 0, "", "all", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var grouped, total int64
+		for _, g := range groups {
+			grouped += g.StaleSessions
+		}
+		totals, err := UsageSourceTotals(ctx, d, 0, "", "all", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range totals {
+			total += g.StaleSessions
+		}
+		if grouped != n || total != n {
+			t.Fatalf("stale sessions grouped=%d totals=%d want %d", grouped, total, n)
+		}
+	}
+	check(map[string]bool{"mixed": true})
+
+	// A CLI reading beside an older clio mcp sees a database without the column:
+	// every Claude aggregate in it predates the fix.
+	if _, err := d.Exec(`ALTER TABLE session_usage DROP COLUMN usage_version`); err != nil {
+		t.Fatal(err)
+	}
+	check(map[string]bool{"mixed": true, "cur": true})
 }

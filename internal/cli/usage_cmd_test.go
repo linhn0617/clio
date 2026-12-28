@@ -43,8 +43,9 @@ func seedUsageSession(t *testing.T, d *db.DB, uuid, project, source, model strin
 		uuid, project, file, time.Now().Unix(), time.Now().Unix(), "title-"+uuid, source); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exec(`INSERT INTO session_usage(session_uuid, source, model, input_tokens, total_tokens) VALUES (?,?,?,?,?)`,
-		uuid, source, model, total, total); err != nil {
+	// Current usage_version: stale here must come from ingest_state.usage_stale only.
+	if _, err := d.Exec(`INSERT INTO session_usage(session_uuid, source, model, input_tokens, total_tokens, usage_version) VALUES (?,?,?,?,?,?)`,
+		uuid, source, model, total, total, db.UsageVersion); err != nil {
 		t.Fatal(err)
 	}
 	if stale {

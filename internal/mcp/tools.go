@@ -267,7 +267,7 @@ func handleActivitySummary(database *db.DB, beforeRead func(context.Context)) fu
 					return map[string]any{
 						"since":    tsString(since),
 						"group_by": "usage",
-						"note":     "token counts are per source and not comparable across sources; stale=true means the last usage scan failed and values are last-known, not current",
+						"note":     "token counts are per source and not comparable across sources; stale=true means the values are not current: the last usage scan failed, or an older clio computed them and they may be overstated",
 						"totals":   totals,
 						"sessions": kept,
 					}
