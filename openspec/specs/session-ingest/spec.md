@@ -279,6 +279,8 @@ the index.
 ### Requirement: Exclude clio's own MCP traffic
 
 The system SHALL skip events that are clio's own MCP tool calls to prevent self-pollution.
+In Claude Code these are named `mcp__clio__*`, or `mcp__plugin_clio_clio__*` when clio is
+installed as a plugin.
 
 #### Scenario: Indexing a session that queried clio
 
@@ -317,7 +319,8 @@ It SHALL record a `tool` fact (the tool name, including MCP `mcp__server__tool`)
 for every tool_use, plus a domain fact where applicable: `file`
 (Edit/Write/Read/NotebookEdit/MultiEdit file path), `command` (Bash), `pattern`
 (Grep/Glob), or `url` (WebFetch). Stored values SHALL be redacted, and clio's own
-MCP tools (`mcp__clio__*`) SHALL be excluded.
+MCP tools (`mcp__clio__*`, or `mcp__plugin_clio_clio__*` when installed as a Claude Code
+plugin) SHALL be excluded.
 
 #### Scenario: Edit records a tool fact and a file fact
 

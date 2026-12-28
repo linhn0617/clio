@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.linhn0617/clio",
+  "title": "clio",
+  "description": "Full-text search over past Claude Code conversations. Local SQLite index, no LLM calls.",
+  "repository": { "url": "https://github.com/linhn0617/clio", "source": "github" },
+  "version": "@VERSION@",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/linhn0617/clio/releases/download/v@VERSION@/clio.mcpb",
+      "fileSha256": "@SHA256@",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

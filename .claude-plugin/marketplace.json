@@ -1,0 +1,16 @@
+{
+  "name": "linhn0617",
+  "owner": {
+    "name": "linhn0617"
+  },
+  "metadata": {
+    "description": "clio: local full-text search over your Claude Code conversation history."
+  },
+  "plugins": [
+    {
+      "name": "clio",
+      "source": "./plugin",
+      "description": "Local full-text search over your Claude Code conversation history. Needs the clio binary on PATH."
+    }
+  ]
+}

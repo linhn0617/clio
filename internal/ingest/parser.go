@@ -9,10 +9,13 @@ import (
 	"github.com/linhn0617/clio/internal/model"
 )
 
-// clioMCPToolPrefix identifies clio's own MCP tools, so its traffic is excluded
-// from the index (self-pollution prevention). Claude Code names MCP tools
-// mcp__<server>__<tool>; clio registers as the "clio" server.
-const clioMCPToolPrefix = "mcp__clio__"
+// isClioMCPTool reports whether name is one of clio's own MCP tools, whose
+// traffic is excluded from the index (self-pollution prevention). Claude Code
+// names MCP tools mcp__<server>__<tool>, or mcp__plugin_<plugin>_<server>__<tool>
+// for a plugin's server; clio is both the plugin and the server name.
+func isClioMCPTool(name string) bool {
+	return strings.HasPrefix(name, "mcp__clio__") || strings.HasPrefix(name, "mcp__plugin_clio_clio__")
+}
 
 const maxFTSContentBytes = 64 * 1024
 
@@ -159,7 +162,7 @@ func (p *Parser) ParseLine(line []byte) ([]model.Message, EventInfo, error) {
 		case "thinking":
 			add(model.RoleThinking, b.Thinking, nil, nil)
 		case "tool_use":
-			if strings.HasPrefix(b.Name, clioMCPToolPrefix) {
+			if isClioMCPTool(b.Name) {
 				p.clioToolUseIDs[b.ID] = true
 				continue
 			}

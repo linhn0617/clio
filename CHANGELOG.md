@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   macOS and Linux.
 - The README opens with a short terminal recording. `docs/demo/` holds the VHS
   script and the made-up sessions it runs against.
+- A Claude Code plugin (`plugin/`, listed by `.claude-plugin/marketplace.json`):
+  `claude plugin marketplace add linhn0617/clio`, then
+  `claude plugin install clio@linhn0617`. It registers the MCP server and the two
+  hooks and is an alternative to `clio setup`; it does not include the binary.
+  It needs this release or later: clio now also leaves out its own MCP calls
+  when they carry a plugin's tool names (`mcp__plugin_clio_clio__…`), which
+  v0.25.0 would index.
+- A `Dockerfile` that builds an image running `clio mcp`, for directories that
+  build a server to list its tools.
+- Releases now include `clio.mcpb`, an MCP Bundle with the macOS (universal) and
+  Windows binaries, and the `server.json` that describes it to the MCP Registry.
+  `cmd/clio-mcpb` builds both from the release binaries.
 
 ## [0.25.0] - 2026-12-27
 

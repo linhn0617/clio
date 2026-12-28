@@ -236,7 +236,7 @@ func (s codexSource) ParseFile(ing *Ingester, f *os.File, startOffset int64, sta
 				// Claude path, so clio never indexes its own MCP calls/results. No call_id
 				// presence guard: the Claude path has none either, and keying on "" still
 				// drops a matching empty-id output (only ever crafted/corrupt input).
-				if strings.HasPrefix(p.Name, clioMCPToolPrefix) {
+				if isClioMCPTool(p.Name) {
 					skipped[p.CallID] = true
 					continue
 				}
@@ -500,7 +500,7 @@ func codexExtractTargets(name string, args json.RawMessage) []model.ToolTarget {
 
 // codexExtractTargetsMemo is codexExtractTargets with a shared redaction memo.
 func codexExtractTargetsMemo(name string, args json.RawMessage, rm *redactMemo) []model.ToolTarget {
-	if name == "" || strings.HasPrefix(name, clioMCPToolPrefix) {
+	if name == "" || isClioMCPTool(name) {
 		return nil
 	}
 	out := []model.ToolTarget{{Kind: model.TargetTool, Value: name}}
