@@ -22,10 +22,10 @@ it back in.
 
 ## Design
 
-- **What is stored.** A new table holds the forgotten session id and the time. No title,
+- **What is stored.** A new table holds the requested id, descendant ids linked to it, and the time. No title,
   path or text, so the record itself gives nothing away beyond the id.
 - **Subagents** go with their parent, including one whose transcript appears later. For
-  Codex this needs the parent (`parent_thread_id`), which ingest now records; the next
+  Codex this needs both `source.subagent` and `parent_thread_id`, which ingest now records; the next
   index pass fills it in for sessions indexed before. As these are linked by content
   alone, their ids are recorded under the forgotten session, and undo lifts them with it.
 - **Projects.** `--project` matches a path and what lies beneath it, as `clio list` does,
@@ -57,6 +57,6 @@ it back in.
 
 ## Impact
 
-- New migration (one table, one nullable column filled in by the next index pass).
+- New migration (one table, one nullable column, a parent index and a trigger to flag lost Codex links).
 - New: `internal/cli/forget.go`. Changed: `internal/ingest`, `internal/cli/root.go`,
   `internal/doctor`,   `docs/USAGE.md`, both READMEs, `CHANGELOG.md`.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+
+	"github.com/linhn0617/clio/internal/model"
 )
 
 // SubagentParents returns the names of the session folders that hold a transcript as a
@@ -47,7 +49,11 @@ func LoadFamilies(ctx context.Context, q interface {
 			return nil, err
 		}
 		f.byID[m.UUID] = m
-		for _, p := range append(SubagentParents(m.SourceFile), parent) {
+		parents := []string{parent}
+		if m.Source == "" || m.Source == model.SourceClaudeCode {
+			parents = append(parents, SubagentParents(m.SourceFile)...)
+		}
+		for _, p := range parents {
 			if p != "" { // every top-level session has an empty parent
 				f.children[p] = append(f.children[p], m.UUID)
 			}
@@ -57,15 +63,20 @@ func LoadFamilies(ctx context.Context, q interface {
 }
 
 // Of returns the session itself, then its subagents and theirs; nil if it is not indexed.
-func (f *Families) Of(uuid string) (out []FamilyMember) {
+func (f *Families) Of(uuid string) []FamilyMember {
 	if _, ok := f.byID[uuid]; !ok {
 		return nil
 	}
+	return append([]FamilyMember{f.byID[uuid]}, f.Descendants(uuid)...)
+}
+
+// Descendants also finds children indexed before their parent arrives.
+func (f *Families) Descendants(uuid string) (out []FamilyMember) {
 	seen := map[string]bool{uuid: true}
 	for queue := []string{uuid}; len(queue) > 0; queue = queue[1:] {
-		out = append(out, f.byID[queue[0]])
 		for _, c := range f.children[queue[0]] {
-			if !seen[c] {
+			if c != "" && !seen[c] {
+				out = append(out, f.byID[c])
 				seen[c] = true
 				queue = append(queue, c)
 			}

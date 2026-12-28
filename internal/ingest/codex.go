@@ -76,7 +76,19 @@ type codexPayload struct {
 	Output    json.RawMessage `json:"output"`           // function_call_output: string or blocks
 	ID        string          `json:"id"`               // session_meta
 	CWD       string          `json:"cwd"`              // session_meta / turn_context
+	Source    json.RawMessage `json:"source"`           // session_meta
 	Parent    string          `json:"parent_thread_id"` // session_meta of a subagent
+}
+
+// A user fork may also name a parent thread.
+func (p codexPayload) subagentParent() string {
+	var source map[string]json.RawMessage
+	if p.Parent != "" && json.Unmarshal(p.Source, &source) == nil {
+		if _, ok := source["subagent"]; ok {
+			return p.Parent
+		}
+	}
+	return ""
 }
 
 type codexBlock struct {
@@ -199,7 +211,7 @@ func (s codexSource) ParseFile(ing *Ingester, f *os.File, startOffset int64, sta
 			// Only the first line is about this file: a forked rollout goes on with a
 			// copy of the session it came from.
 			if startOffset == 0 && consumed == int64(n) {
-				sess.ParentSession = p.Parent
+				sess.ParentSession = p.subagentParent()
 			}
 			if p.ID != "" {
 				if sess.UUID != "" && p.ID != sess.UUID {

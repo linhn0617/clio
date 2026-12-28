@@ -446,7 +446,7 @@ func handleReadSession(database *db.DB, beforeRead func(context.Context)) func(c
 		if argErr != "" {
 			return mcp.NewToolResultError(argErr), nil
 		}
-		children, err := sessions.ListSessions(ctx, database, sessions.ListFilter{ParentSession: sess.UUID, Limit: 1000})
+		children, err := sessions.ListSessions(ctx, database, sessions.ListFilter{ParentSession: sess.UUID})
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}

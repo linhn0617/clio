@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/linhn0617/clio/internal/config"
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/model"
+	"github.com/linhn0617/clio/internal/registry"
 )
 
 // originHeadBytes bounds how much of a transcript backfillOrigins reads.
@@ -27,6 +29,11 @@ func (ing *Ingester) BackfillOrigins(ctx context.Context) error {
 }
 
 func (ing *Ingester) backfillOrigins(ctx context.Context, wait bool) error {
+	projects, _ := config.ClaudeProjectsDir()
+	return ing.backfillOriginsAt(ctx, wait, projects)
+}
+
+func (ing *Ingester) backfillOriginsAt(ctx context.Context, wait bool, projects string) error {
 	type row struct{ uuid, source, file, project string }
 	rows, err := ing.db.QueryContext(ctx, `SELECT uuid, COALESCE(source,''), source_file, COALESCE(project_path,'')
 		FROM sessions WHERE project_recorded IS NULL`)
@@ -51,6 +58,14 @@ func (ing *Ingester) backfillOrigins(ctx context.Context, wait bool) error {
 		recorded     bool
 	}
 	var found []origin
+	roots := append(ing.extraRoots(), projects)
+	// Built-in adapters are not registered if their root is missing at startup.
+	for _, source := range registry.Seed {
+		if root, err := source.RootDir(); err == nil {
+			roots = append(roots, root)
+		}
+	}
+	unavailable := map[string]bool{}
 	for _, r := range todo {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -58,13 +73,27 @@ func (ing *Ingester) backfillOrigins(ctx context.Context, wait bool) error {
 		o := origin{uuid: r.uuid, recorded: r.source != "" && r.source != model.SourceClaudeCode}
 		_, serr := os.Stat(r.file)
 		switch {
-		case o.recorded && r.source != model.SourceCodex:
 		case errors.Is(serr, fs.ErrNotExist):
+			offline := false
+			for _, root := range roots {
+				if root == "" || !pathUnder(r.file, root) {
+					continue
+				}
+				if _, ok := unavailable[root]; !ok {
+					_, err := os.ReadDir(root)
+					unavailable[root] = err != nil
+				}
+				offline = offline || unavailable[root]
+			}
+			if offline {
+				continue
+			}
 			if !o.recorded {
 				if o.recorded, err = ing.storedCWD(ctx, r.uuid, r.project); err != nil {
 					return err
 				}
 			}
+		case o.recorded && r.source != model.SourceCodex:
 		default:
 			cwd, parent, err := readOrigin(r.file, r.source == model.SourceCodex)
 			if err != nil {
@@ -78,6 +107,9 @@ func (ing *Ingester) backfillOrigins(ctx context.Context, wait bool) error {
 		found = append(found, o)
 	}
 
+	if len(found) == 0 {
+		return nil
+	}
 	conn, err := ing.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -102,9 +134,21 @@ func (ing *Ingester) backfillOrigins(ctx context.Context, wait bool) error {
 	}
 	defer tx.Rollback()
 	for _, o := range found {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET project_recorded = ?, parent_session = COALESCE(NULLIF(parent_session,''), ?)
-			WHERE uuid = ? AND project_recorded IS NULL`, o.recorded, nullEmpty(o.parent), o.uuid); err != nil {
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET project_recorded = ?, parent_session = COALESCE(NULLIF(parent_session,''), ?)
+			WHERE uuid = ? AND project_recorded IS NULL`, o.recorded, nullEmpty(o.parent), o.uuid)
+		if err != nil {
 			return err
+		}
+		if o.parent != "" {
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 0 {
+				if _, err := ing.skipForgotten(ctx, tx, model.Session{UUID: o.uuid, ParentSession: o.parent, Source: model.SourceCodex}); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return tx.Commit()
@@ -121,21 +165,28 @@ func readOrigin(file string, codex bool) (cwd, parent string, err error) {
 	r := bufio.NewReader(io.LimitReader(f, originHeadBytes))
 	for {
 		line, err := r.ReadBytes('\n')
-		var ev struct {
-			CWD     string `json:"cwd"`
-			Payload struct {
-				Parent string `json:"parent_thread_id"`
-			} `json:"payload"`
+		if err != nil && err != io.EOF {
+			return "", "", err
 		}
-		_ = json.Unmarshal(line, &ev) // a line that does not parse names nothing
-		if codex || ev.CWD != "" {
-			return ev.CWD, ev.Payload.Parent, nil
+		if codex {
+			var env codexEnvelope
+			var payload codexPayload
+			if json.Unmarshal(line, &env) != nil {
+				return "", "", io.ErrUnexpectedEOF
+			}
+			if env.Type == "session_meta" && json.Unmarshal(env.Payload, &payload) == nil {
+				return "", payload.subagentParent(), nil
+			}
+			return "", "", nil
+		}
+		var ev struct {
+			CWD string `json:"cwd"`
+		}
+		if json.Unmarshal(line, &ev) == nil && ev.CWD != "" {
+			return ev.CWD, "", nil
 		}
 		if err == io.EOF {
 			return "", "", nil
-		}
-		if err != nil {
-			return "", "", err
 		}
 	}
 }

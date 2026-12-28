@@ -262,3 +262,16 @@ func TestBrowseDuplicateChildrenArrivalShiftsOnce(t *testing.T) {
 		t.Fatalf("a duplicate child-load must not shift selection again, got %q", v.selectedSession())
 	}
 }
+
+func TestBrowseCodexDescendants(t *testing.T) {
+	d := testDB(t)
+	if _, err := d.Exec(`INSERT INTO sessions(uuid,source_file,source,parent_session) VALUES
+ ('root','r','codex',NULL),('child','c','codex','root'),('grand','g','codex','child')`); err != nil {
+		t.Fatal(err)
+	}
+	v := browseView{db: d}
+	got := v.loadChildren("root")().(browseChildrenLoadedMsg)
+	if got.err != nil || len(got.children) != 2 {
+		t.Fatalf("%+v", got)
+	}
+}

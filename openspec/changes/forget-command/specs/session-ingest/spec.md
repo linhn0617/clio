@@ -6,9 +6,9 @@ The system SHALL keep the ids of forgotten sessions and SHALL skip their transcr
 those of their subagents, in every index pass, including `--full` and the file watcher.
 Deleting the rows and recording the id SHALL happen in one transaction. The record SHALL
 hold no title, path or text. A subagent belongs to a session when it names it as its
-parent or when its transcript lies anywhere beneath that session's `subagents` folder. A
-Codex subagent belongs to the session its first line names as `parent_thread_id`, and to
-that one's parent in turn. An empty id SHALL never be recorded or matched.
+parent or when its Claude Code transcript lies anywhere beneath that session's `subagents` folder. A
+Codex link requires both `payload.source.subagent` and `payload.parent_thread_id` in a first-line `session_meta`. It extends to
+the parent's ancestors. An empty id SHALL never be recorded or matched.
 
 The system SHALL record, for each session, the parent of a Codex subagent and whether the
 transcript names the project path. For sessions indexed by an earlier version it SHALL fill
@@ -23,3 +23,15 @@ these in on the next pass without indexing the transcripts again.
 
 - **WHEN** the command is killed before it finishes
 - **THEN** each session SHALL be either fully indexed or fully forgotten
+
+#### Scenario: Late or temporarily unreadable parent
+
+- **WHEN** a forgotten conversation's child is identified after its own descendants were indexed
+- **THEN** the system SHALL remove the branch and record its ids under the forgotten id atomically, regardless of file order
+- **AND** undo SHALL release that branch while preserving independent forget requests
+- **AND** unavailable roots and cleared Codex links SHALL be retried without rescanning known headers or waiting for a writer during read catch-up
+
+#### Scenario: First cwd arrives later
+
+- **WHEN** an append first identifies a Claude Code session's folder
+- **THEN** the recorded folder SHALL replace the guess and later cwd changes SHALL leave it intact

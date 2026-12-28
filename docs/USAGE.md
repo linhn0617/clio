@@ -300,22 +300,27 @@ Claude Code's Task tool spawns **subagents** (e.g. `general-purpose`, `Explore`)
 each with its own transcript file. clio links a subagent transcript to the
 conversation that spawned it and hides it from listings by default, so your
 history stays uncluttered while the subagent's work stays searchable. Codex subagents are
-linked the same way.
+linked when the first `session_meta` line has both `source.subagent` and `parent_thread_id`.
+A parent id alone can indicate a user fork. Counts and expanded lists include grandchildren
+and deeper descendants under the outermost conversation.
 
 Claude Code 的 Task 工具會派出**子代理**（例如 `general-purpose`、`Explore`），每個
 都有自己的逐字稿。clio 把子代理的逐字稿連到「派出它的那場對話」底下，並在清單中預設
-隱藏，所以歷史清單不被洗版，子代理做的事也照樣搜得到。
+隱藏，所以歷史清單不被洗版，子代理做的事也照樣搜得到。Codex 的子代理只有在逐字稿第一行是
+`session_meta` 且同時有 `source.subagent` 和 `parent_thread_id` 時才會連到母對話。
+只有父對話 id 的可能是使用者自行分岔的對話。數量和展開清單都包含孫代理及更深層的後代，
+一起列在最外層對話底下。
 
-- **`clio list`** hides subagents by default and tags a parent with `(+N subagents)`; `--include-subagents` lists them too. (A subagent whose parent isn't in the current listing — filtered out by `--since`/`--project` or past the `--limit` — is still shown, so recent work is never lost.)
+- **`clio list`** hides subagents by default and tags a parent with `(+N subagents)`; `--include-subagents` lists them too. (A subagent whose parent is missing from the index or filtered out by `--since`/`--project` is still shown, so recent work is never lost.)
 - **`clio show <parent>`** lists the parent's subagents (id · type · title); `--include-subagents` inlines their transcripts (subject to `--limit`). `clio show <agent-id>` reads one subagent, with a header naming its parent and type.
 - **`clio search`** still finds subagent content and labels such hits with `↳<type>`.
-- **TUI Browse** nests a parent's subagents beneath it (`Enter` to expand/collapse); a subagent whose parent isn't on the current page appears as its own row.
+- **TUI Browse** nests a parent's subagents beneath it (`Enter` to expand/collapse); a subagent whose parent is missing or filtered out appears as its own row.
 - **MCP** mirrors this: `list_sessions` and `read_session` take an `include_subagents` parameter, and `search` results carry `parent_session` / `agent_type`.
 
-- **`clio list`**：預設隱藏子代理，並在母 session 標 `(+N subagents)`；`--include-subagents` 連子代理一起列。（若某子代理的母體不在當前清單裡——被 `--since`/`--project` 濾掉或超出 `--limit`——它仍會顯示，近期工作不會遺漏。）
+- **`clio list`**：預設隱藏子代理，並在母 session 標 `(+N subagents)`；`--include-subagents` 連子代理一起列。（若某子代理的母體不在索引裡或被 `--since`/`--project` 濾掉，它仍會顯示，近期工作不會遺漏。）
 - **`clio show <母體>`**：列出該母體的子代理（id · 類型 · 標題）；`--include-subagents` 內嵌它們的逐字稿（受 `--limit` 限制）。`clio show <agent-id>` 讀單一子代理，並在開頭標明其母體與類型。
 - **`clio search`**：照樣搜得到子代理內容，並把這類命中標上 `↳<類型>`。
-- **TUI Browse**：把子代理巢狀在母體底下（`Enter` 展開／收合）；母體不在當頁的子代理會自成一列。
+- **TUI Browse**：把子代理巢狀在母體底下（`Enter` 展開／收合）；母體不在索引裡或被濾掉的子代理會自成一列。
 - **MCP**：同步支援 —— `list_sessions`、`read_session` 接受 `include_subagents` 參數，`search` 結果帶 `parent_session` / `agent_type`。
 
 ### `clio activity` — what you worked on / 你做了什麼
@@ -442,7 +447,10 @@ both gone at the upgrade, so that nothing confirms the project. Forget these by 
 A Codex session without any id cannot be forgotten.
 
 Codex subagents go with their session too, except those indexed by v0.26.1 or older whose
-file was already gone at the upgrade: nothing links them to it.
+file was already gone at the upgrade. The missing link also leaves their children (the
+original session’s grandchildren) in the index. If clio is temporarily unable to verify
+parents, it reports how many Codex sessions might be subagents. Once the files are readable,
+the next index pass removes confirmed descendants of forgotten sessions.
 
 從索引刪掉一個 session，或某個專案所有已索引的 session，連同子代理；之後的索引（含
 `--full`）也不會再收回來。會先列出要刪的內容再詢問。逐字稿不會動，還在的話會告訴你。
@@ -453,7 +461,8 @@ file was already gone at the upgrade: nothing links them to it.
 沒有東西能佐證專案的。要刪的話用它的 id。完全沒有 id 的 Codex session 無法刪除。
 
 Codex 的子代理也會一起刪。例外：v0.26.1 或更舊版本索引、升級時檔案已不在的，查不到它的
-母對話，不會跟著刪。
+母對話，不會跟著刪，它底下的孫代理也會留下。若暫時無法確認父對話，clio 會列出可能是
+子代理的 Codex session 數量。檔案恢復可讀後，下次索引會刪除確認屬於已忘掉對話的後代。
 
 | Flag | English | 中文 |
 |------|---------|------|
@@ -471,13 +480,15 @@ clio forget --project ~/Projects/secret    # a whole project / 整個專案
 ```
 
 Not covered: text of the session that another session quotes, such as an agent's `clio
-search` output. Usage totals drop by what the session used. What stays, besides the id
-and the time: the random ids of the session's calls to clio's own MCP tools, and the
+search` output. Usage totals drop by what the session used. clio keeps ids and timestamps,
+including Claude Code and Codex subagent ids paired with the forgotten conversation id.
+It also retains the random ids of the session's calls to clio's own MCP tools, and the
 account's last quota reading, neither of which is conversation text. A clio older than
 this command does not know the list and would index a forgotten session again. Stop `clio mcp` (Claude Code)
 first; the command refuses while it runs.
 
-不包含：其他 session 引用過的內容（例如代理跑 `clio search` 的輸出）。用量總計會減少。除了 id 與時間，還會留下該 session 呼叫 clio 自己的 MCP 工具
+不包含：其他 session 引用過的內容（例如代理跑 `clio search` 的輸出）。用量總計會減少。clio 會保留 id 與時間，
+包括 Claude Code 和 Codex 子代理的 id，以及它們各自屬於哪個已忘掉的對話。還會留下該 session 呼叫 clio 自己的 MCP 工具
 時的隨機 id，以及帳號最後一次的額度讀數，兩者都不是對話文字。沒有這個指令的舊版 clio 不認得
 這份名單，會把忘掉的 session 再收回來。
 要先停掉 `clio mcp`（Claude Code），執行中會拒絕。

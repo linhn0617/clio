@@ -1354,3 +1354,16 @@ func TestBudgetLongIDAndPathStillFit(t *testing.T) {
 		}
 	}
 }
+
+func TestReadCodexDescendants(t *testing.T) {
+	d := testDB(t)
+	if _, err := d.Exec(`INSERT INTO sessions(uuid,source_file,source,parent_session) VALUES
+ ('root','r','codex',NULL),('child','c','codex','root'),('grand','g','codex','child');
+ INSERT INTO messages(session_uuid,seq,role,content,ts,raw_json) VALUES ('grand',0,'user','nested text',1,'{}')`); err != nil {
+		t.Fatal(err)
+	}
+	m := resultJSON(t, call(t, handleReadSession(d, nil), map[string]any{"uuid": "root", "source": "codex", "include_subagents": true}))
+	if subs, ok := m["subagents"].([]any); !ok || len(subs) != 2 || !strings.Contains(fmt.Sprint(subs), "nested text") {
+		t.Fatal(m)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/ingest"
 	"github.com/linhn0617/clio/internal/lock"
+	"github.com/linhn0617/clio/internal/model"
 	"github.com/linhn0617/clio/internal/registry"
 	"github.com/linhn0617/clio/internal/sessions"
 )
@@ -187,6 +188,15 @@ func runForget(ctx context.Context, o forgetOpts, out io.Writer) error {
 			verb = "was"
 		}
 		fmt.Fprintf(out, "%s %s left alone, as listed above.\n", countNoun(n, "session"), verb)
+	}
+	if o.project != "" || targets[0].Source == model.SourceCodex {
+		var pending int
+		if err := database.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE source=? AND project_recorded IS NULL`, model.SourceCodex).Scan(&pending); err != nil {
+			return err
+		}
+		if pending > 0 {
+			fmt.Fprintf(out, "Could not verify the parent of %s. These may be subagents of forgotten sessions. clio will check again on the next index run.\n", countNoun(pending, "Codex session"))
+		}
 	}
 	return nil
 }

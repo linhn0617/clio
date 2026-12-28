@@ -11,3 +11,13 @@ CREATE TABLE forgotten_sessions (
 -- nothing is left to tell. NULL: indexed by an earlier version; the next index pass
 -- fills it in, and the parent of a Codex subagent with it.
 ALTER TABLE sessions ADD COLUMN project_recorded INTEGER;
+
+-- Older writers clear the parent on replay without updating project_recorded.
+CREATE TRIGGER codex_parent_cleared AFTER UPDATE OF parent_session ON sessions
+WHEN NEW.source = 'codex' AND OLD.parent_session <> ''
+     AND COALESCE(NEW.parent_session, '') = '' AND NEW.project_recorded IS NOT NULL
+BEGIN
+    UPDATE sessions SET project_recorded = NULL WHERE uuid = NEW.uuid;
+END;
+
+CREATE INDEX sessions_by_parent ON sessions(parent_session);

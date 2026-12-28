@@ -132,3 +132,30 @@ func TestForgetProjectSaysWhatItCannotForget(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+func TestForgetPendingCodex(t *testing.T) {
+	forgetSandbox(t)
+	d := reopen(t)
+	if _, err := d.Exec("INSERT INTO sessions(uuid, source_file,source,project_recorded) VALUES ('pending',?,'codex',NULL),('confirmed',?,'codex',1)", t.TempDir(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	out, err := runForgetCmd(t, "confirmed", "--yes")
+	if err != nil || !strings.Contains(out, "1 Codex session") || !strings.Contains(out, "parent") {
+		t.Fatal(out, err)
+	}
+}
+
+func TestForgetProjectOfflineCodex(t *testing.T) {
+	forgetSandbox(t)
+	d := reopen(t)
+	file := filepath.Join(os.Getenv("HOME"), ".codex", "sessions", "rollout-offline.jsonl")
+	if _, err := d.Exec("INSERT INTO sessions(uuid,source_file,source,project_path) VALUES ('offline',?,'codex','/p/foo')", file); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	out, err := runForgetCmd(t, "--project", "/p/foo", "--yes")
+	if err != nil || !strings.Contains(out, "1 Codex session") || !strings.Contains(indexedSessions(t), "offline") {
+		t.Fatal(out, err)
+	}
+}

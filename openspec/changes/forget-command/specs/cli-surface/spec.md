@@ -55,3 +55,19 @@ forgotten transcript as missing from the index.
 
 - **WHEN** the user runs `clio forget --undo <full id>` and the transcript still exists
 - **THEN** the next index run SHALL index the session again
+
+#### Scenario: Unresolved Codex parents
+
+- **WHEN** a Codex session or a project is forgotten with Codex origins still pending
+- **THEN** the final output SHALL report how many sessions may be subagents
+
+### Requirement: Nested subagents
+
+CLI, Browse and MCP SHALL list and count all descendants under their conversation across sources.
+MCP activity SHALL count the conversation once per bucket.
+
+#### Scenario: Incomplete or cyclic ancestry
+
+- **WHEN** a parent is absent or filtered out
+- **THEN** its child SHALL remain visible before pagination
+- **AND** cycles SHALL remain reachable without duplicates or self-inclusion

@@ -19,13 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subagents, from the index and keep them from being indexed again. They list what would
   be deleted and ask first; `--vacuum` also clears the deleted text from the database
   file, `--undo` allows a session again. Transcripts are never touched. Migration 0020
-  adds one small table and one column; the next index run fills the column in from the
-  start of each transcript, without indexing them again.
+  adds a table, a column, a parent index and a trigger to detect cleared Codex links.
+  The next index run fills the column from transcript headers without reindexing messages.
 
 ### Changed
 
 - Codex subagents are linked to the session that spawned them, as Claude Code's are:
-  `clio list --source codex` shows them under it instead of as sessions of their own.
+  the first metadata line must identify a subagent and its parent. User forks stay separate.
+  Lists, Browse, show and MCP include nested agents under the outermost conversation.
+- Forget tracks late descendants in any file order and reports unresolved Codex parents.
+  Missing roots are retried. An appended first cwd replaces a guessed Claude Code path.
 
 ## [0.26.1] - 2026-12-28
 

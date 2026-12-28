@@ -37,25 +37,43 @@ func isForgotten(q rowQuerier, ids ...string) (bool, error) {
 	return n > 0, err
 }
 
-// skipForgotten reports whether a session about to be committed was forgotten, itself or
-// as a subagent. A Codex subagent is linked by its content alone, so its id is recorded
-// too: one that it spawned names it, not the session that was asked for.
-func skipForgotten(tx *sql.Tx, sess model.Session, file string) (bool, error) {
-	skip, err := isForgotten(tx, append(db.SubagentParents(file), sess.UUID, sess.ParentSession)...)
-	if err != nil || !skip || sess.Source != model.SourceCodex || sess.UUID == "" || sess.ParentSession == "" {
+// A late parent can already have indexed descendants. Record the entire
+// branch under the original request so one undo releases it.
+func (ing *Ingester) skipForgotten(ctx context.Context, tx *sql.Tx, sess model.Session) (bool, error) {
+	parents := []string{sess.ParentSession}
+	if sess.Source == "" || sess.Source == model.SourceClaudeCode {
+		parents = append(parents, db.SubagentParents(sess.SourceFile)...)
+	}
+	skip, err := isForgotten(tx, append(parents, sess.UUID)...)
+	if err != nil || !skip || sess.UUID == "" {
 		return skip, err
 	}
-	_, err = tx.Exec(`INSERT OR IGNORE INTO forgotten_sessions(session_uuid, forgotten_at, root_uuid)
-		SELECT ?, forgotten_at, COALESCE(NULLIF(root_uuid,''), session_uuid) FROM forgotten_sessions WHERE session_uuid = ?`,
-		sess.UUID, sess.ParentSession)
-	return skip, err
+	for _, parent := range parents {
+		if parent == "" {
+			continue
+		}
+		var root string
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(root_uuid,''),session_uuid) FROM forgotten_sessions WHERE session_uuid=?`, parent).Scan(&root)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		return true, ing.removeFamily(ctx, tx, sess.UUID, root)
+	}
+	return true, nil
 }
 
 // pathIDs returns the id of the session a transcript belongs to, then those of the
 // sessions whose folder holds it as a subagent's, without reading the file. The first
 // can be empty: some Codex files name their session only inside.
 func pathIDs(src Source, path string) []string {
-	return append([]string{src.SessionIDFromPath(path)}, db.SubagentParents(path)...)
+	ids := []string{src.SessionIDFromPath(path)}
+	if src.Name() == model.SourceClaudeCode {
+		ids = append(ids, db.SubagentParents(path)...)
+	}
+	return ids
 }
 
 // ForgottenFiles returns a test for transcripts that are left out of the index
@@ -135,13 +153,23 @@ func (ing *Ingester) Forget(ctx context.Context, uuid string) error {
 	}
 	defer tx.Rollback()
 
+	if err := ing.removeFamily(ctx, tx, uuid, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (ing *Ingester) removeFamily(ctx context.Context, tx *sql.Tx, uuid, root string) error {
 	fam, err := db.LoadFamilies(ctx, tx)
 	if err != nil {
 		return err
 	}
 	members := fam.Of(uuid)
 	if len(members) == 0 {
-		return fmt.Errorf("%w: %s", ErrNotIndexed, uuid)
+		if root == "" {
+			return fmt.Errorf("%w: %s", ErrNotIndexed, uuid)
+		}
+		members = append([]db.FamilyMember{{UUID: uuid}}, fam.Descendants(uuid)...)
 	}
 	gone := map[string]bool{}
 	files := map[string]bool{}
@@ -191,18 +219,16 @@ func (ing *Ingester) Forget(ctx context.Context, uuid string) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO forgotten_sessions(session_uuid, forgotten_at) VALUES (?, ?)`, uuid, time.Now().Unix()); err != nil {
-		return err
-	}
-	for _, m := range members[1:] {
-		if m.Source != model.SourceCodex {
-			continue // found again through the session itself
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO forgotten_sessions(session_uuid, forgotten_at, root_uuid) VALUES (?, ?, ?)`, m.UUID, time.Now().Unix(), uuid); err != nil {
+	now := time.Now().Unix()
+	for _, m := range members {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO forgotten_sessions(session_uuid, forgotten_at, root_uuid) VALUES (?, ?, ?)`, m.UUID, now, root); err != nil {
 			return err
 		}
+		if root == "" {
+			root = uuid
+		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Unforget lets the session be indexed again and reports whether it was forgotten. The
