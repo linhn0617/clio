@@ -37,16 +37,58 @@ func isForgotten(q rowQuerier, ids ...string) (bool, error) {
 	return n > 0, err
 }
 
+// ownIDForgotten reports whether a transcript is left out by its session's own id.
+// folders are the conversations whose folders hold it as a subagent's. An id recorded
+// along with a conversation counts only there: another one can have a subagent file of
+// the same name.
+func ownIDForgotten(q rowQuerier, id string, folders []string) (bool, error) {
+	if len(folders) > 0 {
+		if inFolder, err := isForgotten(q, folders...); err != nil {
+			return false, err
+		} else if !inFolder {
+			var n int
+			err := q.QueryRow(`SELECT count(*) FROM forgotten_sessions WHERE session_uuid = ? AND session_uuid <> '' AND root_uuid = ''`, id).Scan(&n)
+			return n > 0, err
+		}
+	}
+	return isForgotten(q, id)
+}
+
+// indexedElsewhere reports whether the session's row came from another conversation's
+// folder, one that was not forgotten.
+func indexedElsewhere(tx *sql.Tx, sess model.Session) (bool, error) {
+	var file, parent string
+	err := tx.QueryRow(`SELECT source_file, COALESCE(parent_session,'') FROM sessions WHERE uuid = ?`, sess.UUID).Scan(&file, &parent)
+	if errors.Is(err, sql.ErrNoRows) || file == sess.SourceFile {
+		return false, nil
+	}
+	folders := db.SubagentParents(file)
+	if err != nil || len(folders) == 0 {
+		return false, err
+	}
+	gone, err := isForgotten(tx, append(folders, parent)...)
+	return !gone, err
+}
+
 // A late parent can already have indexed descendants. Record the entire
 // branch under the original request so one undo releases it.
 func (ing *Ingester) skipForgotten(ctx context.Context, tx *sql.Tx, sess model.Session) (bool, error) {
 	parents := []string{sess.ParentSession}
-	if sess.Source == "" || sess.Source == model.SourceClaudeCode {
+	claude := sess.Source == "" || sess.Source == model.SourceClaudeCode
+	if claude {
 		parents = append(parents, db.SubagentParents(sess.SourceFile)...)
 	}
-	skip, err := isForgotten(tx, append(parents, sess.UUID)...)
+	skip, err := isForgotten(tx, parents...)
+	if err == nil && !skip {
+		skip, err = ownIDForgotten(tx, sess.UUID, parents[1:])
+	}
 	if err != nil || !skip || sess.UUID == "" {
 		return skip, err
+	}
+	if claude {
+		if other, err := indexedElsewhere(tx, sess); err != nil || other {
+			return true, err
+		}
 	}
 	for _, parent := range parents {
 		if parent == "" {
@@ -91,15 +133,27 @@ func (ing *Ingester) ForgottenFiles() (func(path string) bool, error) {
 	for _, f := range list {
 		ids[f.UUID] = f.UUID != ""
 	}
+	asked := make(map[string]bool)
+	requests, err := ing.Forgotten(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range requests {
+		asked[f.UUID] = f.UUID != ""
+	}
 	return func(path string) bool {
 		src := ing.sourceFor(path)
 		if src == nil || len(list) == 0 {
 			return false
 		}
-		for _, id := range pathIDs(src, path) {
+		own := pathIDs(src, path)
+		for _, id := range own[1:] {
 			if ids[id] {
 				return true
 			}
+		}
+		if asked[own[0]] || len(own) == 1 && ids[own[0]] { // as in ownIDForgotten
+			return true
 		}
 		f, err := os.Open(path)
 		if err != nil {
@@ -107,7 +161,7 @@ func (ing *Ingester) ForgottenFiles() (func(path string) bool, error) {
 		}
 		defer f.Close()
 		res, err := src.ParseFile(ing, f, 0, 0, path)
-		return err == nil && (ids[res.Session.UUID] || ids[res.Session.ParentSession])
+		return err == nil && (asked[res.Session.UUID] || len(own) == 1 && ids[res.Session.UUID] || ids[res.Session.ParentSession])
 	}, nil
 }
 

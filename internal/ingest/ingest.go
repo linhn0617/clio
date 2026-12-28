@@ -302,7 +302,8 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 		src = scoped
 	}
 	// Before the file is read; commit checks again under the write lock.
-	if skip, err := isForgotten(ing.db, src.SessionIDFromPath(path)); err != nil || skip {
+	ids := pathIDs(src, path)
+	if skip, err := ownIDForgotten(ing.db, ids[0], ids[1:]); err != nil || skip {
 		return 0, false, err
 	}
 	fi, err := os.Stat(path)
@@ -946,8 +947,8 @@ func (ing *Ingester) upsertSession(tx *sql.Tx, s model.Session, userTurns int, k
 	_, err := tx.Exec(`UPDATE sessions SET
 		ended_at = CASE WHEN COALESCE(?, 0) = 0 THEN ended_at ELSE MAX(COALESCE(ended_at,0), ?) END,
 		turn_count = ?,
-		project_path = CASE WHEN ? AND project_recorded IS NOT 1 THEN ? ELSE COALESCE(NULLIF(project_path,''), ?) END,
-		project_recorded = CASE WHEN ? THEN 1 ELSE project_recorded END,
+		project_path = CASE WHEN ? AND project_recorded = 0 THEN ? ELSE COALESCE(NULLIF(project_path,''), ?) END,
+		project_recorded = CASE WHEN ? AND project_recorded = 0 THEN 1 ELSE project_recorded END,
 		title = COALESCE(NULLIF(title,''), ?),
 		parent_session = COALESCE(NULLIF(parent_session,''), ?),
 		agent_type = COALESCE(NULLIF(agent_type,''), ?),

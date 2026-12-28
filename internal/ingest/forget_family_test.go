@@ -180,3 +180,66 @@ func TestOwnRequestSurvivesParentUndo(t *testing.T) {
 		t.Errorf("child forgotten %v, %v", ok, err)
 	}
 }
+
+// Two conversations can hold a subagent file of the same name. Forgetting one leaves
+// the other's alone, whichever is indexed and whichever shows up later.
+func TestForgetKeepsNamesakeOfAnother(t *testing.T) {
+	for _, tc := range []struct{ first, second, forget, keep string }{
+		{fgA, fgB, fgA, fgB}, {fgB, fgA, fgA, fgB}, {fgA, fgB, fgB, fgA}, {fgB, fgA, fgB, fgA},
+	} {
+		t.Run(tc.first[:1]+" first, forget "+tc.forget[:1], func(t *testing.T) {
+			root, d := t.TempDir(), openTestDB(t)
+			ing := New(d, nil)
+			write := func(id string) string {
+				return fgWrite(t, filepath.Join(root, "-p", id, "subagents", "agent-dup.jsonl"), fgLine(id, "dup of "+id, 2))
+			}
+			for _, id := range []string{fgA, fgB} {
+				fgWrite(t, filepath.Join(root, "-p", id+".jsonl"), fgLine(id, "root", 1))
+			}
+			write(tc.first)
+			fgIndex(t, ing, root, false)
+			if err := ing.Forget(context.Background(), tc.forget); err != nil {
+				t.Fatal(err)
+			}
+			write(tc.second)
+			for _, full := range []bool{false, true, false} {
+				fgIndex(t, ing, root, full)
+				if n := fgCount(t, d, `SELECT count(*) FROM messages WHERE session_uuid='agent-dup' AND content = ?`, "dup of "+tc.keep); n != 1 {
+					t.Errorf("full=%v: %d messages of the other conversation's subagent, want 1", full, n)
+				}
+				if n := fgCount(t, d, `SELECT count(*) FROM messages WHERE content = ?`, "dup of "+tc.forget); n != 0 {
+					t.Errorf("full=%v: %d messages of the forgotten one", full, n)
+				}
+			}
+			forgotten, err := ing.ForgottenFiles()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !forgotten(write(tc.forget)) || forgotten(write(tc.keep)) {
+				t.Error("doctor would count the wrong file")
+			}
+		})
+	}
+}
+
+// A session indexed by an older version has NULL until the backfill; a folder it moved
+// to since must not replace the one it started in.
+func TestUpgradeKeepsFirstCWD(t *testing.T) {
+	root, d := t.TempDir(), openTestDB(t)
+	ing := New(d, nil)
+	long := strings.Repeat("x", fingerprintWindow)
+	kept := fgWrite(t, filepath.Join(root, "-p-x", fgA+".jsonl"), fgLine(fgA, long, 1))
+	guessed := fgWrite(t, filepath.Join(root, "-p-x", fgB+".jsonl"), strings.Replace(fgLine(fgB, long, 1), `"cwd":"/p/x",`, "", 1))
+	fgIndex(t, ing, root, false)
+	if _, err := d.Exec(`UPDATE sessions SET project_recorded = NULL, project_path = CASE uuid WHEN ? THEN '/guess' ELSE project_path END`, fgB); err != nil {
+		t.Fatal(err)
+	}
+	fgWrite(t, kept, strings.Replace(fgLine(fgA, "later", 2), "/p/x", "/later", 1))
+	fgWrite(t, guessed, fgLine(fgB, "later", 2))
+	fgIndex(t, ing, root, false)
+	for _, id := range []string{fgA, fgB} {
+		if fgCount(t, d, `SELECT count(*) FROM sessions WHERE uuid=? AND project_path='/p/x' AND project_recorded=1`, id) != 1 {
+			t.Errorf("%s does not have the first folder its transcript names", id)
+		}
+	}
+}

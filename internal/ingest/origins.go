@@ -54,8 +54,8 @@ func (ing *Ingester) backfillOriginsAt(ctx context.Context, wait bool, projects 
 	}
 
 	type origin struct {
-		uuid, parent string
-		recorded     bool
+		uuid, parent, cwd string
+		recorded          bool
 	}
 	var found []origin
 	roots := append(ing.extraRoots(), projects)
@@ -99,7 +99,8 @@ func (ing *Ingester) backfillOriginsAt(ctx context.Context, wait bool, projects 
 			if err != nil {
 				continue // unreadable for now: the next pass tries again
 			}
-			o.recorded = o.recorded || cwd == r.project
+			o.cwd = cwd
+			o.recorded = o.recorded || cwd != ""
 			if parent != r.uuid {
 				o.parent = parent
 			}
@@ -134,8 +135,9 @@ func (ing *Ingester) backfillOriginsAt(ctx context.Context, wait bool, projects 
 	}
 	defer tx.Rollback()
 	for _, o := range found {
-		res, err := tx.ExecContext(ctx, `UPDATE sessions SET project_recorded = ?, parent_session = COALESCE(NULLIF(parent_session,''), ?)
-			WHERE uuid = ? AND project_recorded IS NULL`, o.recorded, nullEmpty(o.parent), o.uuid)
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET project_recorded = ?, parent_session = COALESCE(NULLIF(parent_session,''), ?),
+			project_path = COALESCE(?, project_path)
+			WHERE uuid = ? AND project_recorded IS NULL`, o.recorded, nullEmpty(o.parent), nullEmpty(o.cwd), o.uuid)
 		if err != nil {
 			return err
 		}

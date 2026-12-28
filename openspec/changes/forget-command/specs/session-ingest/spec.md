@@ -35,3 +35,13 @@ these in on the next pass without indexing the transcripts again.
 
 - **WHEN** an append first identifies a Claude Code session's folder
 - **THEN** the recorded folder SHALL replace the guess and later cwd changes SHALL leave it intact
+
+#### Scenario: Another conversation has a subagent file of the same name
+
+- **WHEN** two conversations each hold a subagent transcript of the same name and one of them is forgotten
+- **THEN** the other's SHALL stay indexed, or be indexed when it appears, in any file order
+
+#### Scenario: Transcript grew between the last pass of an older version and the first of this one
+
+- **WHEN** the added lines name another folder than the first one in the transcript
+- **THEN** the session's project SHALL be the first
