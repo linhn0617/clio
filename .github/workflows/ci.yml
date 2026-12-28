@@ -5,7 +5,8 @@ on:
     branches: [main, master]
   pull_request:
 
-# CI only reads the repository; nothing here needs a write-scoped token.
+# Default for every job: read the repository and nothing else. The coverage job
+# widens this for itself.
 permissions:
   contents: read
 
@@ -61,3 +62,35 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: go build ./...
+
+  # Coverage report for Codecov. A job of its own so the required "test" check
+  # keeps its command and timing, and so the OIDC permission stays out of the
+  # other jobs. No -race here: "test" already runs the suite under the race
+  # detector. With -race and coverage together the ingest package took 827s in a
+  # local run on 2026-12-28 (20m limit per package); without -race the whole
+  # suite took 55s.
+  coverage:
+    runs-on: ubuntu-latest
+    # id-token lets the upload authenticate to Codecov over OIDC, so no upload
+    # token is stored in the repository. Job-level permissions replace the
+    # workflow-level block, hence contents: read is repeated.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          cache: true
+      - name: Test with coverage
+        run: go test -timeout 20m -coverprofile=coverage.out -covermode=atomic ./...
+      - name: Upload coverage to Codecov
+        # Pinned to the commit of v7.1.1. continue-on-error: a Codecov outage or
+        # a pull request that gets no OIDC token must not fail the job.
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          files: coverage.out
+          disable_search: true
