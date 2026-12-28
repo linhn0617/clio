@@ -26,7 +26,7 @@ these in on the next pass without indexing the transcripts again.
 
 #### Scenario: Late or temporarily unreadable parent
 
-- **WHEN** a forgotten conversation's child is identified after its own descendants were indexed
+- **WHEN** a forgotten conversation's Codex child is identified after its own descendants were indexed
 - **THEN** the system SHALL remove the branch and record its ids under the forgotten id atomically, regardless of file order
 - **AND** undo SHALL release that branch while preserving independent forget requests
 - **AND** unavailable roots and cleared Codex links SHALL be retried without rescanning known headers or waiting for a writer during read catch-up

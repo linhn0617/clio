@@ -302,8 +302,7 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 		src = scoped
 	}
 	// Before the file is read; commit checks again under the write lock.
-	ids := pathIDs(src, path)
-	if skip, err := ownIDForgotten(ing.db, ids[0], ids[1:]); err != nil || skip {
+	if skip, err := isForgotten(ing.db, pathIDs(src, path)...); err != nil || skip {
 		return 0, false, err
 	}
 	fi, err := os.Stat(path)

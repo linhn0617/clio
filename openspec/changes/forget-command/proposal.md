@@ -22,7 +22,7 @@ it back in.
 
 ## Design
 
-- **What is stored.** A new table holds the requested id, descendant ids linked to it, and the time. No title,
+- **What is stored.** A new table holds the requested id, the ids of its Codex subagents linked to it, and the time. No title,
   path or text, so the record itself gives nothing away beyond the id.
 - **Subagents** go with their parent, including one whose transcript appears later. For
   Codex this needs both `source.subagent` and `parent_thread_id`, which ingest now records; the next

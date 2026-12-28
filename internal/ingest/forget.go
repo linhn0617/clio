@@ -37,74 +37,29 @@ func isForgotten(q rowQuerier, ids ...string) (bool, error) {
 	return n > 0, err
 }
 
-// ownIDForgotten reports whether a transcript is left out by its session's own id.
-// folders are the conversations whose folders hold it as a subagent's. An id recorded
-// along with a conversation counts only there: another one can have a subagent file of
-// the same name.
-func ownIDForgotten(q rowQuerier, id string, folders []string) (bool, error) {
-	if len(folders) > 0 {
-		if inFolder, err := isForgotten(q, folders...); err != nil {
-			return false, err
-		} else if !inFolder {
-			var n int
-			err := q.QueryRow(`SELECT count(*) FROM forgotten_sessions WHERE session_uuid = ? AND session_uuid <> '' AND root_uuid = ''`, id).Scan(&n)
-			return n > 0, err
-		}
-	}
-	return isForgotten(q, id)
-}
-
-// indexedElsewhere reports whether the session's row came from another conversation's
-// folder, one that was not forgotten.
-func indexedElsewhere(tx *sql.Tx, sess model.Session) (bool, error) {
-	var file, parent string
-	err := tx.QueryRow(`SELECT source_file, COALESCE(parent_session,'') FROM sessions WHERE uuid = ?`, sess.UUID).Scan(&file, &parent)
-	if errors.Is(err, sql.ErrNoRows) || file == sess.SourceFile {
-		return false, nil
-	}
-	folders := db.SubagentParents(file)
-	if err != nil || len(folders) == 0 {
-		return false, err
-	}
-	gone, err := isForgotten(tx, append(folders, parent)...)
-	return !gone, err
-}
-
-// A late parent can already have indexed descendants. Record the entire
-// branch under the original request so one undo releases it.
+// skipForgotten reports whether a session about to be committed was forgotten, itself or
+// as a subagent. A Codex subagent is linked by its content alone, so its id is recorded
+// too, under the original request, and what it spawned leaves the index with it: that may
+// have been read first. Claude Code subagents are found through their folder or parent;
+// their ids are not recorded, since another conversation can have one of the same name.
 func (ing *Ingester) skipForgotten(ctx context.Context, tx *sql.Tx, sess model.Session) (bool, error) {
-	parents := []string{sess.ParentSession}
-	claude := sess.Source == "" || sess.Source == model.SourceClaudeCode
-	if claude {
-		parents = append(parents, db.SubagentParents(sess.SourceFile)...)
+	ids := []string{sess.UUID, sess.ParentSession}
+	if sess.Source == "" || sess.Source == model.SourceClaudeCode {
+		ids = append(ids, db.SubagentParents(sess.SourceFile)...)
 	}
-	skip, err := isForgotten(tx, parents...)
-	if err == nil && !skip {
-		skip, err = ownIDForgotten(tx, sess.UUID, parents[1:])
-	}
-	if err != nil || !skip || sess.UUID == "" {
+	skip, err := isForgotten(tx, ids...)
+	if err != nil || !skip || sess.Source != model.SourceCodex || sess.UUID == "" || sess.ParentSession == "" {
 		return skip, err
 	}
-	if claude {
-		if other, err := indexedElsewhere(tx, sess); err != nil || other {
-			return true, err
-		}
+	var root string
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(root_uuid,''),session_uuid) FROM forgotten_sessions WHERE session_uuid=?`, sess.ParentSession).Scan(&root)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
 	}
-	for _, parent := range parents {
-		if parent == "" {
-			continue
-		}
-		var root string
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(root_uuid,''),session_uuid) FROM forgotten_sessions WHERE session_uuid=?`, parent).Scan(&root)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		return true, ing.removeFamily(ctx, tx, sess.UUID, root)
+	if err != nil {
+		return false, err
 	}
-	return true, nil
+	return true, ing.removeFamily(ctx, tx, sess.UUID, root)
 }
 
 // pathIDs returns the id of the session a transcript belongs to, then those of the
@@ -133,27 +88,15 @@ func (ing *Ingester) ForgottenFiles() (func(path string) bool, error) {
 	for _, f := range list {
 		ids[f.UUID] = f.UUID != ""
 	}
-	asked := make(map[string]bool)
-	requests, err := ing.Forgotten(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range requests {
-		asked[f.UUID] = f.UUID != ""
-	}
 	return func(path string) bool {
 		src := ing.sourceFor(path)
 		if src == nil || len(list) == 0 {
 			return false
 		}
-		own := pathIDs(src, path)
-		for _, id := range own[1:] {
+		for _, id := range pathIDs(src, path) {
 			if ids[id] {
 				return true
 			}
-		}
-		if asked[own[0]] || len(own) == 1 && ids[own[0]] { // as in ownIDForgotten
-			return true
 		}
 		f, err := os.Open(path)
 		if err != nil {
@@ -161,7 +104,7 @@ func (ing *Ingester) ForgottenFiles() (func(path string) bool, error) {
 		}
 		defer f.Close()
 		res, err := src.ParseFile(ing, f, 0, 0, path)
-		return err == nil && (asked[res.Session.UUID] || len(own) == 1 && ids[res.Session.UUID] || ids[res.Session.ParentSession])
+		return err == nil && (ids[res.Session.UUID] || ids[res.Session.ParentSession])
 	}, nil
 }
 
@@ -274,12 +217,18 @@ func (ing *Ingester) removeFamily(ctx context.Context, tx *sql.Tx, uuid, root st
 		}
 	}
 	now := time.Now().Unix()
-	for _, m := range members {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO forgotten_sessions(session_uuid, forgotten_at, root_uuid) VALUES (?, ?, ?)`, m.UUID, now, root); err != nil {
+	if root == "" { // asked for by id, even if it was recorded with another before
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO forgotten_sessions(session_uuid, forgotten_at) VALUES (?, ?)`, uuid, now); err != nil {
 			return err
 		}
-		if root == "" {
-			root = uuid
+		root = uuid
+	}
+	for _, m := range members {
+		if m.Source != model.SourceCodex && m.UUID != uuid {
+			continue // see skipForgotten
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO forgotten_sessions(session_uuid, forgotten_at, root_uuid) VALUES (?, ?, ?)`, m.UUID, now, root); err != nil {
+			return err
 		}
 	}
 	return nil

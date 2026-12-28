@@ -16,9 +16,6 @@ import (
 	"github.com/linhn0617/clio/internal/registry"
 )
 
-// originHeadBytes bounds how much of a transcript backfillOrigins reads.
-const originHeadBytes = 4 << 20
-
 // BackfillOrigins fills in, for sessions indexed by an earlier version, what ingest now
 // records: whether the transcript names the project, and a Codex subagent's parent. It
 // reads the start of each transcript once; the files are not indexed again. IngestAll
@@ -164,7 +161,7 @@ func readOrigin(file string, codex bool) (cwd, parent string, err error) {
 		return "", "", err
 	}
 	defer f.Close()
-	r := bufio.NewReader(io.LimitReader(f, originHeadBytes))
+	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadBytes('\n')
 		if err != nil && err != io.EOF {

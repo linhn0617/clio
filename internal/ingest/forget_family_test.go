@@ -52,22 +52,6 @@ func TestLateMiddle(t *testing.T) {
 	}
 }
 
-func TestClaudeContentGrandchild(t *testing.T) {
-	root, d := t.TempDir(), openTestDB(t)
-	ing := New(d, nil)
-	fgWrite(t, filepath.Join(root, "-p", fgA+".jsonl"), fgLine(fgA, "root", 1))
-	fgWrite(t, filepath.Join(root, "-p", fgA, "subagents", "agent-c.jsonl"), fgLine(fgA, "child", 2))
-	fgWrite(t, filepath.Join(root, "-p", fgB, "subagents", "agent-g.jsonl"), fgLine("agent-c", "grand", 3))
-	fgIndex(t, ing, root, false)
-	if err := ing.Forget(context.Background(), fgA); err != nil {
-		t.Fatal(err)
-	}
-	fgIndex(t, ing, root, true)
-	if fgRows(t, d, "agent-g") != 0 {
-		t.Fatal("grandchild returned")
-	}
-}
-
 func TestMissingRootsRetry(t *testing.T) {
 	ctx, root, cx, d := context.Background(), t.TempDir(), t.TempDir(), openTestDB(t)
 	ing := cxIngester(d, cx)
@@ -241,5 +225,84 @@ func TestUpgradeKeepsFirstCWD(t *testing.T) {
 		if fgCount(t, d, `SELECT count(*) FROM sessions WHERE uuid=? AND project_path='/p/x' AND project_recorded=1`, id) != 1 {
 			t.Errorf("%s does not have the first folder its transcript names", id)
 		}
+	}
+}
+
+// Asking for a session by id counts as a request of its own, whatever put the id in the
+// table before.
+func TestForgetByIDAfterFamily(t *testing.T) {
+	ctx := context.Background()
+	t.Run("claude namesake", func(t *testing.T) {
+		root, d := t.TempDir(), openTestDB(t)
+		ing := New(d, nil)
+		for _, id := range []string{fgA, fgB} {
+			fgWrite(t, filepath.Join(root, "-p", id+".jsonl"), fgLine(id, "root", 1))
+			fgWrite(t, filepath.Join(root, "-p", id, "subagents", "agent-dup.jsonl"), fgLine(id, "dup of "+id, 2))
+		}
+		fgIndex(t, ing, root, false)
+		if err := ing.Forget(ctx, fgB); err != nil {
+			t.Fatal(err)
+		}
+		fgIndex(t, ing, root, false)
+		if err := ing.Forget(ctx, "agent-dup"); err != nil {
+			t.Fatal(err)
+		}
+		fgIndex(t, ing, root, true)
+		if n := fgRows(t, d, "agent-dup"); n != 0 {
+			t.Errorf("%d rows came back", n)
+		}
+		if ok, err := ing.Unforget(ctx, "agent-dup"); err != nil || !ok {
+			t.Errorf("undo: %v, %v", ok, err)
+		}
+	})
+	t.Run("codex child brought back by an older version", func(t *testing.T) {
+		root, d := t.TempDir(), openTestDB(t)
+		ing := cxIngester(d, root)
+		cxWrite(t, root, cxRoot, "")
+		cxWrite(t, root, cxChild, cxRoot)
+		fgIndex(t, ing, t.TempDir(), false)
+		if err := ing.Forget(ctx, cxRoot); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(`INSERT INTO sessions(uuid, source, source_file, project_recorded) VALUES (?, 'codex', '/old', 1)`, cxChild); err != nil {
+			t.Fatal(err)
+		}
+		if err := ing.Forget(ctx, cxChild); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ing.Unforget(ctx, cxRoot); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := isForgotten(d, cxChild); err != nil || !ok {
+			t.Errorf("forgotten by itself: %v, %v", ok, err)
+		}
+	})
+}
+
+// Older layouts keep a subagent's transcript next to its conversation's.
+func TestForgetKeepsFlatNamesake(t *testing.T) {
+	root, d := t.TempDir(), openTestDB(t)
+	ing := New(d, nil)
+	fgWrite(t, filepath.Join(root, "-p", fgA+".jsonl"), fgLine(fgA, "root", 1))
+	fgWrite(t, filepath.Join(root, "-p", fgB+".jsonl"), fgLine(fgB, "root", 1))
+	fgWrite(t, filepath.Join(root, "-p", "agent-dup.jsonl"), fgLine(fgB, "flat", 2))
+	fgIndex(t, ing, root, false)
+	if err := ing.Forget(context.Background(), fgA); err != nil {
+		t.Fatal(err)
+	}
+	fgWrite(t, filepath.Join(root, "-p", fgA, "subagents", "agent-dup.jsonl"), fgLine(fgA, "late", 2))
+	for _, full := range []bool{false, true} {
+		fgIndex(t, ing, root, full)
+		if n := fgCount(t, d, `SELECT count(*) FROM messages WHERE session_uuid='agent-dup' AND content='flat'`); n != 1 {
+			t.Errorf("full=%v: %d, want 1", full, n)
+		}
+	}
+}
+
+func TestReadOriginPastLargeFirstLine(t *testing.T) {
+	line := strings.Replace(fgLine(fgA, strings.Repeat("x", 5<<20), 1), `"cwd":"/p/x",`, "", 1)
+	path := fgWrite(t, filepath.Join(t.TempDir(), "a.jsonl"), line+fgLine(fgA, "next", 2))
+	if cwd, _, err := readOrigin(path, false); err != nil || cwd != "/p/x" {
+		t.Errorf("%q, %v", cwd, err)
 	}
 }

@@ -481,14 +481,14 @@ clio forget --project ~/Projects/secret    # a whole project / 整個專案
 
 Not covered: text of the session that another session quotes, such as an agent's `clio
 search` output. Usage totals drop by what the session used. clio keeps ids and timestamps,
-including Claude Code and Codex subagent ids paired with the forgotten conversation id.
+including Codex subagent ids paired with the forgotten conversation id.
 It also retains the random ids of the session's calls to clio's own MCP tools, and the
 account's last quota reading, neither of which is conversation text. A clio older than
 this command does not know the list and would index a forgotten session again. Stop `clio mcp` (Claude Code)
 first; the command refuses while it runs.
 
 不包含：其他 session 引用過的內容（例如代理跑 `clio search` 的輸出）。用量總計會減少。clio 會保留 id 與時間，
-包括 Claude Code 和 Codex 子代理的 id，以及它們各自屬於哪個已忘掉的對話。還會留下該 session 呼叫 clio 自己的 MCP 工具
+包括 Codex 子代理的 id，以及它們各自屬於哪個已忘掉的對話。還會留下該 session 呼叫 clio 自己的 MCP 工具
 時的隨機 id，以及帳號最後一次的額度讀數，兩者都不是對話文字。沒有這個指令的舊版 clio 不認得
 這份名單，會把忘掉的 session 再收回來。
 要先停掉 `clio mcp`（Claude Code），執行中會拒絕。
