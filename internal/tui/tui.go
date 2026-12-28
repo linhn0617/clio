@@ -38,34 +38,62 @@ type Model struct {
 	ask           askView
 	ctx           context.Context
 	resume        string // set by Ctrl-R: printed by the caller after the UI exits
+	resumeGen     int    // see resumeMsg
 	notice        string // shown in the tab bar until the next key
 }
 
 // noResumeNotice explains a Ctrl-R that found nothing to print.
-const noResumeNotice = "can't resume: transcript deleted, or its tool has no resume command"
+const noResumeNotice = "can't resume: transcript deleted, a Codex subagent, or a tool with no resume command"
 
 // Resume is the command chosen with Ctrl-R, or "".
 func (m Model) Resume() string { return m.resume }
 
-// chooseResume quits with the selected session's resume command, or says why not.
-// The read is a primary-key lookup, so it runs inline.
-func (m Model) chooseResume() (tea.Model, tea.Cmd) {
-	var id string
+// resumeMsg carries the looked-up command. A key pressed since the Ctrl-R bumps
+// resumeGen, so an answer the user has moved on from is dropped.
+type resumeMsg struct {
+	gen int
+	id  string
+	cmd string
+	err error
+}
+
+// selectedSession is the session Ctrl-R acts on, or "".
+func (m Model) selectedSession() string {
 	switch m.active {
 	case tabSearch:
-		id = m.search.selectedSession()
+		return m.search.selectedSession()
 	case tabBrowse:
-		id = m.browse.selectedSession()
+		return m.browse.selectedSession()
 	}
-	if id == "" || m.db == nil {
+	return ""
+}
+
+// lookupResume reads the selected session's resume command off the UI goroutine:
+// the index has one connection, which a slow query may be holding.
+func (m Model) lookupResume() tea.Cmd {
+	id, gen, database, ctx := m.selectedSession(), m.resumeGen, m.db, orBackground(m.ctx)
+	if id == "" || database == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		c, err := sessions.ResumeCommand(ctx, database, id)
+		return resumeMsg{gen: gen, id: id, cmd: c, err: err}
+	}
+}
+
+// applyResume quits with the command, or says why there is none.
+func (m Model) applyResume(msg resumeMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case msg.gen != m.resumeGen || msg.id != m.selectedSession():
 		return m, nil
-	}
-	c, err := sessions.ResumeCommand(orBackground(m.ctx), m.db, id)
-	if err != nil || c == "" {
+	case msg.err != nil:
+		m.notice = "can't resume: " + oneLine(msg.err.Error())
+		return m, nil
+	case msg.cmd == "":
 		m.notice = noResumeNotice
 		return m, nil
 	}
-	m.resume = c
+	m.resume = msg.cmd
 	return m, tea.Quit
 }
 
@@ -101,11 +129,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Reserve the tab-bar row when sizing the sub-views, clamped to ≥1 so a
 		// tiny terminal doesn't underflow to 0 (which renders as an unsized 24).
 		return m.routeAll(tea.WindowSizeMsg{Width: msg.Width, Height: max(msg.Height-1, 1)})
+	case resumeMsg:
+		return m.applyResume(msg)
 	case tea.KeyMsg:
 		m.notice = ""
+		m.resumeGen++
 		switch msg.String() {
 		case "ctrl+r":
-			return m.chooseResume()
+			return m, m.lookupResume()
 		case "ctrl+c", "esc":
 			return m, tea.Quit
 		case "tab":

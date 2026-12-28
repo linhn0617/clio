@@ -4,9 +4,9 @@
 
 `clio search` and `clio show` SHALL print a command that reopens the session in the tool
 it came from: `claude --resume <id>` for Claude Code and `codex resume <id>` for Codex,
-always with the full id. When the session's project folder exists, the command SHALL first
-`cd` to it, quoted so that a POSIX shell runs nothing in its name. For a subagent the
-command SHALL be its parent's. `search` SHALL print it once per session, under the first
+always with the full id. When the session's project folder is recorded in the transcript
+(not guessed from a directory name) and exists, the command SHALL first `cd` to it, quoted so that a POSIX shell runs nothing in its name. For a Claude Code
+subagent the command SHALL be its parent's. `search` SHALL print it once per session, under the first
 hit. JSON output SHALL carry it as `Resume` on each `search` hit and `resume` in `show`.
 `show --format raw` SHALL NOT print it. clio SHALL NOT run the command.
 
@@ -17,11 +17,11 @@ hit. JSON output SHALL carry it as `Resume` on each `search` hit and `resume` in
 
 #### Scenario: Project folder renamed or removed
 
-- **WHEN** the project folder no longer exists
+- **WHEN** the project folder no longer exists, or a Claude Code transcript names no folder
 - **THEN** the command SHALL be printed without the `cd`
 
 #### Scenario: Session that cannot be resumed
 
-- **WHEN** the transcript has been deleted, the source has no resume command, or the
-  session id is not a UUID
+- **WHEN** the transcript has been deleted, the session is a Codex subagent's, the
+  source has no resume command, or the session id is not a UUID
 - **THEN** no command SHALL be printed, and the JSON field SHALL be absent

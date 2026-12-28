@@ -162,14 +162,17 @@ Example output / 範例輸出:
 
 The `resume:` line reopens that conversation in the tool it came from (`claude --resume`
 or `codex resume`); paste it into a POSIX shell. It appears once per session, under its
-first hit, and `clio show` prints it too. For a subagent hit it opens the parent. There
-is no such line when the transcript has been deleted (clio still has the text, the tool
-no longer does) or for Antigravity. The `cd` is left out when the project folder is gone.
+first hit, and `clio show` prints it too. For a Claude Code subagent hit it opens
+the parent. There is no such line when the transcript has been deleted (clio still has
+the text, the tool no longer does), for a Codex subagent (clio does not record its
+parent), or for Antigravity. The `cd` is left out when the project folder is gone or the
+transcript does not name it.
 
 `resume:` 那行可以貼到終端機，在原本的工具裡接回那段對話（`claude --resume` 或
-`codex resume`）。每個 session 只在第一筆命中下面印一次，`clio show` 也會印。子代理的命中會
-接回母對話。逐字稿已被刪除（clio 還有內容，但原工具已經沒有）或來源是 Antigravity 時不印。
-專案資料夾已不存在時省略 `cd`。
+`codex resume`）。每個 session 只在第一筆命中下面印一次，`clio show` 也會印。Claude Code
+子代理的命中會接回母對話。以下情況不印：逐字稿已被刪除（clio 還有內容，但原工具已經沒有）、
+Codex 子代理（clio 沒有記錄它的母對話）、來源是 Antigravity。專案資料夾已不存在，或逐字稿
+沒有記錄資料夾時，省略 `cd`。
 
 ```json
 [

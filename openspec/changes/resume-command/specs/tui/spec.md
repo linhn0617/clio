@@ -4,7 +4,8 @@
 
 On the Search and Browse views, `Ctrl-R` SHALL quit the dashboard and print, on standard
 output, the command that resumes the selected session. When there is none, the dashboard
-SHALL stay open and say so until the next key press.
+SHALL stay open and say so until the next key press; a failed lookup SHALL show its error.
+The lookup SHALL NOT block the interface, and a key pressed before it answers cancels it.
 
 #### Scenario: Resume the selection
 
