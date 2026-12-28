@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-28
+
+Migration 0019 runs the first time this version opens the index. It adds one
+column and does not rewrite messages; no `clio index --full` is needed. The first
+index run afterwards re-reads the Claude Code transcripts once to recompute usage.
+Restart Claude Code after upgrading.
+
 ### Fixed
 
 - Claude Code token usage was counted once per transcript line instead of once per
