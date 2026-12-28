@@ -3,13 +3,17 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"debug/macho"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // thinMachO is the smallest file debug/macho accepts: a 64-bit header with no
@@ -42,8 +46,8 @@ func TestUniversalBinaryHoldsEachSlice(t *testing.T) {
 	}
 	for i, want := range [][]byte{amd, arm} {
 		a := fat.Arches[i]
-		if a.Offset%(1<<fatAlign) != 0 {
-			t.Errorf("slice %d starts at %d, not on a 2^%d boundary", i, a.Offset, fatAlign)
+		if a.Offset%16384 != 0 || a.Align != 14 {
+			t.Errorf("slice %d: offset %d, align 2^%d; want a 16384-byte boundary and align 2^14", i, a.Offset, a.Align)
 		}
 		if got := out[a.Offset : a.Offset+a.Size]; !bytes.Equal(got, want) {
 			t.Errorf("slice %d bytes differ from the input", i)
@@ -83,7 +87,8 @@ func TestRunWritesBundleAndServerJSON(t *testing.T) {
 	}
 	write(darwinAMD64, thinMachO(macho.CpuAmd64, 3, 10))
 	write(darwinARM64, thinMachO(macho.CpuArm64, 0, 10))
-	write(windowsAMD64, []byte("MZ windows binary"))
+	winBinary := []byte("MZ windows binary")
+	write(windowsAMD64, winBinary)
 
 	if err := run("v1.2.3", dist); err != nil {
 		t.Fatal(err)
@@ -111,15 +116,32 @@ func TestRunWritesBundleAndServerJSON(t *testing.T) {
 			EntryPoint string `json:"entry_point"`
 		} `json:"server"`
 	}
+	content := map[string][]byte{}
 	for _, f := range zr.File {
 		modes[f.Name] = f.Mode().Perm()
-		if f.Name == "manifest.json" {
-			rc, _ := f.Open()
-			if err := json.NewDecoder(rc).Decode(&manifest); err != nil {
-				t.Fatalf("manifest.json: %v", err)
-			}
-			rc.Close()
+		if want := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC); !f.Modified.Equal(want) {
+			t.Errorf("%s is stamped %v, want the fixed %v", f.Name, f.Modified, want)
 		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		content[f.Name], err = io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := json.Unmarshal(content["manifest.json"], &manifest); err != nil {
+		t.Fatalf("manifest.json: %v", err)
+	}
+	if !bytes.Equal(content["server/clio.exe"], winBinary) {
+		t.Error("server/clio.exe is not the Windows binary")
+	}
+	if fat, err := macho.NewFatFile(bytes.NewReader(content["server/clio"])); err != nil {
+		t.Errorf("server/clio is not a universal Mach-O file: %v", err)
+	} else if len(fat.Arches) != 2 {
+		t.Errorf("server/clio has %d slices, want 2", len(fat.Arches))
 	}
 	if modes["server/clio"] != 0o755 || modes["server/clio.exe"] != 0o755 || modes["manifest.json"] != 0o644 {
 		t.Errorf("entry modes = %v", modes)
@@ -148,7 +170,8 @@ func TestRunWritesBundleAndServerJSON(t *testing.T) {
 	if want := "/releases/download/v1.2.3/clio.mcpb"; !strings.HasSuffix(server.Packages[0].Identifier, want) {
 		t.Errorf("identifier = %q, want suffix %q", server.Packages[0].Identifier, want)
 	}
-	if got, want := server.Packages[0].FileSha256, sha256Hex(bundle); got != want {
+	sum := sha256.Sum256(bundle)
+	if got, want := server.Packages[0].FileSha256, hex.EncodeToString(sum[:]); got != want {
 		t.Errorf("fileSha256 = %s, bundle hashes to %s", got, want)
 	}
 }

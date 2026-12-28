@@ -4,7 +4,8 @@
 //
 //	go run ./cmd/clio-mcpb -version v0.25.0 -dist dist
 //
-// The same binaries always give the same bundle bytes, so the SHA-256 in
+// The same binaries packed with the same Go version give the same bundle bytes
+// (the compressor's output may differ between Go versions), so the SHA-256 in
 // server.json can be checked by running it again.
 package main
 
