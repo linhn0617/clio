@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Reopen a conversation you found. `clio search` and `clio show` print the command
+  that resumes the session (`cd '<project>' && claude --resume <id>`, or `codex
+  resume <id>`), and `Ctrl-R` on the Search and Browse tabs of `clio tui` quits and
+  prints it. For a subagent it is the parent's command. Nothing is printed when the
+  transcript has been deleted or the tool has no resume command (Antigravity). The
+  JSON output of `search` gains `Resume` and that of `show` gains `resume`.
+
 ## [0.26.1] - 2026-12-28
 
 Migration 0019 runs the first time this version opens the index. It adds one

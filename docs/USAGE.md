@@ -157,7 +157,19 @@ Example output / 範例輸出:
 ```
 2f4d1a81  2026-05-23 12:27  clio  [assistant]
     …#2、[flock] 鎖死 …
+    resume: cd '/Users/lin/Herd/clio' && claude --resume 2f4d1a81-71c4-40c7-90fd-a4fb7c95223d
 ```
+
+The `resume:` line reopens that conversation in the tool it came from (`claude --resume`
+or `codex resume`); paste it into a POSIX shell. It appears once per session, under its
+first hit, and `clio show` prints it too. For a subagent hit it opens the parent. There
+is no such line when the transcript has been deleted (clio still has the text, the tool
+no longer does) or for Antigravity. The `cd` is left out when the project folder is gone.
+
+`resume:` 那行可以貼到終端機，在原本的工具裡接回那段對話（`claude --resume` 或
+`codex resume`）。每個 session 只在第一筆命中下面印一次，`clio show` 也會印。子代理的命中會
+接回母對話。逐字稿已被刪除（clio 還有內容，但原工具已經沒有）或來源是 Antigravity 時不印。
+專案資料夾已不存在時省略 `cd`。
 
 ```json
 [
@@ -168,7 +180,8 @@ Example output / 範例輸出:
     "Role": "assistant",
     "TS": 1779519278,
     "Snippet": "… Re[lease]。幫你釐…",
-    "Score": 6.88
+    "Score": 6.88,
+    "Resume": "cd '/Users/lin/Herd/clio' && claude --resume 2f4d1a81-71c4-40c7-90fd-a4fb7c95223d"
   }
 ]
 ```
@@ -264,6 +277,7 @@ depends on the tab — see below).
 | `↑` `↓` | Move the selection, on any tab / 移動選取（任一分頁） |
 | `j` / `k` | Move the selection on Browse/Activity (query text on Search/Ask) / 在 Browse/Activity 移動選取（在 Search/Ask 是查詢文字） |
 | `Enter` | On Browse, expand/collapse a parent's subagents / 在 Browse 展開或收合子代理 |
+| `Ctrl-R` | On Search/Browse, quit and print the command that resumes the selected session / 在 Search/Browse 離開，並印出接回選取 session 的指令 |
 | `Esc` / `Ctrl-C` | Quit, from any tab / 離開（任一分頁） |
 | `q` | Quit on Browse/Activity (it is query text on Search/Ask) / 在 Browse/Activity 離開（在 Search/Ask 是查詢文字） |
 

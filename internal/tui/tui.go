@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/linhn0617/clio/internal/db"
+	"github.com/linhn0617/clio/internal/sessions"
 )
 
 // tabNames are the tab-bar labels, indexed by tab.
@@ -35,6 +36,37 @@ type Model struct {
 	browse        browseView
 	activity      activityView
 	ask           askView
+	ctx           context.Context
+	resume        string // set by Ctrl-R: printed by the caller after the UI exits
+	notice        string // shown in the tab bar until the next key
+}
+
+// noResumeNotice explains a Ctrl-R that found nothing to print.
+const noResumeNotice = "can't resume: transcript deleted, or its tool has no resume command"
+
+// Resume is the command chosen with Ctrl-R, or "".
+func (m Model) Resume() string { return m.resume }
+
+// chooseResume quits with the selected session's resume command, or says why not.
+// The read is a primary-key lookup, so it runs inline.
+func (m Model) chooseResume() (tea.Model, tea.Cmd) {
+	var id string
+	switch m.active {
+	case tabSearch:
+		id = m.search.selectedSession()
+	case tabBrowse:
+		id = m.browse.selectedSession()
+	}
+	if id == "" || m.db == nil {
+		return m, nil
+	}
+	c, err := sessions.ResumeCommand(orBackground(m.ctx), m.db, id)
+	if err != nil || c == "" {
+		m.notice = noResumeNotice
+		return m, nil
+	}
+	m.resume = c
+	return m, tea.Quit
 }
 
 // New builds the root model over an open index. ctx is threaded into every
@@ -43,6 +75,7 @@ type Model struct {
 func New(ctx context.Context, database *db.DB, source string) Model {
 	return Model{
 		db:       database,
+		ctx:      ctx,
 		search:   searchView{db: database, ctx: ctx, source: source},
 		browse:   browseView{db: database, ctx: ctx, source: source},
 		activity: activityView{db: database, ctx: ctx, source: source},
@@ -69,7 +102,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// tiny terminal doesn't underflow to 0 (which renders as an unsized 24).
 		return m.routeAll(tea.WindowSizeMsg{Width: msg.Width, Height: max(msg.Height-1, 1)})
 	case tea.KeyMsg:
+		m.notice = ""
 		switch msg.String() {
+		case "ctrl+r":
+			return m.chooseResume()
 		case "ctrl+c", "esc":
 			return m, tea.Quit
 		case "tab":
@@ -142,6 +178,9 @@ func (m Model) tabBar() string {
 		} else {
 			b.WriteString("  " + n)
 		}
+	}
+	if m.notice != "" {
+		b.WriteString("  ⚠ " + m.notice)
 	}
 	return clampRow(b.String(), m.width) + "\n"
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/linhn0617/clio/internal/search"
+	"github.com/linhn0617/clio/internal/sessions"
 )
 
 func newSearchCmd() *cobra.Command {
@@ -59,7 +61,7 @@ func newSearchCmd() *cobra.Command {
 				return err
 			}
 
-			return printSearchResults(os.Stdout, os.Stderr, results, relaxed, capped, asJSON)
+			return printSearchResults(os.Stdout, os.Stderr, results, resumeCommands(cmd.Context(), database, results), relaxed, capped, asJSON)
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "", "Only results since this time (e.g. 7d, 2026-05-01)")
@@ -79,9 +81,28 @@ const relaxedNotice = "no message contains all the terms; showing partial matche
 
 const cappedNotice = "results may be incomplete: words under 3 characters were matched only in the newest messages; add --since or --project, or use words of 3+ characters"
 
-// printSearchResults keeps --json output a bare array, as scripts expect, so
+// resumeCommands maps each session among the results to the command that reopens
+// it. A session that cannot be reopened is absent; so is one whose lookup failed,
+// since the hit itself is still worth printing.
+func resumeCommands(ctx context.Context, q sessions.Querier, results []search.Result) map[string]string {
+	out := map[string]string{}
+	seen := map[string]bool{}
+	for _, r := range results {
+		if seen[r.SessionUUID] {
+			continue
+		}
+		seen[r.SessionUUID] = true
+		if c, err := sessions.ResumeCommand(ctx, q, r.SessionUUID); err == nil && c != "" {
+			out[r.SessionUUID] = c
+		}
+	}
+	return out
+}
+
+// printSearchResults prints a session's resume command once, under its first hit
+// (in --json, on every hit). It keeps --json output a bare array, as scripts expect, so
 // there the notices go to errOut.
-func printSearchResults(out, errOut io.Writer, results []search.Result, relaxed, capped, asJSON bool) error {
+func printSearchResults(out, errOut io.Writer, results []search.Result, resume map[string]string, relaxed, capped, asJSON bool) error {
 	notices := out
 	if asJSON {
 		notices = errOut
@@ -95,14 +116,27 @@ func printSearchResults(out, errOut io.Writer, results []search.Result, relaxed,
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
-		return enc.Encode(results)
+		type hit struct {
+			search.Result
+			Resume string `json:"Resume,omitempty"`
+		}
+		var hits []hit // nil stays null, as before
+		for _, r := range results {
+			hits = append(hits, hit{r, resume[r.SessionUUID]})
+		}
+		return enc.Encode(hits)
 	}
 	if len(results) == 0 {
 		fmt.Fprintln(out, "no results")
 		return nil
 	}
+	shown := map[string]bool{}
 	for _, r := range results {
 		fmt.Fprintln(out, formatSearchResult(r))
+		if c := resume[r.SessionUUID]; c != "" && !shown[r.SessionUUID] {
+			shown[r.SessionUUID] = true
+			fmt.Fprintln(out, "    resume: "+c)
+		}
 	}
 	return nil
 }

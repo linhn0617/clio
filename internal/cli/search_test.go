@@ -14,7 +14,7 @@ func TestPrintSearchResultsRelaxed(t *testing.T) {
 	results := []search.Result{{SessionUUID: "s1", Seq: 7, Role: "user", Snippet: "walrus"}}
 
 	var out, errOut strings.Builder
-	if err := printSearchResults(&out, &errOut, results, true, false, false); err != nil {
+	if err := printSearchResults(&out, &errOut, results, nil, true, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(out.String(), "no message contains all the terms") || !strings.Contains(out.String(), "walrus") {
@@ -24,7 +24,7 @@ func TestPrintSearchResultsRelaxed(t *testing.T) {
 	// --json stays a bare array on stdout; the notice goes to stderr.
 	out.Reset()
 	errOut.Reset()
-	if err := printSearchResults(&out, &errOut, results, true, false, true); err != nil {
+	if err := printSearchResults(&out, &errOut, results, nil, true, false, true); err != nil {
 		t.Fatal(err)
 	}
 	var rows []map[string]any
@@ -37,7 +37,7 @@ func TestPrintSearchResultsRelaxed(t *testing.T) {
 
 	out.Reset()
 	errOut.Reset()
-	if err := printSearchResults(&out, &errOut, results, false, false, false); err != nil {
+	if err := printSearchResults(&out, &errOut, results, nil, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "partial matches") || errOut.Len() != 0 {
@@ -72,7 +72,7 @@ func TestSearchCappedNotice(t *testing.T) {
 	}
 
 	var out, errOut strings.Builder
-	if err := printSearchResults(&out, &errOut, []search.Result{{SessionUUID: "s1"}}, false, true, true); err != nil {
+	if err := printSearchResults(&out, &errOut, []search.Result{{SessionUUID: "s1"}}, nil, false, true, true); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "may be incomplete") || !strings.Contains(errOut.String(), "may be incomplete") {

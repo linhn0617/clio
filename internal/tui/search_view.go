@@ -176,6 +176,14 @@ func (v searchView) previewCmd() tea.Cmd {
 	return loadHitPreview(v.ctx, v.db, h.sessionUUID, h.seq, tabSearch, v.previewGen)
 }
 
+// selectedSession is the session of the selected hit, or "" when there is none.
+func (v searchView) selectedSession() string {
+	if v.selected >= 0 && v.selected < len(v.results) {
+		return v.results[v.selected].sessionUUID
+	}
+	return ""
+}
+
 // selectedHitSeq is the in-session seq of the selected hit, marked in the preview;
 // -1 when there is no selection.
 func (v searchView) selectedHitSeq() int {
@@ -243,6 +251,6 @@ func (v searchView) statusLine() string {
 	case v.previewErr != nil:
 		return "⚠ preview: " + v.previewErr.Error()
 	default:
-		return fmt.Sprintf("%d results · ↑/↓ navigate · tab switch view · esc quit", len(v.results))
+		return fmt.Sprintf("%d results · ↑/↓ navigate · ^R resume · tab switch view · esc quit", len(v.results))
 	}
 }
