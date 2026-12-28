@@ -51,7 +51,7 @@ func TestDoctorOutdatedUsageAfterDeleteAndIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	diag = findResult(t, Run(d, projects, d.Path()), "usage diagnostics")
-	if !diag.OK || !strings.Contains(diag.Detail, "1 session(s) with a deleted transcript keep usage that may be overstated") {
+	if !diag.OK || !strings.Contains(diag.Detail, "1 session(s) keep usage that may be overstated") {
 		t.Fatalf("deleted diagnostics=%+v", diag)
 	}
 }

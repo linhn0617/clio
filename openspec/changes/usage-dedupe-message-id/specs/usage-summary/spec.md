@@ -32,8 +32,8 @@ totals as current.
 
 A `claude-code` total that an older usage algorithm computed may be overstated and SHALL be
 marked stale on the same surfaces, including when read from a database not yet migrated. Doctor
-SHALL count such sessions, warning only for those whose transcript still exists, which it
-checks itself.
+SHALL count such sessions, warning only for those the next index can recompute: the transcript
+exists under an indexed directory and holds a complete line, which doctor checks itself.
 
 Staleness SHALL propagate to aggregates: any grouped row or subtotal (project, model,
 per-source) that includes at least one stale session SHALL be marked stale and carry the count
@@ -53,6 +53,10 @@ of stale sessions it contains; stale sessions are included in (not excluded from
 - **WHEN** a session's transcript was deleted before its usage was recomputed
 - **THEN** its total is marked stale, and doctor reports it without failing, even if only
   `clio index` ran since the deletion
+
+#### Scenario: Old total of a transcript no index can read again
+- **WHEN** the transcript was emptied, or lies outside the indexed directories
+- **THEN** its total is marked stale, and doctor reports it without failing
 
 #### Scenario: Other sources are unaffected
 - **WHEN** Codex or Antigravity usage rows carry the default algorithm version

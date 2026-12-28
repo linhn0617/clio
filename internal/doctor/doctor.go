@@ -171,12 +171,19 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		}
 	}
 
-	// Orphan sessions (no messages).
-	var orphans int
-	if err := database.QueryRow(`SELECT count(*) FROM sessions s WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_uuid = s.uuid)`).Scan(&orphans); err != nil {
+	// Sessions without messages: those that lost them, and those whose transcript
+	// never held one (Codex opened and closed), which no re-index can change.
+	if lost, empty, unknown, err := sessionsWithoutMessages(database); err != nil {
 		add("orphan sessions", false, err.Error())
 	} else {
-		add("orphan sessions", orphans == 0, fmt.Sprintf("%d sessions with no messages", orphans))
+		detail := fmt.Sprintf("%d sessions with missing messages", lost)
+		if empty > 0 {
+			detail += fmt.Sprintf(", %d empty (no message in the transcript)", empty)
+		}
+		if unknown > 0 {
+			detail += fmt.Sprintf(", %d unknown (transcript not found, no sign of a message)", unknown)
+		}
+		add("orphan sessions", lost == 0, detail)
 	}
 
 	// Source-of-truth reconciliation: compare ingest_state against the files. Files
@@ -199,10 +206,13 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		if rec.retained > 0 {
 			detail += fmt.Sprintf(", %d retained (transcript deleted, index kept)", rec.retained)
 		}
+		if rec.emptied > 0 {
+			detail += fmt.Sprintf(", %d emptied (no complete line left in the transcript, index kept)", rec.emptied)
+		}
 		if rec.ignored > 0 {
 			detail += fmt.Sprintf(", %d ignored (not a transcript of the source holding it)", rec.ignored)
 		}
-		// Every category above but ignored is a real discrepancy between the index and its source
+		// Every category above but ignored and emptied is a real discrepancy between the index and its source
 		// files: none of them may be silently treated as healthy, or doctor would
 		// report OK/exit 0 while the detail text itself lists live problems. A partial
 		// last line is not one: nothing can index it until its writer finishes it.
@@ -277,10 +287,10 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		var uskip, uunmap, ustale int64
 		derr := database.QueryRow(`SELECT COALESCE(SUM(usage_skipped),0), COALESCE(SUM(usage_unmapped),0),
 			COALESCE(SUM(CASE WHEN usage_stale != 0 THEN 1 ELSE 0 END),0) FROM ingest_state`).Scan(&uskip, &uunmap, &ustale)
-		// Aggregates from an older algorithm. A transcript still on disk is
-		// recomputed by the next index; without one the total stays, which is
-		// reported without failing the check.
-		pending, gone, verr := outdatedUsage(database)
+		// Aggregates from an older algorithm. The next index recomputes them when
+		// it can read the transcript; otherwise the total stays, which is reported
+		// without failing the check.
+		pending, gone, verr := outdatedUsage(database, availRoots)
 		if derr == nil {
 			derr = verr
 		}
@@ -289,7 +299,7 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 			note += fmt.Sprintf("; %d session(s) still have usage from an older algorithm; run `clio index` (restart Claude Code first if an older `clio mcp` is still running)", pending)
 		}
 		if gone > 0 {
-			note += fmt.Sprintf("; %d session(s) with a deleted transcript keep usage that may be overstated", gone)
+			note += fmt.Sprintf("; %d session(s) keep usage that may be overstated (transcript deleted, emptied or outside the indexed directories)", gone)
 		}
 		switch {
 		case derr != nil && strings.Contains(derr.Error(), "no such column"):
@@ -508,10 +518,65 @@ func ftsContentIntegrityOK(dbPath string) (ok bool, detail string, err error) {
 	return false, "", fmt.Errorf("fts5 integrity-check: %w", cerr)
 }
 
+// sessionsWithoutMessages counts the sessions that have no message in the index:
+// lost ones had a user turn or token usage when they were indexed, or their
+// transcript holds a message now; empty ones have a transcript without any. Without
+// a transcript to read (deleted, or its directory unavailable) the rest are unknown.
+func sessionsWithoutMessages(database *db.DB) (lost, empty, unknown int, err error) {
+	used := `EXISTS (SELECT 1 FROM session_usage u WHERE u.session_uuid = s.uuid)`
+	var n int
+	if err := database.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'session_usage'`).Scan(&n); err != nil {
+		return 0, 0, 0, err
+	} else if n == 0 {
+		used = "0" // read-only, not migrated yet
+	}
+	rows, err := database.Query(`SELECT source_file, COALESCE(turn_count,0) > 0, ` + used + ` FROM sessions s
+		WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_uuid = s.uuid)`)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer rows.Close()
+	type session struct {
+		path string
+		used bool
+	}
+	var unsure []session
+	for rows.Next() {
+		var s session
+		var turns bool
+		if err := rows.Scan(&s.path, &turns, &s.used); err != nil {
+			return 0, 0, 0, err
+		}
+		if turns {
+			lost++
+		} else {
+			unsure = append(unsure, s)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, 0, err
+	}
+	rows.Close() // parsing queries the database, which has one connection
+	ing := ingest.NewWithBuiltinSources(database, nil)
+	for _, s := range unsure {
+		has, err := ing.HasMessages(s.path)
+		switch absent := errors.Is(err, fs.ErrNotExist); {
+		case has, err != nil && !absent, absent && s.used:
+			lost++
+		case absent:
+			unknown++
+		default:
+			empty++
+		}
+	}
+	return lost, empty, unknown, nil
+}
+
 // outdatedUsage counts sessions whose usage an older algorithm computed: those
-// whose transcript can still be read (pending) and those it cannot (gone). It
-// stats the files itself, so it does not depend on an earlier purge marking them.
-func outdatedUsage(database *db.DB) (pending, gone int, err error) {
+// the next index recomputes (pending) and those it cannot, because the transcript
+// is deleted, holds no complete line or lies outside availRoots (gone). It looks
+// at the files itself, so it does not depend on an earlier purge marking them.
+func outdatedUsage(database *db.DB, availRoots []string) (pending, gone int, err error) {
 	rows, err := database.Query(`SELECT DISTINCT u.session_uuid, COALESCE(s.source_file,'')
 		FROM session_usage u JOIN sessions s ON s.uuid = u.session_uuid
 		WHERE ` + database.OutdatedUsageSQL("u"))
@@ -525,7 +590,7 @@ func outdatedUsage(database *db.DB) (pending, gone int, err error) {
 		if err := rows.Scan(&uuid, &path); err != nil {
 			return 0, 0, err
 		}
-		if _, serr := os.Stat(path); serr != nil || registry.Ignored(roots, path) {
+		if _, serr := os.Stat(path); serr != nil || registry.Ignored(roots, path) || !underAnyDir(path, availRoots) || !hasNewlineAfter(path, 0) {
 			gone++
 		} else {
 			pending++
@@ -565,6 +630,9 @@ type reconcileStats struct {
 	// newline: a session that stopped mid-write. Ingest absorbs only complete lines,
 	// so no re-index clears it; it is reported, never a warning.
 	partial int
+	// emptied counts files cut down to nothing, or to a line without its newline.
+	// Ingest commits nothing for them and keeps the index, so no re-index clears it.
+	emptied int
 	// oldestChange is the age (by mtime) of the least recently written file holding
 	// a truncation, a rewrite or at least one unindexed complete line; 0 when none.
 	oldestChange time.Duration
@@ -608,6 +676,9 @@ func reconcile(database *db.DB, availRoots []string, now time.Time) (st reconcil
 		}
 		changed := true
 		switch {
+		case fi.Size() < lastSize && !hasNewlineAfter(path, 0):
+			st.emptied++
+			changed = false
 		case fi.Size() < lastSize:
 			st.truncated++
 		case fi.Size() == lastSize && fi.ModTime().UnixNano() != lastMtime:
