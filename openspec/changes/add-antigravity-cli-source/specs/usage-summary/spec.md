@@ -3,8 +3,8 @@
 ### Requirement: Aggregates are deterministic replacements
 Each source's usage aggregate SHALL be a deterministic function of complete state — Claude:
 recomputed by a dedicated usage pass over the session's **original source file** (not the
-filtered messages table), deduplicated by outer message uuid with the later line in the file
-winning; Codex: the latest observed cumulative `total_token_usage` of the session's single
+filtered messages table), deduplicated by `message.id` (outer uuid when there is none) with
+the later line in the file winning; Codex: the latest observed cumulative `total_token_usage` of the session's single
 rollout file; Antigravity: the per-model sum over the transcript's `PLANNER_RESPONSE` steps,
 deduplicated by `response_id` with the later step winning. Aggregate writes SHALL be limited to
 replace, delete (when complete state yields no usage), and no-op (Codex tail without token

@@ -641,8 +641,9 @@ Claude Code tool-use summary SHALL be unchanged.
 ### Requirement: Parsers extract token usage per source
 Ingest SHALL extract token usage during normal indexing for both sources, each producing a
 deterministic aggregate from complete state: Claude Code runs a dedicated usage pass over the
-session's **original source file** (extracting only outer uuid, `message.model`, and
-`message.usage`; deduplicated by uuid with the later line winning; grouped by model) — the
+session's **original source file** (extracting only outer uuid, `message.id`,
+`message.model`, and `message.usage`; deduplicated by `message.id`, or by outer uuid when
+there is no string `message.id`, with the later line winning; grouped by model) — the
 filtered `messages` table MUST NOT be used as the usage source, because the parser excludes
 clio-MCP tool-use events that still carry usage; Codex takes the latest cumulative
 `total_token_usage` observed in the session's rollout file (one rollout file is one session —
@@ -659,6 +660,15 @@ snapshots with the event timestamp as `observed_at` under the timestamp-guarded 
 - **WHEN** a Claude session file contains the same message uuid on multiple JSONL lines
 - **THEN** the session's usage aggregate counts that uuid's usage exactly once, using the later
   line's values
+
+#### Scenario: One response written as several lines counts once
+- **WHEN** several assistant lines with different uuids carry the same `message.id`
+- **THEN** that message's usage is counted exactly once, using the later line's values
+
+#### Scenario: A usage-less line removes only its own uuid
+- **WHEN** a later line repeats a uuid without usage and another line of the same
+  `message.id` still carries usage
+- **THEN** the message is still counted, from that other line
 
 #### Scenario: Claude usage on parser-excluded events still counted
 - **WHEN** a Claude session contains an assistant event whose only content block is a clio MCP
@@ -1249,4 +1259,116 @@ original `ended_at`. Decided 2026-11-07.
 #### Scenario: Re-running the migration changes nothing
 - **WHEN** migration 0018 is applied a second time to the same database
 - **THEN** every session's `ended_at` is identical to the result of the first run
+
+### Requirement: Messages typed while Claude Code is busy are indexed
+The system SHALL index an `attachment` event whose payload is a `queued_command` with
+`origin.kind` `human`, `commandMode` `prompt` and no true `isMeta` as a user message,
+with the same redaction, `<private>` removal, harness element removal, size cap and
+session title handling as a user event. Its `seq` SHALL follow its place in the
+transcript and its `ts` SHALL be the event's timestamp, which may be earlier than that
+of the preceding message. A queued command of any other origin, or with none, SHALL NOT
+be indexed.
+
+#### Scenario: Queued message with no user event
+- **WHEN** a transcript holds a human queued command between a tool call and a prompt
+- **THEN** it is stored as a user message between the two, and search finds it
+
+#### Scenario: Queued command from a machine
+- **WHEN** a queued command comes from a task notification, another agent, a
+  coordinator, an unclassified origin or no origin
+- **THEN** nothing of it is stored
+
+### Requirement: A queued message is stored once
+The system SHALL NOT store a user event that follows a queued message of the same
+session when its stored text is identical and either its `uuid` equals the queued
+`source_uuid` or its `sentAtMs` is within 100 ms of the queued timestamp. Text alone
+SHALL NOT merge two messages, and one queued message SHALL absorb at most one user
+event. When identity cannot be established both rows SHALL be kept: this includes a
+user event written before its attachment, and a queued row whose `raw_json` was pruned
+before the user event was read by a later pass.
+
+#### Scenario: Same message recorded twice
+- **WHEN** a user event with the queued message's identity and text follows it, in the
+  same ingest pass or a later one
+- **THEN** one row is stored
+
+#### Scenario: Same words typed again
+- **WHEN** a second message has the same text but neither that `uuid` nor that send time
+- **THEN** both are stored
+
+### Requirement: Outdated Claude usage is recomputed without rewriting messages
+Each `session_usage` row SHALL record the usage algorithm version that computed it, with a
+default meaning the oldest, so that rows written by an older binary are recognised. An ingest
+pass that finds nothing new to index in the Claude file owning a session that has any
+`claude-code` row of an older version, or whose file is flagged `usage_stale`, SHALL recompute that session's aggregate from the
+committed region of the file, without rewriting messages. A failed or raced scan SHALL leave
+the rows, or the flag, for a later pass. Rows of other sources SHALL NOT be considered. `clio index` SHALL
+report how many sessions were recomputed this way, when any.
+
+#### Scenario: Aggregates from before the upgrade are recomputed
+- **WHEN** an index holding uuid-deduplicated totals is upgraded and an ingest pass runs
+- **THEN** sessions whose transcript exists hold `message.id`-deduplicated totals, and pruned
+  `raw_json` stays pruned
+
+#### Scenario: An older binary writes after the upgrade
+- **WHEN** an older clio process rewrites a session's usage after it was recomputed
+- **THEN** the next ingest pass of the new version recomputes it again
+
+#### Scenario: Flag left by a failed scan
+- **WHEN** a file is flagged `usage_stale` and has not changed since
+- **THEN** the next ingest pass scans it again and clears the flag if the scan succeeds
+
+#### Scenario: Transcript ending in a partial line
+- **WHEN** an outdated session's file has grown only by a line without its newline
+- **THEN** its aggregate is still recomputed
+
+#### Scenario: Deleted transcripts keep their totals
+- **WHEN** a session's transcript no longer exists
+- **THEN** its totals are kept at their old version
+
+### Requirement: Forgotten sessions are not indexed again
+
+The system SHALL keep the ids of forgotten sessions and SHALL skip their transcripts, and
+those of their subagents, in every index pass, including `--full` and the file watcher.
+Deleting the rows and recording the id SHALL happen in one transaction. The record SHALL
+hold no title, path or text. A subagent belongs to a session when it names it as its
+parent or when its Claude Code transcript lies anywhere beneath that session's `subagents` folder. A
+Codex link requires both `payload.source.subagent` and `payload.parent_thread_id` in a first-line `session_meta`. It extends to
+the parent's ancestors. An empty id SHALL never be recorded or matched.
+
+The system SHALL record, for each session, the parent of a Codex subagent and whether the
+transcript names the project path. For sessions indexed by an earlier version it SHALL fill
+these in on the next pass without indexing the transcripts again.
+
+#### Scenario: Transcript still exists
+
+- **WHEN** a session was forgotten and its transcript is still on disk or grows
+- **THEN** no index run SHALL add it back
+
+#### Scenario: Interrupted
+
+- **WHEN** the command is killed before it finishes
+- **THEN** each session SHALL be either fully indexed or fully forgotten
+
+#### Scenario: Late or temporarily unreadable parent
+
+- **WHEN** a forgotten conversation's Codex child is identified after its own descendants were indexed
+- **THEN** the system SHALL remove the branch and record its ids under the forgotten id atomically, regardless of file order
+- **AND** undo SHALL release that branch while preserving independent forget requests
+- **AND** unavailable roots and cleared Codex links SHALL be retried without rescanning known headers or waiting for a writer during read catch-up
+
+#### Scenario: First cwd arrives later
+
+- **WHEN** an append first identifies a Claude Code session's folder
+- **THEN** the recorded folder SHALL replace the guess and later cwd changes SHALL leave it intact
+
+#### Scenario: Another conversation has a subagent file of the same name
+
+- **WHEN** two conversations each hold a subagent transcript of the same name and one of them is forgotten
+- **THEN** the other's SHALL stay indexed, or be indexed when it appears, in any file order
+
+#### Scenario: Transcript grew between the last pass of an older version and the first of this one
+
+- **WHEN** the added lines name another folder than the first one in the transcript
+- **THEN** the session's project SHALL be the first
 
