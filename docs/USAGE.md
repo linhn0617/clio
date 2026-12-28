@@ -452,6 +452,11 @@ original session’s grandchildren) in the index. If clio is temporarily unable 
 parents, it reports how many Codex sessions might be subagents. Once the files are readable,
 the next index pass removes confirmed descendants of forgotten sessions.
 
+A Claude Code subagent is recognized by the `subagents` folder it is in and the session its
+content names. A subagent file that lies directly in the project folder is a session of its
+own: forget it by its id. One whose content names another subagent instead of the session
+can be indexed again after that subagent alone was forgotten.
+
 從索引刪掉一個 session，或某個專案所有已索引的 session，連同子代理；之後的索引（含
 `--full`）也不會再收回來。會先列出要刪的內容再詢問。逐字稿不會動，還在的話會告訴你。
 逐字稿已經不在時，clio 手上是唯一一份，刪掉就無法復原。
@@ -463,6 +468,10 @@ the next index pass removes confirmed descendants of forgotten sessions.
 Codex 的子代理也會一起刪。例外：v0.26.1 或更舊版本索引、升級時檔案已不在的，查不到它的
 母對話，不會跟著刪，它底下的孫代理也會留下。若暫時無法確認父對話，clio 會列出可能是
 子代理的 Codex session 數量。檔案恢復可讀後，下次索引會刪除確認屬於已忘掉對話的後代。
+
+Claude Code 的子代理靠所在的 `subagents` 資料夾和內容寫的 session 辨認。直接放在專案資料夾裡的
+子代理檔算獨立的 session，要用它自己的 id 忘掉。內容寫的是另一個子代理而不是 session 的，
+在只忘掉那個子代理之後，可能會再被收錄。
 
 | Flag | English | 中文 |
 |------|---------|------|
