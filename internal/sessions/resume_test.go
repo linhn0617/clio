@@ -124,7 +124,30 @@ func TestResumeCommandSubagentUsesParent(t *testing.T) {
 	}
 }
 
-// A Codex subagent has its own rollout, and clio does not record its parent.
+// Codex subagents can spawn their own, so the command is the outermost session's.
+func TestResumeCommandCodexSubagentUsesRoot(t *testing.T) {
+	const idMid, idLeaf = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
+	d := testDB(t)
+	file := write(t, filepath.Join(t.TempDir(), "r.jsonl"), `{"type":"session_meta","payload":{"id":"x","source":"cli"}}`+"\n")
+	for id, parent := range map[string]string{idClaude: "", idMid: idClaude, idLeaf: idMid} {
+		seedSessionWithSource(t, d, id, "", "codex", file)
+		if _, err := d.Exec(`UPDATE sessions SET parent_session = ? WHERE uuid = ?`, parent, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := ResumeCommand(context.Background(), d, idLeaf); err != nil || got != "codex resume "+idClaude {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	// Ids come from files, so two can name each other.
+	if _, err := d.Exec(`UPDATE sessions SET parent_session = ? WHERE uuid = ?`, idLeaf, idClaude); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResumeCommand(context.Background(), d, idLeaf); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A Codex subagent whose parent is not in the index (yet) gives no command.
 func TestResumeCommandCodexSubagent(t *testing.T) {
 	for name, c := range map[string]struct{ meta, want string }{
 		"parent thread":   {`{"type":"session_meta","payload":{"id":"x","parent_thread_id":"` + idOther + `"}}`, ""},

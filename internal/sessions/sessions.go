@@ -28,7 +28,7 @@ type Session struct {
 	TurnCount     int
 	ParentSession string // the spawning session's uuid, for a subagent transcript
 	AgentType     string // subagent type (e.g. general-purpose); empty for a normal session
-	SubagentCount int    // number of subagent children (top-level rows only)
+	SubagentCount int    // number of descendants
 	Source        string // originating tool: "claude-code" | "codex" | "antigravity"
 }
 
@@ -56,7 +56,7 @@ type ListFilter struct {
 	TargetValue   string // with TargetKind: only sessions with a tool_targets row of this exact value
 	// IncludeSubagents lists subagent child sessions alongside top-level ones; by
 	// default only top-level sessions are returned (children are nested under their
-	// parent). ParentSession instead lists exactly one parent's children.
+	// parent). ParentSession lists all descendants across sources.
 	IncludeSubagents bool
 	ParentSession    string
 	// Source restricts the listing to one originating tool: "" / "claude-code"
@@ -67,30 +67,51 @@ type ListFilter struct {
 	ExcludeSession string
 }
 
+// UNION bounds the walk even when the transcripts name each other. In a
+// cycle the smallest member stands in for the missing top-level session.
+func conversationRoots(filters string) string {
+	return `WITH RECURSIVE visible(id, parent) AS (
+			SELECT uuid, NULLIF(parent_session,'') FROM sessions WHERE 1=1` + filters + `
+		), edges(id, parent) AS (
+			SELECT v.id, p.id FROM visible v JOIN visible p ON p.id = v.parent
+		), ancestors(id, ancestor) AS (
+			SELECT id, parent FROM edges
+			UNION
+			SELECT a.id, e.parent FROM ancestors a JOIN edges e ON e.id = a.ancestor
+		), roots(id) AS (
+			SELECT id FROM visible WHERE id NOT IN (SELECT id FROM edges)
+			UNION
+			SELECT id FROM ancestors GROUP BY id HAVING MAX(id = ancestor) AND id = MIN(ancestor)
+		) `
+}
+
+func descendants(parent string) string {
+	return `WITH RECURSIVE start(id) AS (SELECT ` + parent + `), tree(id) AS (
+			SELECT id FROM start
+			UNION
+			SELECT s.uuid FROM sessions s JOIN tree ON s.parent_session = tree.id WHERE tree.id <> ''
+		) SELECT id FROM tree WHERE id <> (SELECT id FROM start)`
+}
+
 // ListSessions returns sessions matching filter, most recent first.
 func ListSessions(ctx context.Context, database *db.DB, f ListFilter) ([]Session, error) {
 	if f.Limit <= 0 {
 		f.Limit = 50
+		if f.ParentSession != "" {
+			f.Limit = -1
+		}
 	}
-	filterSQL, filterArgs := listFilters(f)
-	q := `SELECT uuid, COALESCE(project_path,''), COALESCE(title,''), COALESCE(started_at,0), COALESCE(ended_at,0), turn_count,
-		COALESCE(parent_session,''), COALESCE(agent_type,''), COALESCE(source,'claude-code'),
-		(SELECT COUNT(*) FROM sessions sub WHERE sub.parent_session = sessions.uuid)
-		FROM sessions WHERE 1=1` + filterSQL
-	args := append([]any{}, filterArgs...)
-
-	// Subagent nesting: by default list only top-level sessions. A subagent child is
-	// hidden when its parent is indexed and passes the same filters, wherever that
-	// parent would rank: scoping the check to the current page made a child resurface
-	// whenever its parent merely fell below LIMIT. A child whose parent is filtered
-	// out (e.g. older than --since) or not indexed is promoted, not lost.
-	// ParentSession instead lists exactly one parent's children.
+	filterSQL, args := listFilters(f)
+	count := descendants("sessions.uuid")
+	q := `SELECT ` + sessionCols + `, (SELECT COUNT(*) FROM (` + count + `)) FROM sessions WHERE 1=1`
 	if f.ParentSession != "" {
-		q += " AND parent_session = ?"
+		q += filterSQL + " AND uuid IN (" + descendants("?") + ")"
 		args = append(args, f.ParentSession)
-	} else if !f.IncludeSubagents {
-		q += " AND (parent_session IS NULL OR parent_session = '' OR parent_session NOT IN (SELECT uuid FROM sessions WHERE 1=1" + filterSQL + "))"
-		args = append(args, filterArgs...)
+	} else if f.IncludeSubagents {
+		q += filterSQL
+	} else {
+		// Apply filters before nesting, but paginate only after orphan promotion.
+		q = conversationRoots(filterSQL) + q + " AND uuid IN (SELECT id FROM roots)"
 	}
 	// uuid is a deterministic tiebreaker so ties at the LIMIT boundary resolve
 	// identically across calls.
@@ -154,7 +175,7 @@ func listFilters(f ListFilter) (string, []any) {
 		q += ` AND uuid IN (SELECT session_uuid FROM tool_targets WHERE kind = ? AND value = ?)`
 		args = append(args, f.TargetKind, f.TargetValue)
 	}
-	if clause, cargs := db.SourceFilter("source", f.Source); clause != "" {
+	if clause, cargs := db.SourceFilter("source", f.Source); f.ParentSession == "" && clause != "" {
 		q += clause
 		args = append(args, cargs...)
 	}
@@ -842,14 +863,12 @@ func ActivitySummary(ctx context.Context, database *db.DB, since int64, groupBy,
 	default:
 		return nil, fmt.Errorf("invalid group_by %q", groupBy)
 	}
-	// COALESCE to the parent's uuid only when that parent actually exists (p.uuid),
-	// so a parent + its subagents count once, while orphan subagents of an absent
-	// parent each count on their own.
 	srcClause, srcArgs := db.SourceFilter("s.source", source)
-	q := `SELECT ` + keyExpr + ` AS k, COUNT(DISTINCT COALESCE(p.uuid, s.uuid)), COUNT(m.id)
+	q := conversationRoots("") + `
+		SELECT ` + keyExpr + ` AS k, COUNT(DISTINCT COALESCE(p.ancestor, s.uuid)), COUNT(m.id)
 		FROM sessions s
 		LEFT JOIN messages m ON m.session_uuid = s.uuid
-		LEFT JOIN sessions p ON p.uuid = s.parent_session
+		LEFT JOIN (SELECT id, ancestor FROM ancestors WHERE ancestor IN (SELECT id FROM roots)) p ON p.id=s.uuid
 		WHERE s.ended_at >= ?`
 	args := []any{since}
 	if projectPrefix != "" {

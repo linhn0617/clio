@@ -31,6 +31,7 @@ func newRootCmd() *cobra.Command {
 		newActivityCmd(),
 		newUsageCmd(),
 		newPruneRawCmd(),
+		newForgetCmd(),
 		newConfigCmd(),
 		newAskCmd(),
 		newTUICmd(),

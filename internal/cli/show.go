@@ -62,7 +62,7 @@ func newShowCmd() *cobra.Command {
 				return err
 			}
 			// This session's subagents (its Task-tool children), if any.
-			children, err := sessions.ListSessions(cmd.Context(), database, sessions.ListFilter{ParentSession: sess.UUID, Limit: 1000})
+			children, err := sessions.ListSessions(cmd.Context(), database, sessions.ListFilter{ParentSession: sess.UUID})
 			if err != nil {
 				return err
 			}

@@ -28,8 +28,8 @@ var resumeArgs = map[string]string{
 // ResumeCommand returns a shell command that reopens the session in the tool it
 // came from, or "" when that is not possible: the source has no resume command,
 // or the transcript is gone (clio keeps the text, but the tool reads the file). A
-// Claude Code subagent cannot be reopened by itself, so its parent's command is
-// returned; a Codex one gives "", since the index does not record its parent.
+// subagent cannot be reopened by itself, so its parent's command is returned; a parent
+// that is not indexed is an error.
 //
 // The id is always the full one: `claude --resume` does not take a prefix. The
 // command starts in the session's project folder when that is known and still exists; without
@@ -39,8 +39,9 @@ func ResumeCommand(ctx context.Context, q Querier, uuid string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if s.ParentSession != "" {
-		if s, err = GetSession(ctx, q, s.ParentSession); err != nil {
+	for depth := 0; s.ParentSession != "" && depth < 10; depth++ { // bounded: ids in files can form a loop
+		s, err = GetSession(ctx, q, s.ParentSession)
+		if err != nil {
 			return "", fmt.Errorf("parent session: %w", err)
 		}
 	}

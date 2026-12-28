@@ -66,16 +66,29 @@ type codexEnvelope struct {
 
 // codexPayload holds the union of payload fields clio reads across record types.
 type codexPayload struct {
-	Type      string          `json:"type"`      // inner type for response_item / event_msg
-	Role      string          `json:"role"`      // message
-	Content   json.RawMessage `json:"content"`   // message: block array
-	Summary   json.RawMessage `json:"summary"`   // reasoning: block array
-	Name      string          `json:"name"`      // function_call
-	Arguments string          `json:"arguments"` // function_call: JSON string
-	CallID    string          `json:"call_id"`   // function_call / function_call_output
-	Output    json.RawMessage `json:"output"`    // function_call_output: string or blocks
-	ID        string          `json:"id"`        // session_meta
-	CWD       string          `json:"cwd"`       // session_meta / turn_context
+	Type      string          `json:"type"`             // inner type for response_item / event_msg
+	Role      string          `json:"role"`             // message
+	Content   json.RawMessage `json:"content"`          // message: block array
+	Summary   json.RawMessage `json:"summary"`          // reasoning: block array
+	Name      string          `json:"name"`             // function_call
+	Arguments string          `json:"arguments"`        // function_call: JSON string
+	CallID    string          `json:"call_id"`          // function_call / function_call_output
+	Output    json.RawMessage `json:"output"`           // function_call_output: string or blocks
+	ID        string          `json:"id"`               // session_meta
+	CWD       string          `json:"cwd"`              // session_meta / turn_context
+	Source    json.RawMessage `json:"source"`           // session_meta
+	Parent    string          `json:"parent_thread_id"` // session_meta of a subagent
+}
+
+// A user fork may also name a parent thread.
+func (p codexPayload) subagentParent() string {
+	var source map[string]json.RawMessage
+	if p.Parent != "" && json.Unmarshal(p.Source, &source) == nil {
+		if _, ok := source["subagent"]; ok {
+			return p.Parent
+		}
+	}
+	return ""
 }
 
 type codexBlock struct {
@@ -195,6 +208,11 @@ func (s codexSource) ParseFile(ing *Ingester, f *os.File, startOffset int64, sta
 		}
 		switch env.Type {
 		case "session_meta":
+			// Only the first line is about this file: a forked rollout goes on with a
+			// copy of the session it came from.
+			if startOffset == 0 && consumed == int64(n) {
+				sess.ParentSession = p.subagentParent()
+			}
 			if p.ID != "" {
 				if sess.UUID != "" && p.ID != sess.UUID {
 					// Filename uuid is canonical: keep it and skip this record's id
@@ -252,6 +270,9 @@ func (s codexSource) ParseFile(ing *Ingester, f *os.File, startOffset int64, sta
 				add(ts, model.RoleToolResult, codexOutputText(p.Output), raw, nil, nil)
 			}
 		}
+	}
+	if sess.ParentSession == sess.UUID {
+		sess.ParentSession = ""
 	}
 	for i := range msgs {
 		msgs[i].SessionUUID = sess.UUID // canonical id, in case session_meta followed early records

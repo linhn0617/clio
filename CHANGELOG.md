@@ -12,10 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reopen a conversation you found. `clio search` and `clio show` print the command
   that resumes the session (`cd '<project>' && claude --resume <id>`, or `codex
   resume <id>`), and `Ctrl-R` on the Search and Browse tabs of `clio tui` quits and
-  prints it. For a Claude Code subagent it is the parent's command. Nothing is printed
-  when the transcript has been deleted, for a Codex subagent, or when the tool has no
-  resume command (Antigravity). The
+  prints it. For a subagent it is the parent's command. Nothing is printed when the
+  transcript has been deleted, or when the tool has no resume command (Antigravity). The
   JSON output of `search` gains `Resume` and that of `show` gains `resume`.
+- `clio forget <id>` and `clio forget --project <path>` delete sessions, with their
+  subagents, from the index and keep them from being indexed again. They list what would
+  be deleted and ask first; `--vacuum` also clears the deleted text from the database
+  file, `--undo` allows a session again. Transcripts are never touched. Migration 0020
+  adds a table, a column, a parent index and a trigger to detect cleared Codex links.
+  The next index run fills the column from transcript headers without reindexing messages.
+
+### Changed
+
+- Codex subagents are linked to the session that spawned them, as Claude Code's are:
+  the first metadata line must identify a subagent and its parent. User forks stay separate.
+  Lists, Browse, show and MCP include nested agents under the outermost conversation.
+- Forget tracks late descendants in any file order and reports unresolved Codex parents.
+  Missing roots are retried. An appended first cwd replaces a guessed Claude Code path.
 
 ## [0.26.1] - 2026-12-28
 

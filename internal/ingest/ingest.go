@@ -203,6 +203,9 @@ func (ing *Ingester) IngestAll(ctx context.Context, projectsDir string, force bo
 			}
 		}
 	}
+	if err := ing.backfillOriginsAt(ctx, false, projectsDir); err != nil {
+		ing.log.Warn("backfill session origins failed", "err", err)
+	}
 	return st, nil
 }
 
@@ -297,6 +300,10 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 	}
 	if scoped, ok := pass[src.Name()]; ok {
 		src = scoped
+	}
+	// Before the file is read; commit checks again under the write lock.
+	if skip, err := isForgotten(ing.db, pathIDs(src, path)...); err != nil || skip {
+		return 0, false, err
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -423,6 +430,9 @@ func (ing *Ingester) ingestFile(ctx context.Context, pass ingestPass, path strin
 	}
 	n, err := ing.commit(kind, res.Session, res.Messages, res.ClioIDs, res.Usage, fst, rawCutoff)
 	if err != nil {
+		if errors.Is(err, errForgotten) {
+			return 0, false, nil
+		}
 		if errors.Is(err, errSourceConflict) {
 			return 0, false, nil // refused as a cross-source conflict (recorded for doctor)
 		}
@@ -475,6 +485,7 @@ func (ing *Ingester) streamParse(f *os.File, startOffset int64, p *Parser, path 
 		}
 		if sess.ProjectPath == "" && info.CWD != "" {
 			sess.ProjectPath = info.CWD
+			sess.ProjectRecorded = true
 		}
 		if sess.Title == "" && info.TitleHint != "" {
 			sess.Title = info.TitleHint
@@ -627,6 +638,16 @@ func (ing *Ingester) commit(kind changeKind, sess model.Session, msgs []model.Me
 			return 0, err
 		}
 		return 0, errSourceConflict
+	}
+
+	// Forgotten since the file was opened, or under an id only its content names.
+	if skip, err := ing.skipForgotten(context.Background(), tx, sess); err != nil {
+		return 0, err
+	} else if skip {
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+		return 0, errForgotten
 	}
 
 	for _, id := range excludedToolUses {
@@ -904,13 +925,15 @@ func (ing *Ingester) upsertIngestState(tx *sql.Tx, fs FileState, monotonic bool)
 }
 
 func (ing *Ingester) upsertSession(tx *sql.Tx, s model.Session, userTurns int, kind changeKind) error {
+	recorded := s.ProjectRecorded || (s.Source != "" && s.Source != model.SourceClaudeCode)
 	if kind == changeFull {
-		_, err := tx.Exec(`INSERT INTO sessions(uuid, project_path, source_file, started_at, ended_at, turn_count, title, parent_session, agent_type, source)
-			VALUES (?,?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO sessions(uuid, project_path, source_file, started_at, ended_at, turn_count, title, parent_session, agent_type, source, project_recorded)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(uuid) DO UPDATE SET project_path=excluded.project_path, source_file=excluded.source_file,
 			started_at=excluded.started_at, ended_at=excluded.ended_at, turn_count=excluded.turn_count, title=excluded.title,
-			parent_session=excluded.parent_session, agent_type=excluded.agent_type, source=excluded.source`,
-			s.UUID, nullEmpty(s.ProjectPath), s.SourceFile, nullZero(s.StartedAt), nullZero(s.EndedAt), userTurns, nullEmpty(s.Title), nullEmpty(s.ParentSession), nullEmpty(s.AgentType), nullEmpty(s.Source))
+			parent_session=excluded.parent_session, agent_type=excluded.agent_type, source=excluded.source,
+			project_recorded=excluded.project_recorded`,
+			s.UUID, nullEmpty(s.ProjectPath), s.SourceFile, nullZero(s.StartedAt), nullZero(s.EndedAt), userTurns, nullEmpty(s.Title), nullEmpty(s.ParentSession), nullEmpty(s.AgentType), nullEmpty(s.Source), recorded)
 		return err
 	}
 	// Incremental: bump ended_at, set turn_count to the authoritative total, and
@@ -923,21 +946,23 @@ func (ing *Ingester) upsertSession(tx *sql.Tx, s model.Session, userTurns int, k
 	_, err := tx.Exec(`UPDATE sessions SET
 		ended_at = CASE WHEN COALESCE(?, 0) = 0 THEN ended_at ELSE MAX(COALESCE(ended_at,0), ?) END,
 		turn_count = ?,
-		project_path = COALESCE(NULLIF(project_path,''), ?),
+		project_path = CASE WHEN ? AND project_recorded = 0 THEN ? ELSE COALESCE(NULLIF(project_path,''), ?) END,
+		project_recorded = CASE WHEN ? AND project_recorded = 0 THEN 1 ELSE project_recorded END,
 		title = COALESCE(NULLIF(title,''), ?),
 		parent_session = COALESCE(NULLIF(parent_session,''), ?),
 		agent_type = COALESCE(NULLIF(agent_type,''), ?),
 		source = COALESCE(NULLIF(source,''), ?)
 		WHERE uuid = ?`,
-		ended, ended, userTurns, nullEmpty(s.ProjectPath), nullEmpty(s.Title), nullEmpty(s.ParentSession), nullEmpty(s.AgentType), nullEmpty(s.Source), s.UUID)
+		ended, ended, userTurns, s.ProjectRecorded, s.ProjectPath, nullEmpty(s.ProjectPath), s.ProjectRecorded,
+		nullEmpty(s.Title), nullEmpty(s.ParentSession), nullEmpty(s.AgentType), nullEmpty(s.Source), s.UUID)
 	if err != nil {
 		return err
 	}
 	// If the session row didn't exist yet (incremental on a brand-new file path
 	// whose state was somehow present), ensure it exists.
-	_, err = tx.Exec(`INSERT OR IGNORE INTO sessions(uuid, project_path, source_file, started_at, ended_at, turn_count, title, parent_session, agent_type, source)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		s.UUID, nullEmpty(s.ProjectPath), s.SourceFile, nullZero(s.StartedAt), nullZero(s.EndedAt), userTurns, nullEmpty(s.Title), nullEmpty(s.ParentSession), nullEmpty(s.AgentType), nullEmpty(s.Source))
+	_, err = tx.Exec(`INSERT OR IGNORE INTO sessions(uuid, project_path, source_file, started_at, ended_at, turn_count, title, parent_session, agent_type, source, project_recorded)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		s.UUID, nullEmpty(s.ProjectPath), s.SourceFile, nullZero(s.StartedAt), nullZero(s.EndedAt), userTurns, nullEmpty(s.Title), nullEmpty(s.ParentSession), nullEmpty(s.AgentType), nullEmpty(s.Source), recorded)
 	return err
 }
 

@@ -86,3 +86,23 @@ func TestShowResume(t *testing.T) {
 		t.Errorf("json: %v, resume = %v", err, doc["resume"])
 	}
 }
+
+func TestShowCodexDescendants(t *testing.T) {
+	seed := func(d *db.DB) {
+		if _, err := d.Exec(`INSERT INTO sessions(uuid,source_file,source,parent_session,project_recorded) VALUES
+ ('root','r','codex',NULL,1),('child','c','codex','root',1),('grand','g','codex','child',1);
+ INSERT INTO messages(session_uuid,seq,role,content,ts,raw_json) VALUES ('grand',0,'user','nested text',1,'{}')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, inline := range []bool{false, true} {
+		args := []string{"root", "--source", "codex", "--json"}
+		if inline {
+			args = append(args, "--include-subagents")
+		}
+		out := string(runSeededCapturingStdout(t, newShowCmd(), seed, args...))
+		if !strings.Contains(out, `"UUID": "grand"`) || !strings.Contains(out, `"UUID": "child"`) || strings.Contains(out, "nested text") != inline {
+			t.Errorf("inline=%v: %s", inline, out)
+		}
+	}
+}

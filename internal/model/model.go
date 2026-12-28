@@ -31,8 +31,11 @@ type Session struct {
 	TurnCount     int
 	Title         string
 	ParentSession string
-	AgentType     string
-	Source        string // originating tool, e.g. "claude-code" | "codex" | "antigravity"
+	// ProjectRecorded: the transcript names ProjectPath, as opposed to a guess from
+	// the folder name. Only Claude Code paths can be guessed.
+	ProjectRecorded bool
+	AgentType       string
+	Source          string // originating tool, e.g. "claude-code" | "codex" | "antigravity"
 }
 
 // Message is one indexable unit derived from an event's content block.
