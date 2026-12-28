@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- New releases are published to the MCP Registry by the release workflow.
+
+### Fixed
+
+- `clio doctor` no longer keeps warning about a transcript that was emptied, or about
+  old usage totals of a transcript that is now outside the indexed directories. No
+  `clio index` could clear either warning. Both are still listed, without failing the
+  check.
+- A usage scan that failed once left its session marked `[stale]` until the transcript
+  changed. The next index run now scans it again.
+
 ## [0.27.0] - 2026-12-28
 
 Migration 0020 runs the first time this version opens the index. It does not rewrite

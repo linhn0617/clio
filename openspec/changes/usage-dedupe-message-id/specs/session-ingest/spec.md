@@ -79,9 +79,9 @@ snapshots with the event timestamp as `observed_at` under the timestamp-guarded 
 Each `session_usage` row SHALL record the usage algorithm version that computed it, with a
 default meaning the oldest, so that rows written by an older binary are recognised. An ingest
 pass that finds nothing new to index in the Claude file owning a session that has any
-`claude-code` row of an older version SHALL recompute that session's aggregate from the
+`claude-code` row of an older version, or whose file is flagged `usage_stale`, SHALL recompute that session's aggregate from the
 committed region of the file, without rewriting messages. A failed or raced scan SHALL leave
-the rows for a later pass. Rows of other sources SHALL NOT be considered. `clio index` SHALL
+the rows, or the flag, for a later pass. Rows of other sources SHALL NOT be considered. `clio index` SHALL
 report how many sessions were recomputed this way, when any.
 
 #### Scenario: Aggregates from before the upgrade are recomputed
@@ -92,6 +92,10 @@ report how many sessions were recomputed this way, when any.
 #### Scenario: An older binary writes after the upgrade
 - **WHEN** an older clio process rewrites a session's usage after it was recomputed
 - **THEN** the next ingest pass of the new version recomputes it again
+
+#### Scenario: Flag left by a failed scan
+- **WHEN** a file is flagged `usage_stale` and has not changed since
+- **THEN** the next ingest pass scans it again and clears the flag if the scan succeeds
 
 #### Scenario: Transcript ending in a partial line
 - **WHEN** an outdated session's file has grown only by a line without its newline

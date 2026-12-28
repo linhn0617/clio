@@ -143,6 +143,57 @@ func TestUsageRescanFailureStaysPending(t *testing.T) {
 	}
 }
 
+// A failed scan flags the file. The next pass clears the flag although the file did
+// not change and its rows are current: here another process recomputed them while
+// this one's scan was failing.
+func TestUsageStaleFlagClearedAfterLostRace(t *testing.T) {
+	ctx := context.Background()
+	ing, database, _, path := outdatedSession(t)
+	other := New(database, nil)
+	ing.preRescanHook = func(f *os.File) {
+		if _, _, err := other.IngestFile(ctx, path, false); err != nil {
+			t.Error(err)
+		}
+		f.Close() // the scan's seek fails
+	}
+	if _, _, err := ing.IngestFile(ctx, path, false); err != nil {
+		t.Fatal(err)
+	}
+	wantUsage(t, database, "sess-u", 20, 2)
+	ing.preRescanHook = nil
+	if _, _, err := ing.IngestFile(ctx, path, false); err != nil {
+		t.Fatal(err)
+	}
+	wantUsage(t, database, "sess-u", 20, 2)
+	if _, _, stale := readUsageDiag(t, database, path); stale != 0 {
+		t.Fatalf("usage_stale=%d want 0 after the next pass", stale)
+	}
+}
+
+// The same for a flag an ordinary ingest left, also when the session has no usage
+// rows yet. Once cleared, unchanged passes scan nothing.
+func TestUsageStaleFlagRetriedOnUnchangedFile(t *testing.T) {
+	ctx := context.Background()
+	ing, database, _, path := outdatedSession(t)
+	if _, err := database.Exec(`DELETE FROM session_usage`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`UPDATE ingest_state SET usage_stale = 1`); err != nil {
+		t.Fatal(err)
+	}
+	scans := 0
+	ing.preRescanHook = func(*os.File) { scans++ }
+	for range 2 {
+		if _, _, err := ing.IngestFile(ctx, path, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantUsage(t, database, "sess-u", 20, 2)
+	if _, _, stale := readUsageDiag(t, database, path); stale != 0 || scans != 1 {
+		t.Fatalf("usage_stale=%d scans=%d; want 0, 1", stale, scans)
+	}
+}
+
 // Two copies of a session: only the file the session row points at is scanned.
 func TestUsageRescanOnlyByOwningFile(t *testing.T) {
 	ctx := context.Background()

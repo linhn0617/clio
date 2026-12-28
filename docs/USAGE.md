@@ -381,15 +381,15 @@ every line shows its observation age, and a snapshot older than its own window
 and never exposed over MCP. A `[stale]` marker on usage rows means the values are
 not current: the file's last usage scan failed, or an older clio counted Claude
 Code usage once per transcript line, so the total may be overstated. The next
-index recomputes the latter from the transcript; a session whose transcript was
-deleted keeps the marker.
+index recomputes both from the transcript; a session whose transcript was
+deleted or emptied, or lies outside the indexed directories, keeps the marker.
 
 `--quota` 印的是從 session 檔抽出的**最後觀測**額度快照（目前只有 Codex 會
 落盤）。它永遠不是即時數據：每行都標觀測時間，超過自身窗口或重置時間已過
 的快照會標 STALE。額度資料只在 CLI 顯示、永不經 MCP 暴露。用量列上的
 `[stale]` 代表數值不是最新的：該檔最近一次 usage 掃描失敗，或是舊版 clio 把
-Claude Code 用量按逐字稿行數重複計算，合計可能偏高。後者在下一次索引時從逐字稿
-重算；逐字稿已刪除的 session 會一直帶著此標記。
+Claude Code 用量按逐字稿行數重複計算，合計可能偏高。兩者都會在下一次索引時從逐字稿
+重算；逐字稿已刪除、被清空，或不在索引範圍內的 session 會一直帶著此標記。
 
 ### `clio prune-raw` — reclaim space / 回收空間
 

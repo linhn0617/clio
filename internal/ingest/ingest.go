@@ -783,16 +783,18 @@ func writeSessionUsage(tx *sql.Tx, uuid string, usage *usageResult) error {
 
 // recomputeOutdatedUsage recomputes, from the already committed region of a
 // Claude file with nothing new to index, a usage aggregate that an older
-// algorithm computed; messages and watermarks are left alone. size and mtime are
+// algorithm computed or that a failed scan left flagged usage_stale; messages and watermarks are left alone. size and mtime are
 // what this pass saw. Only the file the session row points at may do it. A
-// failed or raced scan leaves the rows outdated, so a later pass retries.
+// failed or raced scan leaves the rows outdated or the flag up, so a later pass
+// retries.
 func (ing *Ingester) recomputeOutdatedUsage(src Source, path string, prior *FileState, size, mtime int64) error {
 	if src.Name() != model.SourceClaudeCode {
 		return nil
 	}
 	uuid := sessionUUIDFromPath(path)
-	outdated := `SELECT 1 FROM session_usage u JOIN sessions s ON s.uuid = u.session_uuid
-		WHERE s.uuid = ? AND s.source_file = ? AND ` + ing.db.OutdatedUsageSQL("u") + ` LIMIT 1`
+	outdated := `SELECT 1 FROM sessions s WHERE s.uuid = ? AND s.source_file = ? AND (
+		EXISTS (SELECT 1 FROM session_usage u WHERE u.session_uuid = s.uuid AND ` + ing.db.OutdatedUsageSQL("u") + `)
+		OR EXISTS (SELECT 1 FROM ingest_state i WHERE i.source_file = s.source_file AND i.usage_stale != 0))`
 	var one int
 	if err := ing.db.QueryRow(outdated, uuid, path).Scan(&one); errors.Is(err, sql.ErrNoRows) {
 		return nil

@@ -199,10 +199,13 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		if rec.retained > 0 {
 			detail += fmt.Sprintf(", %d retained (transcript deleted, index kept)", rec.retained)
 		}
+		if rec.emptied > 0 {
+			detail += fmt.Sprintf(", %d emptied (no complete line left in the transcript, index kept)", rec.emptied)
+		}
 		if rec.ignored > 0 {
 			detail += fmt.Sprintf(", %d ignored (not a transcript of the source holding it)", rec.ignored)
 		}
-		// Every category above but ignored is a real discrepancy between the index and its source
+		// Every category above but ignored and emptied is a real discrepancy between the index and its source
 		// files: none of them may be silently treated as healthy, or doctor would
 		// report OK/exit 0 while the detail text itself lists live problems. A partial
 		// last line is not one: nothing can index it until its writer finishes it.
@@ -277,10 +280,10 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		var uskip, uunmap, ustale int64
 		derr := database.QueryRow(`SELECT COALESCE(SUM(usage_skipped),0), COALESCE(SUM(usage_unmapped),0),
 			COALESCE(SUM(CASE WHEN usage_stale != 0 THEN 1 ELSE 0 END),0) FROM ingest_state`).Scan(&uskip, &uunmap, &ustale)
-		// Aggregates from an older algorithm. A transcript still on disk is
-		// recomputed by the next index; without one the total stays, which is
-		// reported without failing the check.
-		pending, gone, verr := outdatedUsage(database)
+		// Aggregates from an older algorithm. The next index recomputes them when
+		// it can read the transcript; otherwise the total stays, which is reported
+		// without failing the check.
+		pending, gone, verr := outdatedUsage(database, availRoots)
 		if derr == nil {
 			derr = verr
 		}
@@ -289,7 +292,7 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 			note += fmt.Sprintf("; %d session(s) still have usage from an older algorithm; run `clio index` (restart Claude Code first if an older `clio mcp` is still running)", pending)
 		}
 		if gone > 0 {
-			note += fmt.Sprintf("; %d session(s) with a deleted transcript keep usage that may be overstated", gone)
+			note += fmt.Sprintf("; %d session(s) keep usage that may be overstated (transcript deleted, emptied or outside the indexed directories)", gone)
 		}
 		switch {
 		case derr != nil && strings.Contains(derr.Error(), "no such column"):
@@ -509,9 +512,10 @@ func ftsContentIntegrityOK(dbPath string) (ok bool, detail string, err error) {
 }
 
 // outdatedUsage counts sessions whose usage an older algorithm computed: those
-// whose transcript can still be read (pending) and those it cannot (gone). It
-// stats the files itself, so it does not depend on an earlier purge marking them.
-func outdatedUsage(database *db.DB) (pending, gone int, err error) {
+// the next index recomputes (pending) and those it cannot, because the transcript
+// is deleted, holds no complete line or lies outside availRoots (gone). It looks
+// at the files itself, so it does not depend on an earlier purge marking them.
+func outdatedUsage(database *db.DB, availRoots []string) (pending, gone int, err error) {
 	rows, err := database.Query(`SELECT DISTINCT u.session_uuid, COALESCE(s.source_file,'')
 		FROM session_usage u JOIN sessions s ON s.uuid = u.session_uuid
 		WHERE ` + database.OutdatedUsageSQL("u"))
@@ -525,7 +529,7 @@ func outdatedUsage(database *db.DB) (pending, gone int, err error) {
 		if err := rows.Scan(&uuid, &path); err != nil {
 			return 0, 0, err
 		}
-		if _, serr := os.Stat(path); serr != nil || registry.Ignored(roots, path) {
+		if _, serr := os.Stat(path); serr != nil || registry.Ignored(roots, path) || !underAnyDir(path, availRoots) || !hasNewlineAfter(path, 0) {
 			gone++
 		} else {
 			pending++
@@ -565,6 +569,9 @@ type reconcileStats struct {
 	// newline: a session that stopped mid-write. Ingest absorbs only complete lines,
 	// so no re-index clears it; it is reported, never a warning.
 	partial int
+	// emptied counts files cut down to nothing, or to a line without its newline.
+	// Ingest commits nothing for them and keeps the index, so no re-index clears it.
+	emptied int
 	// oldestChange is the age (by mtime) of the least recently written file holding
 	// a truncation, a rewrite or at least one unindexed complete line; 0 when none.
 	oldestChange time.Duration
@@ -608,6 +615,9 @@ func reconcile(database *db.DB, availRoots []string, now time.Time) (st reconcil
 		}
 		changed := true
 		switch {
+		case fi.Size() < lastSize && !hasNewlineAfter(path, 0):
+			st.emptied++
+			changed = false
 		case fi.Size() < lastSize:
 			st.truncated++
 		case fi.Size() == lastSize && fi.ModTime().UnixNano() != lastMtime:
