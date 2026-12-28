@@ -96,10 +96,11 @@ jobs:
           fetch server.json "$release/server.json"
           fetch clio.mcpb "$release/clio.mcpb"
 
-      # The whole file has to match, not just some fields: mcp-publisher ignores the case of
-      # JSON keys and jq does not, so an extra "Name" would override a checked "name". Only
-      # jq's own output is published, which also drops repeated keys. A new field in
-      # cmd/clio-mcpb/server.json has to be added here.
+      # Everything but the free text ($schema, title, description) has to match, and nothing
+      # may be added: mcp-publisher ignores the case of JSON keys and jq does not, so an
+      # extra "Name" would override a checked "name". Only jq's own output is published,
+      # which also drops repeated keys. A new field in cmd/clio-mcpb/server.json has to be
+      # added here.
       - name: Check that server.json describes this release
         run: |
           jq -e --arg v "${GITHUB_REF_NAME#v}" --arg h "$(shasum -a 256 clio.mcpb | cut -d' ' -f1)" \
