@@ -173,12 +173,15 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 
 	// Sessions without messages: those that lost them, and those whose transcript
 	// never held one (Codex opened and closed), which no re-index can change.
-	if lost, empty, err := sessionsWithoutMessages(database); err != nil {
+	if lost, empty, unknown, err := sessionsWithoutMessages(database); err != nil {
 		add("orphan sessions", false, err.Error())
 	} else {
 		detail := fmt.Sprintf("%d sessions with missing messages", lost)
 		if empty > 0 {
 			detail += fmt.Sprintf(", %d empty (no message in the transcript)", empty)
+		}
+		if unknown > 0 {
+			detail += fmt.Sprintf(", %d unknown (transcript not found, no sign of a message)", unknown)
 		}
 		add("orphan sessions", lost == 0, detail)
 	}
@@ -516,41 +519,57 @@ func ftsContentIntegrityOK(dbPath string) (ok bool, detail string, err error) {
 }
 
 // sessionsWithoutMessages counts the sessions that have no message in the index:
-// lost ones had a user turn when they were indexed, or their transcript holds a
-// message now; the rest are empty. A deleted transcript leaves only the turn count.
-func sessionsWithoutMessages(database *db.DB) (lost, empty int, err error) {
-	rows, err := database.Query(`SELECT source_file, COALESCE(turn_count,0) FROM sessions s
+// lost ones had a user turn or token usage when they were indexed, or their
+// transcript holds a message now; empty ones have a transcript without any. Without
+// a transcript to read (deleted, or its directory unavailable) the rest are unknown.
+func sessionsWithoutMessages(database *db.DB) (lost, empty, unknown int, err error) {
+	used := `EXISTS (SELECT 1 FROM session_usage u WHERE u.session_uuid = s.uuid)`
+	var n int
+	if err := database.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'session_usage'`).Scan(&n); err != nil {
+		return 0, 0, 0, err
+	} else if n == 0 {
+		used = "0" // read-only, not migrated yet
+	}
+	rows, err := database.Query(`SELECT source_file, COALESCE(turn_count,0) > 0, ` + used + ` FROM sessions s
 		WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_uuid = s.uuid)`)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	defer rows.Close()
-	var unsure []string
+	type session struct {
+		path string
+		used bool
+	}
+	var unsure []session
 	for rows.Next() {
-		var path string
-		var turns int
-		if err := rows.Scan(&path, &turns); err != nil {
-			return 0, 0, err
+		var s session
+		var turns bool
+		if err := rows.Scan(&s.path, &turns, &s.used); err != nil {
+			return 0, 0, 0, err
 		}
-		if turns > 0 {
+		if turns {
 			lost++
 		} else {
-			unsure = append(unsure, path)
+			unsure = append(unsure, s)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	rows.Close() // parsing queries the database, which has one connection
 	ing := ingest.NewWithBuiltinSources(database, nil)
-	for _, path := range unsure {
-		if has, err := ing.HasMessages(path); has || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
+	for _, s := range unsure {
+		has, err := ing.HasMessages(s.path)
+		switch absent := errors.Is(err, fs.ErrNotExist); {
+		case has, err != nil && !absent, absent && s.used:
 			lost++
-		} else {
+		case absent:
+			unknown++
+		default:
 			empty++
 		}
 	}
-	return lost, empty, nil
+	return lost, empty, unknown, nil
 }
 
 // outdatedUsage counts sessions whose usage an older algorithm computed: those

@@ -17,6 +17,7 @@ func TestDoctorSessionsWithoutMessages(t *testing.T) {
 	const id = "01a22297-5521-7000-8000-000000000001"
 	meta := `{"timestamp":"2026-07-01T10:00:00Z","type":"session_meta","payload":{"id":"` + id + `","timestamp":"2026-07-01T10:00:00Z","cwd":"/p"}}` + "\n"
 	reply := `{"timestamp":"2026-07-01T10:00:02Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}}` + "\n"
+	usage := `{"timestamp":"2026-07-01T10:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}}` + "\n"
 	question := strings.NewReplacer("assistant", "user", "output_text", "input_text").Replace(reply)
 	for _, c := range []struct {
 		name, content string
@@ -25,7 +26,9 @@ func TestDoctorSessionsWithoutMessages(t *testing.T) {
 		want          string
 	}{
 		{"never had one", meta, false, false, true, "0 sessions with missing messages, 1 empty"},
-		{"never had one, transcript deleted", meta, false, true, true, "0 sessions with missing messages, 1 empty"},
+		{"transcript deleted", meta, false, true, true, "0 sessions with missing messages, 1 unknown"},
+		{"replies lost, transcript deleted, no usage", meta + reply, true, true, true, "0 sessions with missing messages, 1 unknown"},
+		{"replies lost, transcript deleted, usage known", meta + reply + usage, true, true, false, "1 sessions with missing messages"},
 		{"messages lost", meta + question + reply, true, false, false, "1 sessions with missing messages"},
 		{"replies lost", meta + reply, true, false, false, "1 sessions with missing messages"},
 		{"messages lost, transcript deleted", meta + question, true, true, false, "1 sessions with missing messages"},

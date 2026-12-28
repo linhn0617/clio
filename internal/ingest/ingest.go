@@ -98,11 +98,12 @@ func (ing *Ingester) AddSource(s Source) {
 }
 
 // HasMessages reports whether the transcript at path holds a message an ingest
-// would store. It parses the whole file and writes nothing.
+// would store. It parses the whole file and writes nothing. A file no source reads
+// is fs.ErrNotExist, like a missing one.
 func (ing *Ingester) HasMessages(path string) (bool, error) {
 	src := ing.sourceFor(path)
 	if src == nil {
-		return false, nil
+		return false, fs.ErrNotExist
 	}
 	f, err := os.Open(path)
 	if err != nil {
