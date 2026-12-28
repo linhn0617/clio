@@ -1,0 +1,33 @@
+{
+  "manifest_version": "0.3",
+  "name": "clio",
+  "display_name": "clio",
+  "version": "0.0.0",
+  "description": "Full-text search over past Claude Code conversations. Local SQLite index, no LLM calls.",
+  "author": { "name": "linhn0617", "url": "https://github.com/linhn0617" },
+  "repository": { "type": "git", "url": "https://github.com/linhn0617/clio" },
+  "homepage": "https://github.com/linhn0617/clio",
+  "documentation": "https://github.com/linhn0617/clio/blob/main/docs/USAGE.md",
+  "support": "https://github.com/linhn0617/clio/issues",
+  "license": "MIT",
+  "keywords": ["claude-code", "history", "search", "sqlite", "fts5"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/clio",
+    "mcp_config": {
+      "command": "${__dirname}/server/clio",
+      "args": ["mcp"],
+      "platform_overrides": {
+        "win32": { "command": "${__dirname}/server/clio.exe" }
+      }
+    }
+  },
+  "tools": [
+    { "name": "search", "description": "Full-text search across past conversations; returns ranked snippets." },
+    { "name": "ask", "description": "Return a cited bundle of past excerpts that bear on a question." },
+    { "name": "list_sessions", "description": "List past sessions, most recent first, with optional filters." },
+    { "name": "read_session", "description": "Read one session's messages, paginated." },
+    { "name": "activity_summary", "description": "Summarize activity over a period by day, project, file, command or tool." }
+  ],
+  "compatibility": { "platforms": ["darwin", "win32"] }
+}
