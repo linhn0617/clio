@@ -1,6 +1,10 @@
 # clio
 
-Local full-text search over your Claude Code conversation history, for you in the terminal and for Claude over MCP. Results are excerpts from the conversations themselves, with the session they came from. clio calls no LLM and keeps its index on your machine. See [how it compares with similar tools](#how-clio-compares-with-similar-tools).
+Local full-text search over your Claude Code conversation history, for you in the terminal and for Claude over MCP. Results are excerpts from the conversations themselves, with the session they came from. clio calls no LLM and keeps its index on your machine.
+
+**Claude Code deletes transcripts after 30 days by default. What clio has indexed stays searchable.** [How that works, and how to remove it](#when-claude-code-deletes-old-transcripts)
+
+See [how it compares with similar tools](#how-clio-compares-with-similar-tools).
 
 English | [繁體中文](./README_zh-TW.md)
 
@@ -33,13 +37,14 @@ You *could* `grep ~/.claude/projects/*.jsonl` — but that's exactly what clio i
 
 ## How clio compares with similar tools
 
-Several tools let you and your coding agent look back at past sessions. claude-mem and engram mainly search notes written from those sessions. clio, cass and claude-history search the conversations themselves, and they have a lot in common: each does keyword search on your machine without downloading a model, and each lets an agent search and then open the messages around a hit.
+Several tools let you and your coding agent look back at past sessions. claude-mem and engram mainly search notes written from those sessions. clio, agentsview, cass and claude-history search the conversations themselves, and they have a lot in common: each does keyword search on your machine without downloading a model, and each lets an agent search and then open the messages around a hit.
 
-The main thing clio lacks is semantic search, which cass, claude-history and claude-mem offer: a clio query has to share wording with what was written. clio, cass and claude-history also differ in how an agent reaches them. clio has an MCP server that `clio install-mcp` registers with Claude Code. cass has a CLI and an [MCP server](https://github.com/Dicklesworthstone/coding_agent_session_search/blob/main/docs/SEARCH_SERVICE.md#mcp-integration). claude-history has a skill that runs its CLI.
+The main thing clio lacks is semantic search, which agentsview, cass, claude-history and claude-mem offer: a clio query has to share wording with what was written. clio, agentsview, cass and claude-history also differ in how an agent reaches them. clio has an MCP server that `clio install-mcp` registers with Claude Code. agentsview has an [MCP server](https://agentsview.io/docs/mcp/) too. cass has a CLI and an [MCP server](https://github.com/Dicklesworthstone/coding_agent_session_search/blob/main/docs/SEARCH_SERVICE.md#mcp-integration). claude-history has a skill that runs its CLI.
 
 | Tool | What it searches | How | Agents covered | Interfaces |
 |------|------------------|-----|----------------|------------|
 | **clio** | User and assistant messages; tool calls, tool output and thinking on request ([details](#what-clio-indexes)) | Keywords | Claude Code; Codex CLI and Antigravity CLI with `--source` | MCP, CLI, TUI |
+| [agentsview](https://github.com/kenn-io/agentsview) | Session history from many agents | Keywords; semantic if you turn it on | More than 50, including Claude Code and Codex | Web UI, desktop app, CLI, MCP |
 | [claude-mem](https://github.com/thedotmack/claude-mem) | Observations and session summaries written by a second LLM agent, plus your prompts; raw tool data if enabled | Keywords and semantic | Claude Code, Codex, Cursor, OpenCode and others | MCP, CLI, web viewer, HTTP API |
 | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) | Session history from many agents | Keywords; semantic once a model is installed | Many, including Claude Code, Codex, Gemini CLI and Cursor | CLI, TUI, MCP |
 | [engram](https://github.com/Gentleman-Programming/engram) | Memories your agent saves, plus learnings captured from subagent reports; saved prompts through a separate search | Keywords | Claude Code, Codex, OpenCode, Gemini CLI and other MCP clients | MCP, CLI, TUI, HTTP API |
@@ -47,6 +52,7 @@ The main thing clio lacks is semantic search, which cass, claude-history and cla
 
 The others also offer things clio does not, for example:
 
+- **agentsview**: a web UI and desktop app with cost and activity dashboards, many more agents, HTML export, and optional sync to PostgreSQL or ClickHouse.
 - **claude-mem**: notes condensed by an LLM and loaded into new sessions, a web viewer, and optional cloud sync.
 - **cass**: many more agents, and search across several machines.
 - **engram**: decisions the agent records on purpose, shareable through Git or an optional cloud.
@@ -167,7 +173,7 @@ Short queries (1-2 characters, e.g. most CJK words) automatically fall back to a
 
 ### When Claude Code deletes old transcripts
 
-Claude Code deletes session transcripts older than `cleanupPeriodDays` (default **30** days) from `~/.claude/projects/`. Starting with this release clio keeps the indexed copy of a session after its transcript is deleted, so search, `ask`, `show` and usage keep working on older history. To keep the original transcripts as well, raise `cleanupPeriodDays` in `~/.claude/settings.json` (e.g. `"cleanupPeriodDays": 365`). `clio doctor` reports how many sessions are retained this way; `clio index --purge-missing` deletes them from the index (it refuses while `clio mcp` holds the index lock, and refuses when many tracked files went missing within 24 hours of each other (batches more than 24 hours apart count separately), which usually means an unmounted directory rather than deletions — add `--force` to delete anyway).
+Claude Code deletes session transcripts older than `cleanupPeriodDays` (default **30** days) from `~/.claude/projects/`. clio keeps the indexed copy of a session after its transcript is deleted, so search, `ask`, `show` and usage keep working on older history. To keep the original transcripts as well, raise `cleanupPeriodDays` in `~/.claude/settings.json` (e.g. `"cleanupPeriodDays": 365`). `clio doctor` reports how many sessions are retained this way; `clio index --purge-missing` deletes them from the index (it refuses while `clio mcp` holds the index lock, and refuses when many tracked files went missing within 24 hours of each other (batches more than 24 hours apart count separately), which usually means an unmounted directory rather than deletions — add `--force` to delete anyway).
 
 ## What clio indexes
 
