@@ -5,6 +5,8 @@ Registers clio with Claude Code: the MCP server (`clio mcp`) and the two hooks
 
 The plugin does not contain the `clio` binary. Install it first and make sure
 `clio` is on your `PATH` (see the [main README](../README.md#getting-started)).
+It needs a clio newer than v0.25.0: v0.25.0 and earlier do not recognise the
+tool names a plugin's MCP server gets, so they index clio's own search results.
 
 ```
 claude plugin marketplace add linhn0617/clio

@@ -103,7 +103,7 @@ clio setup
 
 想分開安裝的話，執行 `clio install-mcp`（第 1、2 步），需要 hook 再執行 `clio install-hook`（第 3 步）。`clio setup` 自 v0.25.0 加入；較舊的版本請執行這兩個指令。
 
-**或用 Claude Code plugin 安裝**：不執行 `clio setup`，改由 plugin 提供 MCP server 和兩個 hook，索引自己建。兩種方式擇一，不要同時用（見 [plugin/README.md](./plugin/README.md)）：
+**或用 Claude Code plugin 安裝**：不執行 `clio setup`，改由 plugin 提供 MCP server 和兩個 hook，索引自己建。兩種方式擇一，不要同時用，而且 clio 要比 v0.25.0 新（見 [plugin/README.md](./plugin/README.md)）：
 
 ```
 claude plugin marketplace add linhn0617/clio

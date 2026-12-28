@@ -104,7 +104,7 @@ Running it again is safe: it points hooks left by an earlier install at the curr
 
 To install the two parts separately, run `clio install-mcp` (steps 1 and 2) and, if you want the hooks, `clio install-hook` (step 3). `clio setup` was added in v0.25.0; with an older release, use these two commands.
 
-**Or as a Claude Code plugin** — instead of running `clio setup`, you can get the MCP server and the two hooks from a plugin and build the index yourself. Use one or the other, not both (see [plugin/README.md](./plugin/README.md)):
+**Or as a Claude Code plugin** — instead of running `clio setup`, you can get the MCP server and the two hooks from a plugin and build the index yourself. Use one or the other, not both, and a clio newer than v0.25.0 (see [plugin/README.md](./plugin/README.md)):
 
 ```
 claude plugin marketplace add linhn0617/clio
