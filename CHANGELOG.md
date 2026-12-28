@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-28
+
+Migration 0020 runs the first time this version opens the index. It does not rewrite
+messages; no `clio index --full` is needed. Restart Claude Code after upgrading. Do not
+go back to an older version once you have used `clio forget`: it does not know the list
+and would index a forgotten session again.
+
 ### Added
 
 - Reopen a conversation you found. `clio search` and `clio show` print the command
@@ -18,17 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `clio forget <id>` and `clio forget --project <path>` delete sessions, with their
   subagents, from the index and keep them from being indexed again. They list what would
   be deleted and ask first; `--vacuum` also clears the deleted text from the database
-  file, `--undo` allows a session again. Transcripts are never touched. Migration 0020
-  adds a table, a column, a parent index and a trigger to detect cleared Codex links.
-  The next index run fills the column from transcript headers without reindexing messages.
+  file, `--undo` allows a session again. Transcripts are never touched.
 
 ### Changed
 
 - Codex subagents are linked to the session that spawned them, as Claude Code's are:
   the first metadata line must identify a subagent and its parent. User forks stay separate.
   Lists, Browse, show and MCP include nested agents under the outermost conversation.
-- Forget tracks late descendants in any file order and reports unresolved Codex parents.
-  Missing roots are retried. An appended first cwd replaces a guessed Claude Code path.
+- `clio list` and the project filters use the folder a Claude Code transcript names even
+  when it first appears after the session was indexed, instead of keeping a guess.
 
 ## [0.26.1] - 2026-12-28
 
