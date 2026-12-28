@@ -5,6 +5,10 @@ on:
     branches: [main, master]
   pull_request:
 
+# CI only reads the repository; nothing here needs a write-scoped token.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
