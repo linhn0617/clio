@@ -4,12 +4,12 @@
   "title": "clio",
   "description": "Full-text search over past Claude Code conversations. Local SQLite index, no LLM calls.",
   "repository": { "url": "https://github.com/linhn0617/clio", "source": "github" },
-  "version": "0.25.0",
+  "version": "@VERSION@",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/linhn0617/clio/releases/download/v0.25.0/clio.mcpb",
-      "fileSha256": "1884b472cc06d528655a077e3535a6620325703ab6d5b00ade89c4c857210d45",
+      "identifier": "https://github.com/linhn0617/clio/releases/download/v@VERSION@/clio.mcpb",
+      "fileSha256": "@SHA256@",
       "transport": { "type": "stdio" }
     }
   ]

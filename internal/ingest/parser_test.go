@@ -320,3 +320,31 @@ func TestParsePrivateBlockAcrossContentBlocksUntouched(t *testing.T) {
 		t.Errorf("cross-block span must be left as-is, got %+v", msgs)
 	}
 }
+
+// Installed as a Claude Code plugin, clio's tools are named
+// mcp__plugin_clio_clio__<tool>; look-alike names belong to other servers.
+func TestParsePluginSelfPollutionSkipped(t *testing.T) {
+	cases := []struct {
+		tool string
+		skip bool
+	}{
+		{"mcp__plugin_clio_clio__search", true},
+		{"mcp__plugin_clio_clio__ask", true},
+		{"mcp__plugin_other_clio__search", false},
+		{"mcp__cliox__search", false},
+	}
+	for _, c := range cases {
+		t.Run(c.tool, func(t *testing.T) {
+			p := NewParser(0)
+			msgs, _ := parseOne(t, p, `{"type":"assistant","sessionId":"s1","message":{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"`+c.tool+`","input":{"query":"auth"}}]}}`)
+			res, _ := parseOne(t, p, `{"type":"user","sessionId":"s1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"results here"}]}}`)
+			want := 1
+			if c.skip {
+				want = 0
+			}
+			if len(msgs) != want || len(res) != want {
+				t.Fatalf("tool_use=%d tool_result=%d messages, want %d of each", len(msgs), len(res), want)
+			}
+		})
+	}
+}

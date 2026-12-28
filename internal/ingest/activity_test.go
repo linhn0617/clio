@@ -42,6 +42,9 @@ func TestExtractTargets(t *testing.T) {
 		{"unknown tool → tool only", "SomeTool", `{"foo":"bar"}`,
 			[]model.ToolTarget{{Kind: "tool", Value: "SomeTool"}}},
 		{"clio tool excluded", "mcp__clio__search", `{"query":"x"}`, nil},
+		{"clio plugin tool excluded", "mcp__plugin_clio_clio__search", `{"query":"x"}`, nil},
+		{"look-alike plugin tool kept", "mcp__plugin_other_clio__search", `{"query":"x"}`,
+			[]model.ToolTarget{{Kind: "tool", Value: "mcp__plugin_other_clio__search"}}},
 		{"other mcp tool → tool only", "mcp__github__create_issue", `{"title":"x"}`,
 			[]model.ToolTarget{{Kind: "tool", Value: "mcp__github__create_issue"}}},
 		{"missing field → tool only", "Bash", `{"description":"no command here"}`,
@@ -136,7 +139,8 @@ func TestIngestPopulatesToolTargets(t *testing.T) {
 		`"message":{"role":"assistant","content":[` +
 		`{"type":"tool_use","id":"e1","name":"Edit","input":{"file_path":"/x/form.go"}},` +
 		`{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"go test ./..."}},` +
-		`{"type":"tool_use","id":"c1","name":"mcp__clio__search","input":{"query":"x"}}` +
+		`{"type":"tool_use","id":"c1","name":"mcp__clio__search","input":{"query":"x"}},` +
+		`{"type":"tool_use","id":"c2","name":"mcp__plugin_clio_clio__ask","input":{"question":"x"}}` +
 		`]}}`
 	writeSession(t, projects, "-Users-lin-proj", "sess-tt", asst)
 
@@ -318,5 +322,16 @@ func TestNormalizeTargetPathMatchesStoredValue(t *testing.T) {
 		if got := NormalizeTargetPath(p); got != stored {
 			t.Errorf("key %q != stored %q for %q", got, stored, p)
 		}
+	}
+}
+
+// The backfill pairs stored tool_use messages with these blocks in order, so
+// they must skip the same tools ingest skips.
+func TestToolUseBlocksSkipsClioPluginTools(t *testing.T) {
+	got := toolUseBlocks(`{"type":"assistant","message":{"role":"assistant","content":[` +
+		`{"type":"tool_use","id":"c1","name":"mcp__plugin_clio_clio__search","input":{}},` +
+		`{"type":"tool_use","id":"o1","name":"mcp__cliox__search","input":{}}]}}`)
+	if len(got) != 1 || got[0].Name != "mcp__cliox__search" {
+		t.Fatalf("toolUseBlocks = %+v, want only mcp__cliox__search", got)
 	}
 }

@@ -19,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hooks and is an alternative to `clio setup`; it does not include the binary.
 - A `Dockerfile` that builds an image running `clio mcp`, for directories that
   build a server to list its tools.
-- `scripts/build-mcpb.sh` packs the macOS and Windows release binaries into an MCP
-  Bundle (`clio.mcpb`); `server.json` describes that bundle for the MCP Registry.
+- Releases now include `clio.mcpb`, an MCP Bundle with the macOS (universal) and
+  Windows binaries, and the `server.json` that describes it to the MCP Registry.
+  `cmd/clio-mcpb` builds both from the release binaries.
 
 ## [0.25.0] - 2026-12-27
 

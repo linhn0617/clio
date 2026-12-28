@@ -41,6 +41,8 @@ jobs:
               -ldflags "-s -w -X github.com/linhn0617/clio/internal/cli.version=${VERSION}" \
               -o "$out" ./cmd/clio
           done
+          # clio.mcpb (MCP Bundle) and the server.json that carries its hash.
+          go run ./cmd/clio-mcpb -version "$VERSION" -dist dist
           cd dist && shasum -a 256 * > SHASUMS256.txt
 
       - name: Publish release

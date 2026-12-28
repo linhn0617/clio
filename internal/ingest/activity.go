@@ -39,7 +39,7 @@ func extractTargets(toolName string, input json.RawMessage) []model.ToolTarget {
 
 // extractTargetsMemo is extractTargets with a shared redaction memo (see redactMemo).
 func extractTargetsMemo(toolName string, input json.RawMessage, rm *redactMemo) []model.ToolTarget {
-	if toolName == "" || strings.HasPrefix(toolName, clioMCPToolPrefix) {
+	if toolName == "" || isClioMCPTool(toolName) {
 		return nil
 	}
 	out := []model.ToolTarget{{Kind: model.TargetTool, Value: toolName}}
@@ -257,7 +257,7 @@ func toolUseBlocks(raw string) []model.ContentBlock {
 	}
 	var out []model.ContentBlock
 	for _, b := range blocks {
-		if b.Type == "tool_use" && !strings.HasPrefix(b.Name, clioMCPToolPrefix) {
+		if b.Type == "tool_use" && !isClioMCPTool(b.Name) {
 			out = append(out, b)
 		}
 	}
