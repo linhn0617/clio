@@ -5,6 +5,7 @@
 [English](./README.md) | 繁體中文
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/linhn0617/clio)
+[![clio MCP server](https://glama.ai/mcp/servers/linhn0617/clio/badges/score.svg)](https://glama.ai/mcp/servers/linhn0617/clio)
 
 ![在終端機執行 clio：索引三個 session，接著 search、ask、list](./docs/demo/demo.gif)
 

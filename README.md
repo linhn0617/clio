@@ -5,6 +5,7 @@ Local full-text search over your Claude Code conversation history, for you in th
 English | [繁體中文](./README_zh-TW.md)
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/linhn0617/clio)
+[![clio MCP server](https://glama.ai/mcp/servers/linhn0617/clio/badges/score.svg)](https://glama.ai/mcp/servers/linhn0617/clio)
 
 ![clio indexing three sessions, then search, ask and list in a terminal](./docs/demo/demo.gif)
 
