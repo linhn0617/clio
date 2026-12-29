@@ -4,7 +4,7 @@ Registers clio with Claude Code: the MCP server (`clio mcp`) and the two hooks
 (`clio recall` at session start, `clio file-history --hook` before Read and Bash).
 
 The plugin does not contain the `clio` binary. Install it first and make sure
-`clio` is on your `PATH` (see the [main README](../README.md#getting-started)).
+`clio` is on your `PATH` (see the [main README](../README.md#install)).
 It needs clio v0.26.0 or later: v0.25.0 and earlier do not recognise the
 tool names a plugin's MCP server gets, so they index clio's own search results.
 
