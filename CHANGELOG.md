@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   index, or that may have changed after they were last indexed, and says how to index
   them; the others are only listed.
 
+### Changed
+
+- The README is shorter and in plain language: what clio does, why, how to install it and
+  how it differs from similar tools. The details moved to `docs/DETAILS.md` and
+  `docs/DETAILS_zh-TW.md`.
+
 ## [0.27.1] - 2026-12-29
 
 ### Changed
