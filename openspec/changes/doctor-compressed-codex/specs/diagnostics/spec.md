@@ -7,8 +7,9 @@ entry declares `rollout-*.jsonl.zst`. A file whose transcript is not in the inde
 whose modification time differs from the one recorded when it was last indexed, SHALL fail
 the check, and the detail SHALL give the number, one path and how to index it. The other
 files SHALL be counted without failing the check. A file with its
-uncompressed transcript beside it, a file of a forgotten session and any other file SHALL NOT
-be reported. The check SHALL NOT be printed when there is nothing to report.
+uncompressed transcript beside it, a file whose session is indexed from another path, a file
+whose name holds the id of a forgotten session and any other file SHALL NOT be reported.
+Control codes in a printed path SHALL be removed. The check SHALL NOT be printed when there is nothing to report.
 
 #### Scenario: A conversation compressed before clio indexed it
 
@@ -26,7 +27,7 @@ be reported. The check SHALL NOT be printed when there is nothing to report.
 
 - **WHEN** the `.jsonl` was indexed, was written to afterwards, and Codex replaced it with
   `rollout-*.jsonl.zst` before the next index run
-- **THEN** `doctor` SHALL warn that it changed after being indexed
+- **THEN** `doctor` SHALL warn that it may have changed after being indexed
 
 #### Scenario: Other files under the Codex root
 

@@ -22,6 +22,7 @@ func TestCompressedCodexTranscripts(t *testing.T) {
 		missing   bool          // and marked as gone from disk
 		written   time.Duration // how long after indexing the compressed file is dated
 		forgotten string
+		elsewhere string // a session indexed from another path
 		found     bool
 		ok        bool
 		want      []string
@@ -33,7 +34,12 @@ func TestCompressedCodexTranscripts(t *testing.T) {
 		{name: "indexed before and marked missing", files: []string{plain + ".zst"}, tracked: plain, missing: true,
 			found: true, ok: true, want: []string{"1 indexed before", "--purge-missing"}},
 		{name: "indexed in part", files: []string{plain + ".zst"}, tracked: plain, missing: true, written: time.Second,
-			found: true, want: []string{"1 changed after being indexed", plain + ".zst", "zstd -d"}},
+			found: true, want: []string{"1 may have changed after being indexed", plain + ".zst", "zstd -d"}},
+		{name: "indexed in part within one second", files: []string{plain + ".zst"}, tracked: plain, written: time.Millisecond,
+			found: true, want: []string{"1 may have changed after being indexed"}},
+		{name: "indexed from another folder", files: []string{plain + ".zst"}, elsewhere: id},
+		{name: "control codes in the name", files: []string{"rollout-\x1b]52;c;eA==\x07.jsonl.zst"},
+			found: true, want: []string{"1 not in the index"}},
 		// The zstd command keeps whole seconds only.
 		{name: "indexed before, date without its fraction", files: []string{plain + ".zst"}, tracked: plain, written: -time.Millisecond,
 			found: true, ok: true, want: []string{"1 indexed before"}},
@@ -88,9 +94,19 @@ func TestCompressedCodexTranscripts(t *testing.T) {
 				}
 			}
 
+			if tc.elsewhere != "" {
+				if _, err := d.Exec(`INSERT INTO sessions (uuid, source_file, source, started_at, ended_at) VALUES (?, ?, 'codex', 1, 1)`,
+					tc.elsewhere, filepath.Join(filepath.Dir(day), "20", plain)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			r, found := hasResult(RunWith(d, projects, filepath.Join(dir, "x.sqlite"), Options{Quick: true}), "compressed transcripts")
 			if found != tc.found || r.OK != tc.ok {
 				t.Fatalf("found=%v OK=%v %q, want found=%v OK=%v", found, r.OK, r.Detail, tc.found, tc.ok)
+			}
+			if strings.ContainsAny(r.Detail, "\x1b\x07") {
+				t.Errorf("detail %q holds control codes", r.Detail)
 			}
 			for _, w := range tc.want {
 				if !strings.Contains(r.Detail, w) {

@@ -599,9 +599,9 @@ hook 模式下 `file-history` 同一對話同一檔只回答一次（子代理�
 [ok  ] db size                db 342.0 MB, ~2.5x source
 ```
 
-A `compressed transcripts` line appears when Codex has compressed old conversations to `rollout-*.jsonl.zst` (an option that is off by default). clio cannot read those files. For the ones not in the index, or changed after they were last indexed, the line is a warning: run `zstd -d <file>`, which keeps the compressed file, then `clio index`. Conversations fully indexed before they were compressed stay searchable, but `clio index --purge-missing` would drop them.
+A `compressed transcripts` line appears when Codex has compressed old conversations to `rollout-*.jsonl.zst` (an option that is off by default). clio cannot read those files. For the ones not in the index, or that may have changed after they were last indexed, the line is a warning: run `zstd -d <file>`, which keeps the compressed file, then `clio index`. Conversations fully indexed before they were compressed stay searchable, but `clio index --purge-missing` would drop them. A conversation that may have changed can turn out to hold nothing new, for example when Codex stopped in the middle of a line. clio does not look inside compressed files, so it can also list a subagent of a conversation you removed with `clio forget`; `clio index` still leaves it out.
 
-Codex 把舊對話壓縮成 `rollout-*.jsonl.zst` 時（這個選項預設關閉），會多一行 `compressed transcripts`。clio 讀不了這種檔案。還沒進索引、或上次索引後又有新內容的，會列為警告：先跑 `zstd -d <檔案>`（會保留壓縮檔），再跑 `clio index`。壓縮前就完整索引過的對話仍然搜得到，但 `clio index --purge-missing` 會把它們刪掉。
+Codex 把舊對話壓縮成 `rollout-*.jsonl.zst` 時（這個選項預設關閉），會多一行 `compressed transcripts`。clio 讀不了這種檔案。還沒進索引、或上次索引後可能又有新內容的，會列為警告：先跑 `zstd -d <檔案>`（會保留壓縮檔），再跑 `clio index`。壓縮前就完整索引過的對話仍然搜得到，但 `clio index --purge-missing` 會把它們刪掉。列為可能有改動的對話，解壓後不一定有新內容，例如 Codex 停在一行寫到一半時。clio 不看壓縮檔的內容，所以也可能列出你用 `clio forget` 移除的對話底下的子代理；`clio index` 仍然不會收錄它。
 
 ### Antigravity CLI (agy)
 

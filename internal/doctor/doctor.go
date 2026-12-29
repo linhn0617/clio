@@ -19,6 +19,7 @@ import (
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/ingest"
 	"github.com/linhn0617/clio/internal/registry"
+	"github.com/linhn0617/clio/internal/termsafe"
 	sqlitelib "modernc.org/sqlite"
 )
 
@@ -393,10 +394,10 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 	} else if len(unread)+len(partial)+indexed > 0 {
 		var parts []string
 		if len(unread) > 0 {
-			parts = append(parts, fmt.Sprintf("%d not in the index (e.g. %s)", len(unread), unread[0]))
+			parts = append(parts, fmt.Sprintf("%d not in the index (e.g. %s)", len(unread), termsafe.Strip(unread[0])))
 		}
 		if len(partial) > 0 {
-			parts = append(parts, fmt.Sprintf("%d changed after being indexed (e.g. %s)", len(partial), partial[0]))
+			parts = append(parts, fmt.Sprintf("%d may have changed after being indexed (e.g. %s)", len(partial), termsafe.Strip(partial[0])))
 		}
 		gap := len(parts) > 0
 		if gap {
@@ -831,12 +832,13 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 }
 
 // compressedTranscripts finds the transcripts that exist only in a compressed form
-// clio does not read: the files whose session is not in the index, those written to
-// after they were last indexed, and the number of those the index has in full.
-// Compressing keeps the modification time, so an unchanged one means nothing was
-// added; it is compared in seconds, as the zstd command drops the rest. Forgotten sessions are left out.
+// clio does not read: the files whose session is not in the index, those that may have
+// been written to after they were last indexed, and the number of the others.
+// Compressing keeps the modification time, so an unchanged one means nothing was added.
+// Forgotten sessions are left out when the file name tells: clio does not look inside.
 func compressedTranscripts(database *db.DB, roots []registry.RootStatus) (unread, partial []string, indexed int, err error) {
-	forgotten, err := ingest.NewWithBuiltinSources(database, nil).ForgottenFiles()
+	ing := ingest.NewWithBuiltinSources(database, nil)
+	forgotten, err := ing.ForgottenFiles()
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -859,14 +861,21 @@ func compressedTranscripts(database *db.DB, roots []registry.RootStatus) (unread
 			var mtime int64
 			serr := database.QueryRow(`SELECT last_mtime FROM ingest_state WHERE source_file = ?`, plain).Scan(&mtime)
 			if errors.Is(serr, sql.ErrNoRows) {
-				unread = append(unread, path)
+				// The session may be indexed from a copy in another folder.
+				var n int
+				if err = database.QueryRow(`SELECT count(*) FROM sessions WHERE uuid = ?`, ing.SessionIDFromPath(plain)).Scan(&n); err != nil {
+					return err
+				}
+				if n == 0 {
+					unread = append(unread, path)
+				}
 				return nil
 			}
 			if serr != nil {
 				err = serr
 				return serr
 			}
-			if fi, ierr := d.Info(); ierr != nil || fi.ModTime().Unix() != time.Unix(0, mtime).Unix() {
+			if fi, ierr := d.Info(); ierr != nil || !sameTime(fi.ModTime(), time.Unix(0, mtime)) {
 				partial = append(partial, path)
 			} else {
 				indexed++
@@ -878,6 +887,15 @@ func compressedTranscripts(database *db.DB, roots []registry.RootStatus) (unread
 		}
 	}
 	return unread, partial, indexed, nil
+}
+
+// sameTime reports whether a compressed file's modification time is that of the
+// original. The zstd command keeps whole seconds only.
+func sameTime(compressed, original time.Time) bool {
+	if compressed.Nanosecond() == 0 {
+		original = original.Truncate(time.Second)
+	}
+	return compressed.Equal(original)
 }
 
 // claudeDirStatus judges the ~/.claude/projects presence check. Its absence is only a
