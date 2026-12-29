@@ -74,6 +74,15 @@ func validateRedactRules(rules []redactRule) error {
 //   - docker `config.json` `auths` blocks (base64 `auth` values under a registry key).
 //
 // debt: handle PEM/PGP blocks without an END line if a truncated private key is ever found in the index.
+//
+// debt: the KEY=value rule also replaces a closing quote that its value did not open.
+// When the first pass turns broken JSON into valid JSON (a raw multi-line PEM block
+// becomes its marker), the missing quote breaks it again, so a later pass (the second
+// one over a tool call at ingest, or HTML export) cannot hide "password":"…" in it.
+// Keeping the quote is not enough: today a later pass also swallows whatever touches
+// the marker, which can be another secret; with the quote kept it stops there and that
+// secret shows (TestRedactNeighboursKeepWhatTheBaselineHides fails). Revisit if a real
+// message is found whose password stays visible only because the quote was removed.
 var redactRules = []redactRule{
 	// PEM private key blocks (multi-line).
 	// prefilter: the pattern spells the literal "PRIVATE KEY" (case-sensitive) in both fences.
