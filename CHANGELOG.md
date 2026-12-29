@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-30
+
 ### Added
 
 - `clio tui`: PgUp and PgDn scroll the right pane by page, Shift-↑ and Shift-↓ by line.

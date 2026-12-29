@@ -2,7 +2,7 @@
 // workflow built into an MCP Bundle (clio.mcpb, a zip with a manifest.json) and
 // writes the server.json that describes that bundle to the MCP Registry.
 //
-//	go run ./cmd/clio-mcpb -version v0.28.0 -dist dist
+//	go run ./cmd/clio-mcpb -version v0.29.0 -dist dist
 //
 // The same binaries packed with the same Go version give the same bundle bytes
 // (the compressor's output may differ between Go versions), so the SHA-256 in
