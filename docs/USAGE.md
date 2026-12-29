@@ -244,6 +244,7 @@ ffe5096c  2026-06-17 23:29    6 turns  lin  幫我找一下 obsidian-vault 的�
 |------|---------|------|---------|
 | `--format` | Output format (`markdown`\|`html`\|`json`\|`raw`) | 輸出格式 | `markdown` |
 | `--no-tool-output` | Omit tool output | 省略 tool 輸出 | `false` |
+| `--output`, `-o` | Write to this file instead of the terminal; on macOS and Linux only you can read it | 寫進這個檔案，不印到終端機；在 macOS 與 Linux 上只有你自己能讀 | |
 | `--include-subagents` | Also inline this session's subagent transcripts | 連同此 session 的子代理逐字稿一起內嵌 | `false` |
 
 EN: The argument accepts a full session UUID or an unambiguous prefix (e.g. the
@@ -255,33 +256,49 @@ clio show 2f4d1a81                           # markdown (default)
 clio show 2f4d1a81 --format json
 clio show 2f4d1a81 --format raw              # original JSONL events / 原始事件
 clio show 2f4d1a81 --no-tool-output
-clio show 2f4d1a81 --format html > chat.html # one file to share / 可分享的單一檔案
+clio show 2f4d1a81 --format html --output chat.html   # one file to share / 可分享的單一檔案
 ```
 
 #### Sharing a conversation as a file / 把對話存成檔案分享
 
-EN: `--format html` writes one page that opens in any browser, offline. It runs no script
+EN: `--format html --output chat.html` writes one page that opens in any browser, offline.
+`--output` saves it as UTF-8 whatever shell you use. It runs no script
 and loads nothing from the network; the conversation is shown as plain text, so HTML or
 Markdown in it is not rendered. Tool results and thinking are folded.
 
 **Read the page before you share it, folded parts included.** clio masks the passwords and
 keys it recognises, once when indexing and again when exporting, but it does not recognise
-every one. Names, file paths, internal addresses and anything else private in the
+every one: what it misses in the other formats, it misses here too (see the limits of
+masking in [the details](./DETAILS.md)). A message that holds terminal control characters
+(colour codes in command output, for example) is not shown, and a notice stands in its
+place: such a character can keep a secret from being masked, and there is no safe way to
+clean the text. Where a title or a tool call was
+shortened, the word at the cut is left out; in a very long message, the line on each side
+of the cut. Names, file paths, internal addresses and anything else private in the
 conversation stay as they are. `--no-tool-output` leaves out tool calls, tool results and
 thinking, where such details often are.
 
-The page gives the project folder's name only, not its path, and has no resume command.
+The page gives the project folder's name only, not its path, and has no resume command. It
+gives `~` for a home folder, and nothing when clio had to guess the path or when the name
+holds this computer's account name. A conversation copied from another computer can still
+carry that computer's account name in its folder name: check the top of the page.
 Subagents are listed; add `--include-subagents` to put their transcripts in the file. Tool
 calls are one-line summaries, and a message over 64 KB is shortened in the middle.
 
-中文：`--format html` 會產生一個網頁檔，任何瀏覽器都能離線開啟。它不執行任何腳本，也不從網路載入
+中文：`--format html --output chat.html` 會產生一個網頁檔，任何瀏覽器都能離線開啟。
+用 `--output` 存檔，不論哪種 shell 都是 UTF-8。它不執行任何腳本，也不從網路載入
 任何東西；對話以純文字顯示，裡面的 HTML 或 Markdown 不會被排版。工具結果與思考預設收合。
 
 **分享前請先把整頁看過一遍，收合的部分也要展開看。** clio 會遮蔽它認得的密碼與金鑰（索引時一次、
-匯出時再一次），但不保證全部認得。人名、檔案路徑、內部網址與對話裡的其他私人資訊都會原樣保留。
+匯出時再一次），但不保證全部認得：其他格式遮不到的，這裡一樣遮不到（遮蔽的限制見[技術細節](./DETAILS_zh-TW.md)）。
+含終端機控制字元的訊息（例如指令輸出裡的顏色碼）不會顯示，原位置會有一行說明：
+控制字元可能讓機密躲過遮蔽，而且沒有安全的清理方式。
+標題或工具呼叫被截短的地方，截斷處的那個字會省略；超長訊息則省略截斷處前後各一行。
+頁面只寫專案資料夾名：家目錄寫成 `~`；路徑是推測出來的，或資料夾名含這台電腦的帳號名時不顯示。
+從別台電腦複製來的對話，資料夾名仍可能帶那台電腦的帳號名，請看一下頁首。人名、檔案路徑、內部網址與對話裡的其他私人資訊都會原樣保留。
 這類內容常出現在工具輸出裡，加 `--no-tool-output` 可以拿掉工具呼叫、工具結果與思考。
 
-頁面只寫專案資料夾的名稱，不寫完整路徑，也不附接回對話的指令。子代理預設只列清單，
+頁面只寫專案資料夾的名稱，不寫完整路徑（路徑是 clio 推測出來的就不寫），也不附接回對話的指令。子代理預設只列清單，
 加 `--include-subagents` 才會放進它們的逐字稿。工具呼叫只有一行摘要，超過 64 KB 的訊息會省略中段。
 
 ### `clio tui` — interactive dashboard / 互動式儀表板
@@ -848,7 +865,7 @@ clio install-mcp                                  # index + register MCP only
 clio search "<query>" [--since 7d] [--project X] [--role user|assistant] [--touched P] [--tool T] [--ran S] [--limit N] [--json]
 clio ask "<question>" [--since 7d] [--project X] [--limit N] [--window N] [--max-tokens N] [--json]
 clio list [--since 7d] [--project X] [--min-turns N] [--touched P] [--tool T] [--ran S] [--limit N] [--json]
-clio show <uuid-or-prefix> [--format markdown|html|json|raw] [--no-tool-output]
+clio show <uuid-or-prefix> [--format markdown|html|json|raw] [--output <file>] [--no-tool-output]
 clio activity --by file|command|tool|pattern|url [--since 7d] [--project X]
 clio index [--full]                              # (re)index manually
 clio config raw-retention [14d|off]              # rolling raw_json retention (restore: clio config raw-retention off, then clio index --full)

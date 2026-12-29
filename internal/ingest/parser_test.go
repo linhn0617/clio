@@ -348,3 +348,17 @@ func TestParsePluginSelfPollutionSkipped(t *testing.T) {
 		})
 	}
 }
+
+// CutContent must agree with truncateForFTS on which messages were cut.
+func TestCutContentFollowsTheCut(t *testing.T) {
+	whole := strings.Repeat("a", maxFTSContentBytes)
+	if got := truncateForFTS(whole); got != whole || CutContent(got) {
+		t.Errorf("a message at the limit is not cut")
+	}
+	for _, long := range []string{whole + "a", strings.Repeat("字", maxFTSContentBytes/3+1)} {
+		got := truncateForFTS(long)
+		if !strings.Contains(got, "\n…[truncated]…\n") || !CutContent(got) {
+			t.Errorf("a cut message of %d bytes is not recognised (%d left)", len(long), len(got))
+		}
+	}
+}

@@ -1,7 +1,10 @@
 {{- define "transcript"}}
 {{- range .Messages}}
 <article class="msg {{.Class}}">
-{{- if .Folded}}
+{{- if .LeftOut}}
+<div class="head"><span class="who">{{.Label}}</span> <span class="time">{{.Time}}</span></div>
+<p class="notice">Not shown: this message holds terminal control characters, which can keep a secret from being masked.</p>
+{{- else if .Folded}}
 <details><summary><span class="who">{{.Label}}</span> <span class="time">{{.Time}}</span> <span class="preview" dir="auto">{{.Preview}}</span></summary>
 <div class="text" dir="auto">{{.Text}}</div>
 </details>
@@ -60,7 +63,7 @@ footer { padding: 2rem 1rem; }
 {{- if .Note}}
 <p class="meta">{{.Note}}</p>
 {{- end}}
-<p class="notice">Read this page before sharing it, folded parts included. Passwords and keys that clio recognises are masked, but not every one is recognised. Names, file paths and other private details in the conversation are left as they are.</p>
+<p class="notice">Read this page before sharing it, folded parts included. Passwords and keys that clio recognises are masked, but not every one is recognised. Messages with terminal control characters are replaced by a note. The project name is hidden when it holds this computer's account name; check it if the conversation came from another computer. Names, file paths and other private details in the conversation are left as they are.</p>
 {{- if .ToolsOmitted}}
 <p class="notice">Tool calls, tool results and thinking were left out of this file.</p>
 {{- end}}
@@ -89,6 +92,6 @@ footer { padding: 2rem 1rem; }
 {{- end}}
 {{- end}}
 </main>
-<footer>Exported with clio. Very long messages are shortened in the middle, and tool calls are shown as one-line summaries.</footer>
+<footer>Exported with clio. Very long messages are shortened in the middle, with the line on each side of the cut left out, and tool calls are shown as one-line summaries.</footer>
 </body>
 </html>

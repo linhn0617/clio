@@ -8,6 +8,7 @@ holds secrets that clio masks in its index.
 
 - **cli-surface**: `clio show --format html` writes the conversation as one HTML file.
 - It is masked again on export, and the author is told to read it before sharing.
+- `clio show --output <file>` writes any format to a file, so no shell re-encodes it.
 
 ## Impact
 
