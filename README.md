@@ -10,22 +10,26 @@ English | [繁體中文](./README_zh-TW.md)
 
 ## What can it do?
 
-| You wonder… | With clio |
-|---|---|
-| "How did we fix that login bug last month?" | Ask Claude. It searches your old chats and answers from them. |
-| "Where did I leave off yesterday?" | Ask in a new chat. Claude is handed a short recap of recent work in that project when the chat starts. |
-| "Which chat was that in?" | Search in the terminal, then paste the printed command to reopen the chat (while Claude Code still has it). |
-| "Has Claude touched this file before?" | Before reading a file, Claude usually sees which past chats touched it. |
-| "What used up my tokens (the units AI use is counted in)?" | `clio usage` lists them by chat, project or model. |
+| You wonder… | Without clio | With clio |
+|---|---|---|
+| "How did we fix that login bug last month?" | A new chat does not look at old ones by itself. You find the chat yourself, or explain it all again. | Ask Claude. It searches your old chats and answers from them. |
+| "Where did I leave off yesterday?" | A new chat does not know what the last one did. You tell Claude where things stand. | Ask in a new chat. Claude is handed a short recap of recent work in that project when the chat starts. |
+| "Which chat was that in?" | You look through the list of old chats and guess which one it was. | Search in the terminal, then paste the printed command to reopen the chat (while Claude Code still has it). |
+| "Has Claude touched this file before?" | Claude does not know, unless you tell it to dig through the chat files. | Before reading a file, Claude usually sees which past chats touched it. |
+
+Also: `clio usage` lists your tokens (the units AI use is counted in) by chat, project or model.
 
 ![clio in a terminal: index, search, ask and list](./docs/demo/demo.gif)
 
 ## Why use it?
 
+A new Claude Code chat does not see what earlier chats said, and the old ones are deleted after a while. clio fills that gap:
+
 - **Old chats disappear.** Claude Code deletes them after 30 days by default. Whatever clio has already copied stays searchable.
 - **No more explaining things twice.** Claude can look up what you decided before.
 - **You see the real words.** Results are quotes from the chat. clio does not reword or summarize them.
 - **It stays on your computer.** No account, no cloud, no telemetry, and clio itself calls no AI model.
+- **Claude reads less when it looks back.** We asked Claude 40 questions about old chats, over 4.7 GB of real chat history, once with clio and once with only the chat files to search by itself. With clio it read about half as many tokens (108,000 against 200,000 per question, counting what is read again on every step), cost about a quarter less, and named the right chat as its answer 32 times against 29. This was one run with Claude Sonnet on one person's history, and the 40 answers lie in 5 chats, so take it as a rough size, not a promise. The numbers leave out what clio adds by itself in everyday use: the short recap at the start of each chat, and a note on a file's past before Claude reads it.
 
 ## Install
 
@@ -53,6 +57,10 @@ This copies your existing chats into clio and connects it to Claude Code.
 
 > What did we work on last week?
 
+Claude should use a clio tool to look it up. That is the sign it is connected; if it does not, run `clio doctor`. Then try something only an old chat knows:
+
+> How did we decide to handle ___? Which chat was that in?
+
 From then on clio keeps itself up to date. To disconnect it, run `clio setup --uninstall`; your copy of the chats is kept.
 
 ## Prefer the terminal?
@@ -65,6 +73,10 @@ clio tui                     # browse everything on one screen
 ```
 
 All commands are in the [usage guide](./docs/USAGE.md).
+
+## Do you need it?
+
+Probably not, if you rarely go back to earlier work, or if everything you need is in the chat you have open. clio pays off when you return to a project after days or weeks, or when several chats work on the same thing.
 
 ## How is it different from similar tools?
 
