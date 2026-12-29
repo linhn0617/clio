@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-29
+
 ### Added
 
 - `clio show <id> --format html --output chat.html` saves a conversation as one HTML file to
@@ -28,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The README is shorter and in plain language: what clio does, why, how to install it and
   how it differs from similar tools. The details moved to `docs/DETAILS.md` and
-  `docs/DETAILS_zh-TW.md`.
+  `docs/DETAILS_zh-TW.md`. It also shows each task with and without clio, says when clio is
+  not needed, and gives a measured figure for how much less Claude reads when it looks back.
 
 ## [0.27.1] - 2026-12-29
 

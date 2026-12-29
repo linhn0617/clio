@@ -1,6 +1,6 @@
 {
   "name": "clio",
-  "version": "0.27.1",
+  "version": "0.28.0",
   "description": "Local full-text search over your Claude Code conversation history. Indexed sessions stay searchable after Claude Code deletes their transcripts. Needs the clio binary on PATH.",
   "author": { "name": "linhn0617", "url": "https://github.com/linhn0617" },
   "homepage": "https://github.com/linhn0617/clio",
