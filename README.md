@@ -87,7 +87,7 @@ They overlap. agentsview, cass and claude-history also search the original chats
 
 - clio only reads your chat files. It never changes them.
 - It hides passwords and keys it recognizes before saving. It cannot recognize every one, so do not count on that alone.
-- To keep something out, wrap it in `<private>…</private>` when you type it to Claude. Claude still sees it; clio does not save it. To delete a chat from clio, use `clio forget <id>`.
+- To keep something out, wrap it in `<private>…</private>` when you type it to Claude. Claude still sees it; clio leaves that part out. If Claude repeats it in a reply, the reply is saved. To delete a chat from clio, use `clio forget <id>`.
 - What Claude looks up in clio becomes part of your chat with Claude, like anything else it reads.
 - Any app you connect clio to can read all the chats in it.
 

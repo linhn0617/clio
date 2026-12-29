@@ -87,7 +87,7 @@ clio tui                      # 在一個畫面裡瀏覽全部
 
 - clio 只讀取你的對話檔，絕不修改。
 - 存進去之前，會先遮掉它認得的密碼和金鑰。它不可能每個都認得，所以不要只靠這一層。
-- 不想被存的內容，在跟 Claude 說的時候用 `<private>…</private>` 包起來：Claude 還是看得到，但 clio 不會存。想從 clio 刪掉某段對話，用 `clio forget <id>`。
+- 不想被存的內容，在跟 Claude 說的時候用 `<private>…</private>` 包起來：Claude 還是看得到，但 clio 不會存這一段。如果 Claude 在回覆裡提到它，那則回覆照樣會存。想從 clio 刪掉某段對話，用 `clio forget <id>`。
 - Claude 從 clio 查到的內容會成為你和它對話的一部分，和它讀到的其他東西一樣。
 - 你把 clio 接上哪個程式，那個程式就讀得到裡面的所有對話。
 
