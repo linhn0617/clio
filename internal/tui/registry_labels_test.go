@@ -54,7 +54,7 @@ func TestBrowseViewLabelTracksFakeSeedEntry(t *testing.T) {
 // TestSearchViewLabelsFromRegistryGoldenTwoSourceSeed is search_view's
 // equivalent of the Browse golden test above.
 func TestSearchViewLabelsFromRegistryGoldenTwoSourceSeed(t *testing.T) {
-	v := searchView{width: 100, height: 30, query: "x"}
+	v := searchView{width: 100, height: 30, query: "q"}
 	v.results = []searchHit{
 		{sessionUUID: "a1", snippet: "cc hit", source: "claude-code"},
 		{sessionUUID: "a2", snippet: "cx hit", source: "codex"},

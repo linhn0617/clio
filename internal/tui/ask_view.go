@@ -2,15 +2,14 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/linhn0617/clio/internal/ask"
 	"github.com/linhn0617/clio/internal/db"
-	"github.com/linhn0617/clio/internal/termsafe"
+	"github.com/linhn0617/clio/internal/registry"
 )
 
 // askView is the question tab: a question input, the ask.Ask evidence bundle
@@ -29,6 +28,8 @@ type askView struct {
 	groups        []ask.EvidenceGroup
 	selected      int
 	err           error
+	pane          pane               // the selected group's excerpts, wrapped for the current width
+	cancel        context.CancelFunc // stops the question that is running
 }
 
 // askAnswerMsg carries an evidence bundle, tagged with the submit generation so a
@@ -45,45 +46,54 @@ func (v askView) showsAnswer() bool {
 	return v.answered != "" && v.answered == v.query
 }
 
+// supersede drops the question in flight: its answer is ignored, and its query stops,
+// because the index has one connection.
+func (v askView) supersede() askView {
+	v.gen++
+	v.loading = false
+	if v.cancel != nil {
+		v.cancel()
+		v.cancel = nil
+	}
+	return v
+}
+
 func (v askView) Update(msg tea.Msg) (askView, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		v.width, v.height = msg.Width, msg.Height
+		v.pane = pane{} // wrapped for another width
 	case askAnswerMsg:
 		if msg.gen == v.gen { // ignore an answer the user has superseded
 			v.groups, v.err, v.selected = msg.groups, msg.err, 0
-			v.answered, v.loading = msg.question, false
+			v.answered, v.loading, v.pane = msg.question, false, pane{}
+			v.pane = v.excerpts()
+			if v.cancel != nil {
+				v.cancel()
+				v.cancel = nil
+			}
 		}
 	case tea.KeyMsg:
-		// The question input is focused: arrows navigate results; Enter submits;
-		// printable keys are question text.
-		switch msg.String() {
-		case "enter":
-			if strings.TrimSpace(v.query) != "" {
-				v.gen++
-				v.loading, v.groups, v.selected = true, nil, 0
-				return v, v.runAsk(v.gen)
-			}
-		case "up":
-			if v.selected > 0 {
-				v.selected--
-			}
-		case "down":
-			if v.selected < len(v.groups)-1 {
-				v.selected++
-			}
-		case "backspace":
-			if r := []rune(v.query); len(r) > 0 {
-				v.query = string(r[:len(r)-1])
-				v.gen++ // editing supersedes any in-flight answer
-				v.loading = false
-			}
-		default:
-			if msg.Type == tea.KeyRunes {
-				v.query += string(msg.Runes)
-				v.gen++ // editing supersedes any in-flight answer
-				v.loading = false
-			}
+		// The question input is focused: printable keys are question text, Enter submits.
+		if q, ok := editQuery(v.query, msg); ok {
+			v.query = q
+			return v.supersede(), nil
+		}
+		if msg.Type == tea.KeyEnter && strings.TrimSpace(v.query) != "" {
+			v = v.supersede()
+			v.loading, v.groups, v.selected, v.pane = true, nil, 0, pane{}
+			run := v
+			run.ctx, v.cancel = context.WithCancel(orBackground(v.ctx))
+			return v, run.runAsk(v.gen)
+		}
+		_, h := v.excerptsSize()
+		if n := scrollKey(msg, h); n != 0 {
+			v.pane = v.excerpts().scrolled(n, h)
+			return v, nil
+		}
+		if to, moved := moveSelection(msg, v.selected, len(v.groups)); moved {
+			v.selected, v.pane = to, pane{}
+			v.pane = v.excerpts()
 		}
 	}
 	return v, nil
@@ -102,37 +112,54 @@ func (v askView) runAsk(g int) tea.Cmd {
 	}
 }
 
+// excerptsSize is the size of the pane's scrolling part, below the prompt row.
+func (v askView) excerptsSize() (w, h int) { return detailSize(v.width, max(v.height-1, 1)) }
+
+// excerpts is the selected group's wrapped excerpts, built when they are not there yet.
+func (v askView) excerpts() pane {
+	if v.pane.width > 0 || v.selected < 0 || v.selected >= len(v.groups) {
+		return v.pane
+	}
+	w, h := v.excerptsSize()
+	var blocks []block
+	for _, e := range v.groups[v.selected].Excerpts {
+		blocks = append(blocks, block{head: speaker(e.Role), text: e.Text, hit: e.IsHit})
+	}
+	return newPane(blocks, nil, w, h)
+}
+
 // View renders the question prompt above the master-detail layout: the evidence
 // groups on the left, the selected group's excerpts on the right.
 func (v askView) View() string {
-	header := clampRow("? "+v.query, v.width)
-	body := masterDetail(v.width, max(v.height-1, 1), v.renderList, v.renderExcerpts(), v.statusLine())
-	return header + "\n" + body
+	return promptRow("?", v.query, v.width) + "\n" +
+		masterDetail(v.width, max(v.height-1, 1), v.renderList, v.renderExcerpts(), v.statusLine())
 }
 
 func (v askView) renderList(w, h int) string {
 	switch {
 	case v.loading:
-		return "Asking…"
+		return dimStyle.Render("Asking…")
 	case !v.showsAnswer():
-		return "Ask a question…"
+		return dimStyle.Render("Ask a question…")
 	case len(v.groups) == 0:
-		return "No evidence found."
+		return dimStyle.Render("No evidence found.")
 	}
 	var lines []string
-	start, end := visibleWindow(v.selected, len(v.groups), h)
+	now := time.Now()
+	start, end := visibleWindow(v.selected, len(v.groups), max(h/itemHeight, 1))
 	for i := start; i < end; i++ {
 		g := v.groups[i]
-		marker := "  "
-		if i == v.selected {
-			marker = previewMatchMarker
+		title := oneLine(g.Title)
+		if title == "" {
+			title = shortID(g.SessionUUID)
 		}
-		label := g.Title
-		if label == "" {
-			label = g.Project
+		var lead string
+		if lbl := registry.Label(g.Source); lbl != "" {
+			lead = lbl + " "
 		}
-		row := marker + shortID(g.SessionUUID) + " " + oneLine(label)
-		lines = append(lines, runewidth.Truncate(row, w, "…"))
+		lines = append(lines,
+			listRow(w, i == v.selected, dim(lead), plain(title)),
+			listRow(w, i == v.selected, dim(facts(shortDate(g.EndedAt, now), projectName(g.Project)))))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -142,32 +169,19 @@ func (v askView) renderExcerpts() string {
 		return ""
 	}
 	g := v.groups[v.selected]
-	label := g.Title
-	if label == "" {
-		label = g.Project
-	}
-	var b strings.Builder
-	b.WriteString(shortID(g.SessionUUID) + " " + oneLine(label) + "\n\n")
-	for _, e := range g.Excerpts {
-		marker := "  "
-		if e.IsHit {
-			marker = previewMatchMarker
-		}
-		b.WriteString(marker + e.Role + "\n")
-		b.WriteString(termsafe.Strip(e.Text) + "\n\n")
-	}
-	return b.String()
+	_, h := v.excerptsSize()
+	return v.excerpts().view(facts(projectName(g.Project), fullDate(g.EndedAt), shortID(g.SessionUUID)), h)
 }
 
 func (v askView) statusLine() string {
+	enter := hint{"Enter", "ask"}
 	switch {
 	case v.err != nil:
-		return "⚠ " + v.err.Error()
+		return errorRow(v.err.Error())
+	case v.showsAnswer() && len(v.groups) > 0:
+		return statusRow(place(v.selected, len(v.groups), 0), hintSelect, hintScroll, hintTab, hintQuit)
 	case v.loading:
-		return "asking… · esc quit"
-	case v.showsAnswer():
-		return fmt.Sprintf("%d sessions · ↑/↓ navigate · ⏎ ask · tab switch view · esc quit", len(v.groups))
-	default:
-		return "type a question · ⏎ ask · tab switch view · esc quit"
+		return statusRow("", hintTab, hintQuit)
 	}
+	return statusRow("", enter, hintTab, hintQuit)
 }

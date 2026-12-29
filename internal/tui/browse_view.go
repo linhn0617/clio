@@ -4,14 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/registry"
 	"github.com/linhn0617/clio/internal/sessions"
-	"github.com/linhn0617/clio/internal/termsafe"
 )
 
 // browseListLimit bounds how many recent sessions the Browse list loads.
@@ -34,6 +33,7 @@ type browseView struct {
 	previewGen    int // bumps on each preview load; stale preview responses are dropped
 	previewMsgs   []sessions.Message
 	previewErr    error
+	pane          pane             // previewMsgs, wrapped for the current width
 	tokens        map[string]int64 // session uuid -> total tokens (absent = no usage data)
 	staleUsage    map[string]bool  // session uuid -> values not current (see sessions.UsageSessionRow)
 }
@@ -138,11 +138,13 @@ func (v browseView) Update(msg tea.Msg) (browseView, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		v.width, v.height = msg.Width, msg.Height
+		v.pane = pane{} // wrapped for another width
+		v.pane = v.preview()
 	case browseLoadedMsg:
 		v.sessions, v.err, v.selected, v.loaded = msg.sessions, msg.err, 0, true
 		v.tokens, v.staleUsage = msg.tokens, msg.stale
 		v.expanded, v.kids = nil, nil
-		v.previewMsgs, v.previewErr = nil, nil
+		v.previewMsgs, v.previewErr, v.pane = nil, nil, pane{}
 		return v.loadPreview()
 	case browseChildrenLoadedMsg:
 		if msg.err == nil {
@@ -176,27 +178,27 @@ func (v browseView) Update(msg tea.Msg) (browseView, tea.Cmd) {
 	case previewLoadedMsg:
 		if msg.owner == tabBrowse && msg.gen == v.previewGen { // ours, and not superseded
 			v.previewMsgs, v.previewErr = msg.msgs, msg.err
+			v.pane = pane{}
+			v.pane = v.preview()
 		}
 	case detailTickMsg:
 		if msg.owner == tabBrowse && msg.gen == v.previewGen { // debounce settled, still current
 			return v, v.previewCmd()
 		}
 	case tea.KeyMsg:
-		// No text input on this tab: arrows and j/k navigate the flattened list;
-		// Enter expands or collapses the selected parent's subagents.
-		switch msg.String() {
-		case "up", "k":
-			if v.selected > 0 {
-				v.selected--
-				return v.selectPreview()
-			}
-		case "down", "j":
-			if v.selected < len(v.rows())-1 {
-				v.selected++
-				return v.selectPreview()
-			}
-		case "enter":
+		// No text input on this tab: j/k also navigate the flattened list, and Enter
+		// expands or collapses the selected parent's subagents.
+		_, h := detailSize(v.width, v.height)
+		if n := scrollKey(msg, h); n != 0 {
+			v.pane = v.preview().scrolled(n, h)
+			return v, nil
+		}
+		if msg.Type == tea.KeyEnter {
 			return v.toggleExpand()
+		}
+		if to, moved := moveSelection(vimKey(msg), v.selected, len(v.rows())); moved {
+			v.selected = to
+			return v.selectPreview()
 		}
 	}
 	return v, nil
@@ -252,81 +254,117 @@ func (v browseView) previewCmd() tea.Cmd {
 // selectPreview drops the previous session's preview before loading the new
 // selection's, so the preview pane never shows the wrong conversation.
 func (v browseView) selectPreview() (browseView, tea.Cmd) {
-	v.previewMsgs, v.previewErr = nil, nil
+	v.previewMsgs, v.previewErr, v.pane = nil, nil, pane{}
 	return v.loadPreview()
+}
+
+// preview is the wrapped preview, built when it is not there yet.
+func (v browseView) preview() pane {
+	if v.pane.width > 0 || len(v.previewMsgs) == 0 {
+		return v.pane
+	}
+	w, h := detailSize(v.width, v.height)
+	blocks := messageBlocks(v.previewMsgs, -1)
+	if len(v.previewMsgs) >= previewMessageLimit {
+		blocks = append(blocks, moreBlock(v.selectedSession()))
+	}
+	return newPane(blocks, nil, w, h)
 }
 
 // View renders the master-detail layout: the session list on the left, the
 // selected session's preview on the right, and a status line beneath.
 func (v browseView) View() string {
-	return masterDetail(v.width, v.height, v.renderList,
-		renderPreview(v.previewMsgs, v.previewErr, -1), v.statusLine())
+	return masterDetail(v.width, v.height, v.renderList, v.renderPreview(), v.statusLine())
+}
+
+func (v browseView) renderPreview() string {
+	rows := v.rows()
+	switch {
+	case v.previewErr != nil:
+		return errorRow("preview: " + v.previewErr.Error())
+	case len(v.previewMsgs) == 0 || v.selected >= len(rows):
+		return ""
+	}
+	s := rows[v.selected].sess
+	_, h := detailSize(v.width, v.height)
+	return v.preview().view(facts(projectName(s.ProjectPath), fullDate(s.EndedAt), shortID(s.UUID)), h)
 }
 
 func (v browseView) renderList(w, h int) string {
 	rows := v.rows()
 	if len(rows) == 0 {
 		if v.loaded {
-			return "No sessions."
+			return dimStyle.Render("No sessions.")
 		}
-		return "Loading…"
+		return dimStyle.Render("Loading…")
 	}
 	var lines []string
-	start, end := visibleWindow(v.selected, len(rows), h)
+	now := time.Now()
+	start, end := visibleWindow(v.selected, len(rows), max(h/itemHeight, 1))
 	for i := start; i < end; i++ {
 		r := rows[i]
-		marker := "  "
-		if i == v.selected {
-			marker = previewMatchMarker
-		}
-		label := r.sess.Title
-		if label == "" {
-			label = r.sess.ProjectPath
-		}
-		if lbl := registry.Label(r.sess.Source); lbl != "" {
-			label = lbl + " " + label
-		}
-		var row string
+		var lead, indent, subagents string
 		if r.child {
-			typ := termsafe.Strip(r.sess.AgentType)
+			typ := oneLine(r.sess.AgentType)
 			if typ == "" {
 				typ = "subagent"
 			}
-			row = marker + "  ↳ " + shortID(r.sess.UUID) + " (" + typ + ") " + oneLine(label)
-			if t, ok := v.tokens[r.sess.UUID]; ok {
-				row += " [" + humanTokens(t) + " tok"
-				if v.staleUsage[r.sess.UUID] {
-					row += ", stale"
-				}
-				row += "]"
+			lead, indent = "  ↳ ("+typ+") ", "    "
+		} else if r.sess.SubagentCount > 0 {
+			caret := "▸"
+			if v.expanded[r.sess.UUID] {
+				caret = "▾"
 			}
-		} else {
-			row = marker + shortID(r.sess.UUID) + " " + oneLine(label)
-			if t, ok := v.tokens[r.sess.UUID]; ok {
-				row += " [" + humanTokens(t) + " tok"
-				if v.staleUsage[r.sess.UUID] {
-					row += ", stale"
-				}
-				row += "]"
-			}
-			if r.sess.SubagentCount > 0 {
-				caret := "▸"
-				if v.expanded[r.sess.UUID] {
-					caret = "▾"
-				}
-				row += fmt.Sprintf(" %s+%d", caret, r.sess.SubagentCount)
-			}
+			subagents = fmt.Sprintf("%s+%d", caret, r.sess.SubagentCount)
 		}
-		lines = append(lines, runewidth.Truncate(row, w, "…"))
+		if lbl := registry.Label(r.sess.Source); lbl != "" {
+			lead += lbl + " "
+		}
+		lines = append(lines,
+			listRow(w, i == v.selected, dim(lead), plain(sessionTitle(r.sess))),
+			listRow(w, i == v.selected, dim(indent+facts(shortDate(r.sess.EndedAt, now), subagents,
+				projectName(r.sess.ProjectPath), tokenCount(v.tokens, v.staleUsage, r.sess.UUID)))))
 	}
 	return strings.Join(lines, "\n")
 }
 
+// sessionTitle is a session's title, or its id when it has none.
+func sessionTitle(s sessions.Session) string {
+	if t := oneLine(s.Title); t != "" {
+		return t
+	}
+	return shortID(s.UUID)
+}
+
+// tokenCount is a session's "1.2M tok", or "" without usage data.
+func tokenCount(tokens map[string]int64, stale map[string]bool, uuid string) string {
+	t, ok := tokens[uuid]
+	if !ok {
+		return ""
+	}
+	if stale[uuid] {
+		return humanTokens(t) + " tok, stale"
+	}
+	return humanTokens(t) + " tok"
+}
+
 func (v browseView) statusLine() string {
 	if v.err != nil {
-		return "⚠ " + v.err.Error()
+		return errorRow(v.err.Error())
 	}
-	return fmt.Sprintf("%d sessions · ↑/↓ navigate · ⏎ expand · ^R resume · tab switch view · esc quit", len(v.sessions))
+	rows := v.rows()
+	if v.selected >= len(rows) {
+		return statusRow("", hintTab, hintQuit)
+	}
+	hints := []hint{hintSelect, hintScroll}
+	if r := rows[v.selected]; !r.child && r.sess.SubagentCount > 0 {
+		hints = append(hints, hint{"Enter", "subagents"})
+	}
+	limit := 0
+	if len(v.sessions) >= browseListLimit {
+		limit = 1 // any list this long was cut
+	}
+	return statusRow(place(v.selected, len(rows), limit), append(hints, hintResume, hintTab, hintQuit)...)
 }
 
 // humanTokens compacts a token count for the list row ("1.2M", "34k").

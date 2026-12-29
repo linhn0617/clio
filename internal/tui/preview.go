@@ -2,14 +2,12 @@ package tui
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/sessions"
-	"github.com/linhn0617/clio/internal/termsafe"
 )
 
 // detailDebounce delays a selection-driven detail load (Search/Browse preview,
@@ -43,10 +41,6 @@ const (
 	previewHitBefore = 3
 	previewHitAfter  = 60
 )
-
-// previewMatchMarker prefixes the selected list row and the matched preview
-// message, so both stand out even on terminals without color.
-const previewMatchMarker = "▸ "
 
 // previewLoadedMsg carries the messages loaded for a preview pane. routeAll fans
 // every message out to all views, and Search and Browse share this type, so it is
@@ -95,38 +89,28 @@ func orBackground(ctx context.Context) context.Context {
 	return ctx
 }
 
-// renderPreview renders a session's messages for the right-hand pane, marking the
-// message whose in-session seq is markSeq (the selected hit). Pass markSeq < 0 to
-// mark nothing (e.g. the Browse preview, which has no specific hit).
-func renderPreview(msgs []sessions.Message, loadErr error, markSeq int) string {
-	if loadErr != nil {
-		return "preview error: " + loadErr.Error()
+// messageBlocks turns messages into pane blocks, marking the one whose in-session seq
+// is markSeq (the selected hit); markSeq < 0 marks none.
+func messageBlocks(msgs []sessions.Message, markSeq int) []block {
+	out := make([]block, len(msgs))
+	for i, m := range msgs {
+		out[i] = block{head: speaker(m.Role), text: m.Content, hit: m.Seq == markSeq}
 	}
-	if len(msgs) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	for _, m := range msgs {
-		marker := "  "
-		if m.Seq == markSeq {
-			marker = previewMatchMarker
-		}
-		b.WriteString(marker + m.Role + "\n")
-		b.WriteString(termsafe.Strip(m.Content) + "\n\n")
-	}
-	return b.String()
+	return out
 }
 
-// oneLine collapses text onto a single line for list rows.
-func oneLine(s string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(termsafe.Strip(s), "\r", " "), "\n", " ")
+func speaker(role string) string {
+	switch role {
+	case "user":
+		return "You"
+	case "assistant":
+		return "Assistant"
+	}
+	return oneLine(role)
 }
 
-// shortID abbreviates a session UUID for list rows.
-func shortID(uuid string) string {
-	uuid = termsafe.Strip(uuid)
-	if r := []rune(uuid); len(r) > 8 {
-		return string(r[:8])
-	}
-	return uuid
+// moreBlock ends a preview that was cut at its limit with where to read the rest. The id
+// is the full one: clio show looks a shortened id up in one source only.
+func moreBlock(sessionUUID string) block {
+	return block{text: "The preview ends here. For all of it:\nclio show " + sessionUUID}
 }

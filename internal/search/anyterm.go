@@ -184,10 +184,11 @@ func searchAny(ctx context.Context, database *db.DB, opt Options, ts []string) (
 		})
 	}
 	if len(ftsIDs) > 0 {
+		open, end := opt.hitMarks()
 		// The + keeps FTS5 from re-running the MATCH once per id.
-		q := `SELECT rowid, snippet(messages_fts,0,'[',']','…',64) FROM messages_fts
+		q := `SELECT rowid, snippet(messages_fts,0,?,?,'…',64) FROM messages_fts
 			WHERE messages_fts MATCH ? AND +rowid IN (` + placeholders(len(ftsIDs)) + `)`
-		if err := addSnippets(q, slices.Concat([]any{buildAnyMatchQuery(long)}, ftsIDs), false); err != nil {
+		if err := addSnippets(q, slices.Concat([]any{open, end, buildAnyMatchQuery(long)}, ftsIDs), false); err != nil {
 			return nil, false, err
 		}
 	}

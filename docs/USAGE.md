@@ -312,7 +312,7 @@ depends on the tab — see below).
 
 | Tab / 分頁 | English | 中文 |
 |------|---------|------|
-| **Search** | Live full-text search (debounced); the selected hit is highlighted in its surrounding turns | 即時全文搜尋（防抖）；選中的命中在前後 turn 中高亮 |
+| **Search** | Live full-text search; matched words are coloured, and the preview opens at the selected hit | 即時全文搜尋；搜尋詞會上色，右邊直接停在選中的那一句 |
 | **Browse** | Recent sessions; a parent that spawned subagents shows `▸+N` and expands to a message preview of the selection | 最近的 session；有子代理的母 session 顯示 `▸+N`，可展開；右邊預覽選取的訊息 |
 | **Activity** | Top files / commands / tools; drill into the sessions behind each entry | 最常動的檔／指令／工具；鑽進每項背後的 session |
 | **Ask** | A question's cited evidence groups with their windowed excerpts | 問題的帶引用證據組與加窗片段 |
@@ -320,18 +320,24 @@ depends on the tab — see below).
 | Key / 按鍵 | Action / 動作 |
 |-----|--------|
 | `Tab` / `Shift-Tab`, or `1`-`4` | Switch tabs (digits work on Browse/Activity) / 切換分頁（數字鍵在 Browse/Activity 有效） |
-| `↑` `↓` | Move the selection, on any tab / 移動選取（任一分頁） |
+| `↑` `↓`, `Home` / `End` | Move the selection, on any tab / 移動選取（任一分頁） |
+| `PgUp` / `PgDn`, `Shift-↑` / `Shift-↓` | Scroll the right pane, by page or by line / 捲動右邊窗格，一次一頁或一行 |
+| `Ctrl-W` / `Ctrl-U` | On Search/Ask, delete the last word / the whole query / 在 Search/Ask 刪掉最後一個詞／整段查詢 |
 | `j` / `k` | Move the selection on Browse/Activity (query text on Search/Ask) / 在 Browse/Activity 移動選取（在 Search/Ask 是查詢文字） |
-| `Enter` | On Browse, expand/collapse a parent's subagents / 在 Browse 展開或收合子代理 |
+| `Enter` | On Browse, expand/collapse a parent's subagents; on Ask, submit the question / 在 Browse 展開或收合子代理；在 Ask 送出問題 |
 | `Ctrl-R` | On Search/Browse, quit and print the command that resumes the selected session / 在 Search/Browse 離開，並印出接回選取 session 的指令 |
 | `Esc` / `Ctrl-C` | Quit, from any tab / 離開（任一分頁） |
 | `q` | Quit on Browse/Activity (it is query text on Search/Ask) / 在 Browse/Activity 離開（在 Search/Ask 是查詢文字） |
 
-`clio tui` takes no flags and opens like `search`: a quick incremental catch-up
+Colours come from your terminal's own palette, and `NO_COLOR` turns them off.
+
+`clio tui --source <tool>` shows another tool's sessions, or `all`. It opens like `search`: a quick incremental catch-up
 first (or it defers to a running MCP server), and if no index exists yet it exits
 with a hint to run `clio index`.
 
-`clio tui` 不吃旗標，開啟方式跟 `search` 一樣：先做一次增量補進度（若有在跑的 MCP
+顏色沿用終端機自己的配色，設了 `NO_COLOR` 就不上色。
+
+`clio tui --source <工具>` 改看其他工具的對話，`all` 是全部。開啟方式跟 `search` 一樣：先做一次增量補進度（若有在跑的 MCP
 server 就交給它），若還沒有索引會提示你先跑 `clio index`。
 
 ```bash

@@ -19,10 +19,10 @@ func TestBrowseRenderListShowsTokensAndStale(t *testing.T) {
 		staleUsage: map[string]bool{child.UUID: true},
 	}
 	out := v.renderList(120, 20)
-	if !strings.Contains(out, "[1.2M tok]") {
+	if !strings.Contains(out, "1.2M tok") {
 		t.Fatalf("top-level token column missing:\n%s", out)
 	}
-	if !strings.Contains(out, "[34k tok, stale]") {
+	if !strings.Contains(out, "34k tok, stale") {
 		t.Fatalf("child token+stale column missing:\n%s", out)
 	}
 }
@@ -35,7 +35,7 @@ func TestActivityRenderDrillShowsTokensAndStale(t *testing.T) {
 		drillStale:  map[string]bool{s1.UUID: true},
 	}
 	out := v.renderDrill()
-	if !strings.Contains(out, "[1.5k tok, stale]") {
+	if !strings.Contains(out, "1.5k tok, stale") {
 		t.Fatalf("drill token+stale suffix missing:\n%s", out)
 	}
 }

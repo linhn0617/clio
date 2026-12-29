@@ -134,6 +134,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		m.notice = ""
 		m.resumeGen++
+		if m.inputFocused() && (msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace) {
+			return m.routeActive(msg) // text, even when it spells the name of a key
+		}
 		switch msg.String() {
 		case "ctrl+r":
 			return m, m.lookupResume()
@@ -146,14 +149,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.active = (m.active - 1 + tabCount) % tabCount
 			return m, nil
 		case "q":
-			if !m.inputFocused() {
-				return m, tea.Quit
-			}
+			return m, tea.Quit
 		case "1", "2", "3", "4":
-			if !m.inputFocused() {
-				m.active = tab(msg.String()[0] - '1')
-				return m, nil
-			}
+			m.active = tab(msg.String()[0] - '1')
+			return m, nil
 		}
 		// Any key not consumed as a shortcut goes to the focused view.
 		return m.routeActive(msg)
@@ -202,15 +201,19 @@ func (m Model) View() string {
 
 func (m Model) tabBar() string {
 	if m.notice != "" { // in place of the labels: beside them it is cut at 80 columns
-		return clampRow("⚠ "+m.notice, m.width) + "\n"
+		return clampRow(errorStyle.Render(m.notice), m.width) + "\n"
 	}
 	var b strings.Builder
-	b.WriteString("clio ")
+	b.WriteString("clio")
 	for i, n := range tabNames {
 		if tab(i) == m.active {
-			b.WriteString(" [" + n + "]")
+			if noColor() {
+				b.WriteString(" [" + n + "]")
+			} else {
+				b.WriteString("  " + accentStyle.Render(n) + " ")
+			}
 		} else {
-			b.WriteString("  " + n)
+			b.WriteString("  " + dimStyle.Render(n) + " ")
 		}
 	}
 	return clampRow(b.String(), m.width) + "\n"

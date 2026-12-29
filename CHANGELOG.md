@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `clio tui`: PgUp and PgDn scroll the right pane by page, Shift-↑ and Shift-↓ by line.
+  Home and End jump to the ends of the list, and Ctrl-W and Ctrl-U delete a word or the
+  whole query.
+- `clio tui` lists show each conversation's date and project, and matched words are
+  coloured. The colours are the terminal's own; `NO_COLOR` turns them off.
+
+### Changed
+
+- The preview in `clio tui` opens at the matched text. It used to start a few messages
+  earlier, which often left the match below the screen.
+- Changing the query in `clio tui` cancels the search or question already running instead
+  of waiting for it.
+
+### Fixed
+
+- The space bar did nothing on the Search and Ask tabs of `clio tui`, so a query could
+  only be one word.
+- Text entered in one go that spells a key's name, such as `tab` or `up`, was taken as
+  that key in `clio tui`.
+- In `clio tui`, the divider between the panes was out of line under a Chinese, Japanese or Korean locale.
+
 ## [0.28.0] - 2026-12-29
 
 ### Added
