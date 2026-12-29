@@ -275,3 +275,11 @@ func (ing *Ingester) addAntigravitySource() {
 	}
 	ing.AddSource(antigravitySource{root: root})
 }
+
+// SessionIDFromPath returns the id of the session a transcript's path names, or "".
+func (ing *Ingester) SessionIDFromPath(path string) string {
+	if src := ing.sourceFor(path); src != nil {
+		return src.SessionIDFromPath(path)
+	}
+	return ""
+}

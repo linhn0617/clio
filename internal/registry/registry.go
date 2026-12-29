@@ -44,6 +44,9 @@ type Entry struct {
 	// indexes. nil means every .jsonl is. It lives here, not on the ingest adapter,
 	// so that doctor and ingest can share it.
 	IsTranscript func(root, path string) bool
+	// Compressed returns the transcript that path is a compressed form of, or "".
+	// clio does not read such files; doctor reports them. nil means the source has none.
+	Compressed func(root, path string) string
 }
 
 // Seed is the compile-time-static source list, seeded from the model
@@ -77,6 +80,7 @@ var Seed = []Entry{
 		RootDir:   config.CodexSessionsDir,
 
 		IsTranscript: IsCodexTranscript,
+		Compressed:   CodexCompressed,
 	},
 	{
 		Name:      model.SourceAntigravity,
@@ -163,6 +167,8 @@ type RootStatus struct {
 	Err       error // non-nil if the root resolver itself failed
 	// IsTranscript is the entry's Entry.IsTranscript.
 	IsTranscript func(root, path string) bool
+	// Compressed is the entry's Entry.Compressed.
+	Compressed func(root, path string) string
 }
 
 // Roots resolves and stats every registered source's root directory, in
@@ -171,7 +177,7 @@ func Roots() []RootStatus {
 	def := DefaultSource()
 	out := make([]RootStatus, 0, len(Seed))
 	for _, e := range Seed {
-		rs := RootStatus{Name: e.Name, Label: e.RootLabel, IsDefault: e.Name == def, IsTranscript: e.IsTranscript}
+		rs := RootStatus{Name: e.Name, Label: e.RootLabel, IsDefault: e.Name == def, IsTranscript: e.IsTranscript, Compressed: e.Compressed}
 		dir, err := e.RootDir()
 		if err != nil {
 			rs.Err = err
