@@ -140,7 +140,7 @@ func (v searchView) runSearch(g int) tea.Cmd {
 		if database == nil || strings.TrimSpace(q) == "" {
 			return searchResultsMsg{gen: g}
 		}
-		res, err := search.Search(ctx, database, search.Options{Query: q, Source: source, Limit: searchResultLimit})
+		res, err := search.Search(ctx, database, search.Options{Query: q, Source: source, Limit: searchResultLimit, PlainSnippets: true})
 		if err != nil {
 			return searchResultsMsg{gen: g, err: err}
 		}

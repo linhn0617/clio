@@ -174,14 +174,15 @@ func hybridQuery(ctx context.Context, database *db.DB, opt Options, long, short 
 	// usable context. 64 is SQLite's hard max for snippet()'s token-count argument
 	// and is enough to recover a readable window around the match.
 	q := `SELECT m.id, m.seq, m.session_uuid, COALESCE(s.project_path,''), COALESCE(s.parent_session,''), COALESCE(s.agent_type,''), COALESCE(s.source,'claude-code'), m.role, COALESCE(m.ts,0),
-		snippet(messages_fts,0,'[',']','…',64), bm25(messages_fts)
+		snippet(messages_fts,0,?,?,'…',64), bm25(messages_fts)
 		FROM messages_fts
 		JOIN messages m ON m.id = messages_fts.rowid
 		LEFT JOIN sessions s ON s.uuid = m.session_uuid
 		WHERE messages_fts MATCH ?` + shortClauses.String() + filt + `
 		ORDER BY bm25(messages_fts) LIMIT ?`
 
-	args := []any{matchExpr}
+	open, end := opt.hitMarks()
+	args := []any{open, end, matchExpr}
 	args = append(args, shortArgs...)
 	args = append(args, fargs...)
 	args = append(args, opt.Limit*overscan)

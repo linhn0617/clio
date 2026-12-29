@@ -111,11 +111,11 @@ func TestPreviewScrolls(t *testing.T) {
 func TestResultRowShowsTheMatch(t *testing.T) {
 	v := searchView{query: "needle", results: []searchHit{{
 		sessionUUID: "s1", project: "/home/dev/shop", ts: 1700000000,
-		snippet: "…" + strings.Repeat("filler ", 20) + "the [needle] is late",
+		snippet: "…" + strings.Repeat("filler ", 20) + "the needle is late",
 	}}}
 	out := v.renderList(40, 10)
-	if !strings.Contains(out, "needle") || strings.Contains(out, "[needle]") {
-		t.Fatalf("row should show the match without the index's brackets: %q", out)
+	if !strings.Contains(out, "the [needle]") { // in brackets: the test terminal has no color
+		t.Fatalf("row should show the match: %q", out)
 	}
 	if !strings.Contains(out, "shop") || !strings.Contains(out, "2023-11-1") {
 		t.Fatalf("row should show the project and the date: %q", out)
@@ -283,5 +283,98 @@ func TestAskCancelsTheReplacedQuestion(t *testing.T) {
 		if v, _ = v.Update(msg); v.err != nil {
 			t.Errorf("%s: a cancelled question must not show as an error", name)
 		}
+	}
+}
+
+// Symbols drawn as emoji by a variation selector take two cells, as the renderer
+// counts them; counting one lost the end of the row.
+func TestEmojiRowsKeepTheirEnd(t *testing.T) {
+	text := strings.Repeat("⚠️ ✔️ ", 9) + "END more"
+	for w := 10; w < 60; w++ {
+		var got string
+		for _, seg := range wrapLine(text, w) {
+			part := text[seg[0]:seg[1]]
+			if cellWidth(part) > w {
+				t.Fatalf("width %d: %q is %d wide", w, part, cellWidth(part))
+			}
+			got += part
+		}
+		if !strings.Contains(strings.ReplaceAll(got, " ", ""), "ENDmore") {
+			t.Fatalf("width %d lost text: %q", w, got)
+		}
+		if s := cut(text, w); cellWidth(s) > w {
+			t.Fatalf("cut to %d gave %d cells", w, cellWidth(s))
+		}
+		if s := cutLeft(text, w); cellWidth(s) > w || !strings.HasSuffix(s, "more") {
+			t.Fatalf("cutLeft to %d gave %q", w, s)
+		}
+	}
+}
+
+func rowText(spans []span) (s string) {
+	for _, sp := range spans {
+		s += sp.text
+	}
+	return s
+}
+
+func searchRow(t *testing.T, content, query string) string {
+	t.Helper()
+	d := testDB(t)
+	addSession(t, d, "s1", "/p")
+	addMsg(t, d, "s1", 0, "user", content)
+	v := searchView{db: d, query: query, gen: 1}
+	v, _ = v.Update(v.runSearch(1)())
+	if len(v.results) != 1 {
+		t.Fatalf("query %q: %d results, err %v", query, len(v.results), v.err)
+	}
+	return rowText(matchedSpans(v.results[0].snippet, matcher(query), 60))
+}
+
+// A row shows the message's own brackets and none of the index's.
+func TestResultRowKeepsTheTextsBrackets(t *testing.T) {
+	was := lipgloss.ColorProfile()
+	defer lipgloss.SetColorProfile(was)
+	lipgloss.SetColorProfile(1) // styled: the match is marked by color, not by text
+	for _, c := range []struct{ content, query string }{
+		{"use array[id] here", "id"},             // too short for the index
+		{"use array[index] here", "index"},       // marked by the index
+		{"the foobarbaz thing", "foobar barbaz"}, // two matches the index merges
+		{"use array[index] here", "index OR nothing"},
+	} {
+		if got := searchRow(t, c.content, c.query); got != c.content {
+			t.Errorf("query %q: row %q, want %q", c.query, got, c.content)
+		}
+	}
+}
+
+func TestMatchesAreMarkedWithoutColor(t *testing.T) {
+	if !noColor() {
+		t.Skip("the test terminal has color")
+	}
+	if got := searchRow(t, "run docker now", "docker"); got != "run [docker] now" {
+		t.Errorf("row = %q", got)
+	}
+	p := newPane([]block{{text: "run docker now", hit: true}}, matcher("docker"), 40, 5)
+	if out := p.view("", 5); !strings.Contains(out, "run [docker] now") {
+		t.Errorf("preview = %q", out)
+	}
+}
+
+// Overlapping words are one match, coloured to its end.
+func TestOverlappingWords(t *testing.T) {
+	if got := matcher("foobar barbaz").find("a foobarbaz b"); len(got) != 1 || got[0] != [2]int{2, 11} {
+		t.Fatalf("find = %v, want one match at 2-11", got)
+	}
+}
+
+// One endless line full of matches: the cost must grow with the line, not with its
+// length times its matches. The bound is loose on purpose.
+func TestLongLineWrapsQuickly(t *testing.T) {
+	line := strings.Repeat("e ", 300_000)
+	start := time.Now()
+	newPane([]block{{text: line, hit: true}}, matcher("e"), 60, 20)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("wrapping took %v", d)
 	}
 }

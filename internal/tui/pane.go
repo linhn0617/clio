@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -33,7 +34,7 @@ type pane struct {
 	top   int
 }
 
-func newPane(blocks []block, match *regexp.Regexp, w, h int) pane {
+func newPane(blocks []block, match words, w, h int) pane {
 	p := pane{width: max(w, 1)}
 	inner := max(p.width-cellWidth(selectionMarker), 1)
 	hitTop, matchRow := -1, -1
@@ -52,13 +53,16 @@ func newPane(blocks []block, match *regexp.Regexp, w, h int) pane {
 		}
 		text := strings.ReplaceAll(cleanText(b.text), "\t", "    ")
 		for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
-			var found [][]int
-			if match != nil {
-				found = match.FindAllStringIndex(line, -1)
-			}
+			line, found := match.mark(line)
 			for _, seg := range wrapLine(line, inner) {
 				row := paneRow{text: line[seg[0]:seg[1]], hit: b.hit}
+				for len(found) > 0 && found[0][1] <= seg[0] {
+					found = found[1:] // both lists are in order: done with this one
+				}
 				for _, f := range found {
+					if f[0] >= seg[1] {
+						break
+					}
 					if from, to := max(f[0], seg[0]), min(f[1], seg[1]); from < to {
 						row.marks = append(row.marks, [2]int{from - seg[0], to - seg[0]})
 					}
@@ -143,70 +147,121 @@ func wrapLine(s string, w int) [][2]int {
 	start := 0
 	for start < len(s) {
 		width, brk, end := 0, -1, len(s)
-		for i, r := range s[start:] {
-			at := start + i
-			rw := narrow.RuneWidth(r)
-			joined := strings.HasSuffix(s[start:at], "\u200d") // part of the emoji before it
-			if at > start && rw > 1 && !joined {
+		text := false // something other than leading spaces came before
+		for at := start; at < len(s); {
+			size, cw := cluster(s[at:])
+			if at > start && cw > 1 {
 				brk = at
 			}
-			if width+rw > w && at > start {
+			if width+cw > w && at > start {
 				end = at
-				if r != ' ' && brk > start {
+				if s[at] != ' ' && brk > start {
 					end = brk
 				}
 				break
 			}
-			width += rw
-			if r == ' ' && strings.TrimLeft(s[start:at], " ") != "" || rw > 1 {
-				brk = at + len(string(r))
+			width += cw
+			if s[at] != ' ' {
+				text = true
+			}
+			at += size
+			if s[at-size] == ' ' && text || cw > 1 {
+				brk = at
 			}
 		}
 		out = append(out, [2]int{start, end})
 		start = end
-		if end < len(s) {
-			start += len(s[end:]) - len(strings.TrimLeft(s[end:], " "))
+		for start < len(s) && s[start] == ' ' {
+			start++
 		}
 	}
 	return out
 }
 
-// matcher finds a query's words in text, or is nil when there are none.
-func matcher(query string) *regexp.Regexp {
-	var alts []string
+// words finds a query's words in text.
+type words []*regexp.Regexp
+
+func matcher(query string) words {
+	var out words
 	for _, t := range search.Terms(query) {
-		if t = strings.TrimSpace(t); t != "" {
-			alts = append(alts, regexp.QuoteMeta(t))
+		if t = strings.TrimSpace(t); t == "" {
+			continue
+		}
+		if re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(t)); err == nil { // not valid UTF-8 otherwise
+			out = append(out, re)
 		}
 	}
-	if len(alts) == 0 {
-		return nil
+	return out
+}
+
+// find returns the byte ranges of the words in s, in order, overlapping ones merged.
+func (ws words) find(s string) [][2]int {
+	var all [][2]int
+	for _, re := range ws {
+		for _, f := range re.FindAllStringIndex(s, -1) {
+			all = append(all, [2]int{f[0], f[1]})
+		}
 	}
-	re, err := regexp.Compile("(?i)" + strings.Join(alts, "|"))
-	if err != nil { // invalid UTF-8 in the query
-		return nil
+	slices.SortFunc(all, func(a, b [2]int) int { return a[0] - b[0] })
+	var out [][2]int
+	for _, f := range all {
+		if n := len(out); n > 0 && f[0] < out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], f[1])
+		} else {
+			out = append(out, f)
+		}
 	}
-	return re
+	return out
+}
+
+// mark finds the words in s. Without color it also puts them in brackets, and the
+// ranges returned include those.
+func (ws words) mark(s string) (string, [][2]int) {
+	found := ws.find(s)
+	if len(found) == 0 || !noColor() {
+		return s, found
+	}
+	var b strings.Builder
+	at := 0
+	for i, f := range found {
+		b.WriteString(s[at:f[0]])
+		found[i][0] = b.Len()
+		b.WriteString("[" + s[f[0]:f[1]] + "]")
+		found[i][1] = b.Len()
+		at = f[1]
+	}
+	b.WriteString(s[at:])
+	return b.String(), found
 }
 
 // matchedSpans cuts a snippet to w cells around its first match and splits it at the
 // matched words.
-func matchedSpans(snippet string, match *regexp.Regexp, w int) []span {
-	s := oneLine(snippet)
-	if match == nil {
-		return []span{plain(cut(s, w))}
+func matchedSpans(snippet string, match words, w int) []span {
+	s, found := match.mark(oneLine(snippet))
+	if len(found) > 0 && cellWidth(s[:found[0][1]]) > w-1 {
+		from := found[0][0]
+		before := "…" + strings.TrimPrefix(cutLeft(s[:from], max(w/4, 1)), "…")
+		s = before + s[from:]
+		for i := range found {
+			found[i][0] += len(before) - from
+			found[i][1] += len(before) - from
+		}
 	}
-	// The index puts matches in brackets; colour does that here.
-	s = regexp.MustCompile(`\[(`+match.String()+`)\]`).ReplaceAllString(s, "$1")
-	if f := match.FindStringIndex(s); f != nil && cellWidth(s[:f[1]]) > w-1 {
-		s = "…" + strings.TrimPrefix(cutLeft(s[:f[0]], max(w/4, 1)), "…") + s[f[0]:]
-	}
+	whole := len(s)
 	s = cut(s, w)
+	keep := len(s)
+	if keep < whole {
+		keep = len(strings.TrimSuffix(s, "…"))
+	}
 	var out []span
 	at := 0
-	for _, f := range match.FindAllStringIndex(s, -1) {
-		out = append(out, plain(s[at:f[0]]), span{s[f[0]:f[1]], matchStyle})
-		at = f[1]
+	for _, f := range found {
+		if f[0] >= keep {
+			break
+		}
+		to := min(f[1], keep)
+		out = append(out, plain(s[at:f[0]]), span{s[f[0]:to], matchStyle})
+		at = to
 	}
 	return append(out, plain(s[at:]))
 }

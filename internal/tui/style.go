@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/linhn0617/clio/internal/termsafe"
 )
@@ -32,23 +32,27 @@ func noColor() bool { return accentStyle.Render("x") == "x" }
 // so both stand out even on terminals without color.
 const selectionMarker = "▌ "
 
-// narrow counts box-drawing and similar characters as one cell in every locale, as
-// lipgloss and the renderer do. The package default counts two under a CJK locale,
-// which misaligned the panes.
-var narrow = func() *runewidth.Condition {
-	c := runewidth.NewCondition()
-	c.EastAsianWidth = false
-	return c
-}()
-
+// cellWidth is the width of text on screen. Every width in this package comes from the
+// ansi package, as in lipgloss and the renderer: go-runewidth counts box-drawing
+// characters as two cells under a CJK locale, and symbols such as ⚠️ as one.
 func cellWidth(s string) int { return lipgloss.Width(s) }
+
+// cluster is the length in bytes and the width of the first character s shows, which
+// can be several runes long.
+func cluster(s string) (size, width int) {
+	if s[0] < utf8.RuneSelf && (len(s) == 1 || s[1] < utf8.RuneSelf) {
+		return 1, 1
+	}
+	c, width := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+	return len(c), width
+}
 
 // cut shortens unstyled text to w cells, with an ellipsis where text was dropped.
 func cut(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	return narrow.Truncate(s, w, "…")
+	return ansi.Truncate(s, w, "…")
 }
 
 // cutLeft is cut at the other end, for text whose end tells more: a path, or a query
@@ -57,18 +61,15 @@ func cutLeft(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	if narrow.StringWidth(s) <= w {
+	width := cellWidth(s)
+	if width <= w {
 		return s
 	}
-	at, left := len(s), w-1
-	for at > 0 {
-		r, size := utf8.DecodeLastRuneInString(s[:at])
-		if left -= narrow.RuneWidth(r); left < 0 {
-			break
-		}
-		at -= size
+	for s != "" && width > w-1 {
+		size, cw := cluster(s)
+		s, width = s[size:], width-cw
 	}
-	return "…" + s[at:]
+	return "…" + s
 }
 
 // span is a piece of a row with its style.

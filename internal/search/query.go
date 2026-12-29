@@ -19,6 +19,15 @@ type Options struct {
 	Ran               string // restrict to sessions that ran a command containing this substring
 	MaxPerSession     int    // cap candidates per session in Retrieve (0 = no cap)
 	Source            string // "" / "claude-code" (default) | "codex" | "antigravity" | "all"
+	PlainSnippets     bool   // leave out the brackets around matches, which read like the text's own
+}
+
+// hitMarks is what a snippet puts around a match.
+func (o Options) hitMarks() (open, end string) {
+	if o.PlainSnippets {
+		return "", ""
+	}
+	return "[", "]"
 }
 
 // Result is one matched message.
