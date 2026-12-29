@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Codex can replace an old rollout with rollout-*.jsonl.zst, which clio does not
@@ -17,8 +18,9 @@ func TestCompressedCodexTranscripts(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		files     []string
-		tracked   string // a source_file already in the index
-		missing   bool   // and marked as gone from disk
+		tracked   string        // a source_file already in the index
+		missing   bool          // and marked as gone from disk
+		written   time.Duration // how long after indexing the compressed file is dated
 		forgotten string
 		found     bool
 		ok        bool
@@ -30,6 +32,11 @@ func TestCompressedCodexTranscripts(t *testing.T) {
 			found: true, ok: true, want: []string{"1 indexed before", "--purge-missing"}},
 		{name: "indexed before and marked missing", files: []string{plain + ".zst"}, tracked: plain, missing: true,
 			found: true, ok: true, want: []string{"1 indexed before", "--purge-missing"}},
+		{name: "indexed in part", files: []string{plain + ".zst"}, tracked: plain, missing: true, written: time.Second,
+			found: true, want: []string{"1 changed after being indexed", plain + ".zst", "zstd -d"}},
+		// The zstd command keeps whole seconds only.
+		{name: "indexed before, date without its fraction", files: []string{plain + ".zst"}, tracked: plain, written: -time.Millisecond,
+			found: true, ok: true, want: []string{"1 indexed before"}},
 		{name: "one of each", files: []string{plain + ".zst", "rollout-other.jsonl.zst"}, tracked: plain,
 			found: true, want: []string{"1 not in the index", "rollout-other.jsonl.zst", "1 indexed before"}},
 		{name: "plain copy beside it", files: []string{plain, plain + ".zst"}},
@@ -64,8 +71,14 @@ func TestCompressedCodexTranscripts(t *testing.T) {
 				if tc.missing {
 					missingAt = 1
 				}
-				if _, err := d.Exec(`INSERT INTO ingest_state (source_file, last_size, last_mtime, last_byte_offset, tail_fingerprint, last_ingested_at, source_missing_at) VALUES (?, 3, 0, 3, '', 0, ?)`,
-					filepath.Join(day, tc.tracked), missingAt); err != nil {
+				// Codex gives the compressed file the modification time of the original.
+				at := time.Unix(1_750_000_000, int64(time.Millisecond))
+				zst := filepath.Join(day, tc.tracked+".zst")
+				if err := os.Chtimes(zst, at.Add(tc.written), at.Add(tc.written)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := d.Exec(`INSERT INTO ingest_state (source_file, last_size, last_mtime, last_byte_offset, tail_fingerprint, last_ingested_at, source_missing_at) VALUES (?, 3, ?, 3, '', 0, ?)`,
+					filepath.Join(day, tc.tracked), at.UnixNano(), missingAt); err != nil {
 					t.Fatal(err)
 				}
 			}

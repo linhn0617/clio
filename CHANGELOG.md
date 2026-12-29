@@ -11,8 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `clio doctor` reports Codex transcripts that exist only as `rollout-*.jsonl.zst`,
   which clio cannot read. Codex has an option, off by default, that compresses
-  conversations older than a week. The check warns about those not in the index and says
-  how to index them; those indexed before are only listed.
+  conversations older than a week. The check warns about those not in the index, or
+  changed after they were last indexed, and says how to index them; the others are only
+  listed.
 
 ## [0.27.1] - 2026-12-29
 

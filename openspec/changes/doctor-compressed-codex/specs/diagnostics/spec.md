@@ -3,9 +3,10 @@
 ### Requirement: doctor reports compressed transcripts
 `clio doctor` SHALL report the transcripts below an available source root that exist only in
 a compressed form the source's registry entry declares and clio does not read. The `codex`
-entry declares `rollout-*.jsonl.zst`. A file whose transcript is not in the index SHALL fail
-the check, and the detail SHALL give the number, one path and how to index it. Files whose
-transcript was indexed before SHALL be counted without failing the check. A file with its
+entry declares `rollout-*.jsonl.zst`. A file whose transcript is not in the index, or
+whose modification time differs from the one recorded when it was last indexed, SHALL fail
+the check, and the detail SHALL give the number, one path and how to index it. The other
+files SHALL be counted without failing the check. A file with its
 uncompressed transcript beside it, a file of a forgotten session and any other file SHALL NOT
 be reported. The check SHALL NOT be printed when there is nothing to report.
 
@@ -17,9 +18,15 @@ be reported. The check SHALL NOT be printed when there is nothing to report.
 
 #### Scenario: A conversation compressed after clio indexed it
 
-- **WHEN** the `.jsonl` was indexed and Codex has since replaced it with `rollout-*.jsonl.zst`
+- **WHEN** the `.jsonl` was indexed, did not change afterwards, and Codex has since replaced it with `rollout-*.jsonl.zst`
 - **THEN** `doctor` SHALL list it without failing this check, and SHALL say that
   `clio index --purge-missing` would drop it
+
+#### Scenario: A conversation continued after clio indexed it, then compressed
+
+- **WHEN** the `.jsonl` was indexed, was written to afterwards, and Codex replaced it with
+  `rollout-*.jsonl.zst` before the next index run
+- **THEN** `doctor` SHALL warn that it changed after being indexed
 
 #### Scenario: Other files under the Codex root
 

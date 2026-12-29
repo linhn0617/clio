@@ -388,19 +388,25 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 	}
 
 	// Listed only when there are any: a Codex option, off by default, makes them.
-	if unread, indexed, cerr := compressedTranscripts(database, otherRoots); cerr != nil {
+	if unread, partial, indexed, cerr := compressedTranscripts(database, otherRoots); cerr != nil {
 		add("compressed transcripts", false, cerr.Error())
-	} else if len(unread) > 0 || indexed > 0 {
+	} else if len(unread)+len(partial)+indexed > 0 {
 		var parts []string
 		if len(unread) > 0 {
-			parts = append(parts, fmt.Sprintf("%d not in the index, which clio cannot read (e.g. %s); to index one, run `zstd -d <file>`, then `clio index`",
-				len(unread), unread[0]))
+			parts = append(parts, fmt.Sprintf("%d not in the index (e.g. %s)", len(unread), unread[0]))
+		}
+		if len(partial) > 0 {
+			parts = append(parts, fmt.Sprintf("%d changed after being indexed (e.g. %s)", len(partial), partial[0]))
+		}
+		gap := len(parts) > 0
+		if gap {
+			parts = append(parts, "clio cannot read compressed files: run `zstd -d <file>` on each, then `clio index`")
 		}
 		if indexed > 0 {
 			parts = append(parts, fmt.Sprintf("%d indexed before being compressed (`clio index --purge-missing` would drop them)", indexed))
 		}
 		// Integration: the detail has the remedy, `clio index --full` is not one.
-		out = append(out, Result{Name: "compressed transcripts", OK: len(unread) == 0, Detail: strings.Join(parts, "; "), Integration: true})
+		out = append(out, Result{Name: "compressed transcripts", OK: !gap, Detail: strings.Join(parts, "; "), Integration: true})
 	}
 
 	// DB size warning vs source size.
@@ -825,12 +831,14 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 }
 
 // compressedTranscripts finds the transcripts that exist only in a compressed form
-// clio does not read: the files whose session is not in the index, and the number of
-// those indexed before they were compressed. Forgotten sessions are left out.
-func compressedTranscripts(database *db.DB, roots []registry.RootStatus) (unread []string, indexed int, err error) {
+// clio does not read: the files whose session is not in the index, those written to
+// after they were last indexed, and the number of those the index has in full.
+// Compressing keeps the modification time, so an unchanged one means nothing was
+// added; it is compared in seconds, as the zstd command drops the rest. Forgotten sessions are left out.
+func compressedTranscripts(database *db.DB, roots []registry.RootStatus) (unread, partial []string, indexed int, err error) {
 	forgotten, err := ingest.NewWithBuiltinSources(database, nil).ForgottenFiles()
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	for _, rs := range roots {
 		if rs.Compressed == nil || !rs.Exists {
@@ -848,22 +856,28 @@ func compressedTranscripts(database *db.DB, roots []registry.RootStatus) (unread
 			if _, serr := os.Stat(plain); serr == nil {
 				return nil // indexed from the plain file, which Codex prefers too
 			}
-			var n int
-			if err = database.QueryRow(`SELECT count(*) FROM ingest_state WHERE source_file = ?`, plain).Scan(&n); err != nil {
-				return err
-			}
-			if n > 0 {
-				indexed++
-			} else {
+			var mtime int64
+			serr := database.QueryRow(`SELECT last_mtime FROM ingest_state WHERE source_file = ?`, plain).Scan(&mtime)
+			if errors.Is(serr, sql.ErrNoRows) {
 				unread = append(unread, path)
+				return nil
+			}
+			if serr != nil {
+				err = serr
+				return serr
+			}
+			if fi, ierr := d.Info(); ierr != nil || fi.ModTime().Unix() != time.Unix(0, mtime).Unix() {
+				partial = append(partial, path)
+			} else {
+				indexed++
 			}
 			return nil
 		})
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 	}
-	return unread, indexed, nil
+	return unread, partial, indexed, nil
 }
 
 // claudeDirStatus judges the ~/.claude/projects presence check. Its absence is only a
