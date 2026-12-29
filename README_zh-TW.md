@@ -64,7 +64,7 @@ clio 主要缺的是語意搜尋，agentsview、cass、claude-history 和 claude
 
 **1. 安裝執行檔**
 
-**預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（目前為 [**v0.27.0**](https://github.com/linhn0617/clio/releases/tag/v0.27.0)；macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，用 `SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，後面的指令都以 `clio` 稱呼它：
+**預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（目前為 [**v0.27.1**](https://github.com/linhn0617/clio/releases/tag/v0.27.1)；macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，用 `SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，後面的指令都以 `clio` 稱呼它：
 
 ```
 # macOS（Apple silicon；Intel 用 clio-darwin-amd64）
@@ -92,7 +92,7 @@ brew install linhn0617/tap/clio
 **或用 `go install`：**
 
 ```
-go install github.com/linhn0617/clio/cmd/clio@v0.27.0   # 或用 @latest 取得最新
+go install github.com/linhn0617/clio/cmd/clio@v0.27.1   # 或用 @latest 取得最新
 ```
 
 這會把 `clio` 放進 `$(go env GOPATH)/bin`，確認該目錄在 `PATH` 裡。
