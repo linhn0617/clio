@@ -26,6 +26,17 @@ jobs:
         # -timeout 20m: under -race the ingest package took 389s (Go 1.27) and 278s (Go 1.26)
         # in CI run 42358286981 (2026-11-07); Go's per-binary default of 10m left little room.
         run: go test -race -timeout 20m ./...
+      - name: Redaction neighbours, full rounds
+        # Under -race these tests run 400 rounds of 4,000 and skip the missing-rule control
+        # (4,000 rounds took 219s with -race in a local run on 2026-12-29, 10-16s without).
+        # This step is in the required "test" job so that a failure blocks a merge.
+        # The greps fail the step if a rename ever leaves -run with nothing to select.
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -timeout 10m -v -run 'TestRedactNeighbours' ./internal/ingest | tee neighbours.log
+          grep -q -- '--- PASS: TestRedactNeighboursKeepWhatTheBaselineHides' neighbours.log
+          grep -q -- '--- PASS: TestRedactNeighboursReachEveryRule' neighbours.log
 
   # The minimum Go in go.mod, kept apart so the required "test" check keeps its name.
   test-go1_26:

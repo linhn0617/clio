@@ -5,8 +5,11 @@
 // they were when the copy was taken next to the rules as they are now.
 //
 // Run `go generate ./internal/ingest` only after a change to the rules has passed
-// TestRedactNeighboursKeepWhatTheBaselineHides against the old copy and the texts it
-// newly hides have been looked at. Regenerating first would hide a regression.
+// TestRedactNeighboursKeepWhatTheBaselineHides against the old copy, in a commit of its
+// own. Regenerating first would hide a regression. When a change is meant to hide less
+// (a fix for text that was hidden without need), the test fails on purpose: quote the
+// failing rounds in the pull request, have them accepted there, and only then take the
+// new baseline.
 package main
 
 import (
