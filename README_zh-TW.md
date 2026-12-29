@@ -1,8 +1,8 @@
 # clio
 
-**找回你和 Claude Code 聊過的任何事。**
+**搜尋你和 Claude Code 過去的對話。**
 
-Claude Code 每次開新對話，都不記得以前聊過什麼。clio 就像幫它準備一本筆記本：把過去的對話存一份在你自己的電腦上，你可以查，Claude 也可以自己查。
+在 Claude Code 開新對話時，它看不到以前的對話內容。clio 就像一本對話筆記本：把過去的對話存一份在你自己的電腦上，你可以查，Claude 也可以自己查。
 
 [English](./README.md) | 繁體中文
 
@@ -13,10 +13,10 @@ Claude Code 每次開新對話，都不記得以前聊過什麼。clio 就像幫
 | 你想知道… | 有了 clio |
 |---|---|
 | 「上個月那個登入 bug 是怎麼修的？」 | 直接問 Claude，它會翻舊對話，再根據內容回答你 |
-| 「我昨天做到哪？」 | 開新對話時，會先附上這個專案的近況摘要 |
-| 「那件事是在哪個對話講的？」 | 在終端機搜尋，再貼上它印出的指令，就能接回那段對話 |
-| 「Claude 以前動過這個檔案嗎？」 | clio 有這個檔案的紀錄時，Claude 讀檔案之前會先看到 |
-| 「我的 token 用到哪去了？」 | `clio usage` 依對話、專案或模型列給你看 |
+| 「我昨天做到哪？」 | 開新對話直接問。對話一開始，Claude 就會拿到這個專案的近況摘要 |
+| 「那件事是在哪個對話講的？」 | 在終端機搜尋，再貼上它印出的指令，就能接回那段對話（Claude Code 還沒刪掉它的話） |
+| 「Claude 以前動過這個檔案嗎？」 | Claude 讀檔案之前，通常會先看到哪些舊對話動過它 |
+| 「我的 token（AI 用量的計算單位）用到哪去了？」 | `clio usage` 依對話、專案或模型列給你看 |
 
 ![在終端機執行 clio：建立索引、搜尋、提問、列出對話](./docs/demo/demo.gif)
 
@@ -24,12 +24,12 @@ Claude Code 每次開新對話，都不記得以前聊過什麼。clio 就像幫
 
 - **舊對話會消失。** Claude Code 預設 30 天後就刪掉。clio 已經存下來的，之後還是搜得到。
 - **不用同一件事講兩次。** 以前做過的決定，Claude 可以自己查。
-- **看到的是原話。** 搜到的是對話原文，不是 AI 寫的摘要。
+- **看到的是原話。** 搜到的是對話原文，clio 不會改寫或摘要。
 - **資料留在你的電腦。** 不用註冊、沒有雲端、不回傳使用資料，clio 本身也不呼叫任何 AI 模型。
 
 ## 安裝
 
-需要先裝好 [Claude Code](https://code.claude.com/docs)，支援 macOS、Linux、Windows。
+需要先裝好 [Claude Code](https://code.claude.com/docs)，支援 macOS、Linux、Windows。下面的指令都貼到終端機執行（Mac 上是「終端機」這個 App）。
 
 **1. 下載 clio**（macOS 與 Linux，使用 [Homebrew](https://brew.sh)）：
 
@@ -37,7 +37,7 @@ Claude Code 每次開新對話，都不記得以前聊過什麼。clio 就像幫
 brew install linhn0617/tap/clio
 ```
 
-如果 Homebrew 說這個 tap 尚未信任，先執行 `brew trust linhn0617/tap` 再裝一次。
+Homebrew 可能會說不信任這個來源（它稱為 tap），這時先執行 `brew trust linhn0617/tap` 再裝一次。
 
 Windows，或沒有 Homebrew：[下載檔案](https://github.com/linhn0617/clio/releases/latest)，再照[這裡的步驟](./docs/DETAILS_zh-TW.md#安裝細節)做。
 
@@ -60,7 +60,7 @@ clio setup
 ```
 clio search "登入 bug"         # 找出有這些字的地方
 clio ask "登入 bug 怎麼修的"    # 收集最相關的幾段原文
-clio show <id>                # 讀完整段對話
+clio show <id>                # 讀完整段對話，id 是每筆搜尋結果最前面那串
 clio tui                      # 在一個畫面裡瀏覽全部
 ```
 
@@ -73,7 +73,7 @@ clio tui                      # 在一個畫面裡瀏覽全部
 | 你想要… | 可以看 |
 |---|---|
 | 讓 Claude 搜尋對話原文，資料全留在自己電腦，也不必下載模型 | **clio** |
-| 網頁或桌面程式、費用圖表、支援 50 種以上的 coding agent | [agentsview](https://github.com/kenn-io/agentsview) |
+| 網頁或桌面程式、費用圖表、支援 50 種以上的 coding agent（像 Claude Code 這類工具） | [agentsview](https://github.com/kenn-io/agentsview) |
 | 讓 AI 替每段對話寫筆記，再帶進下一段對話 | [claude-mem](https://github.com/thedotmack/claude-mem) |
 | 一次搜尋好幾台電腦、很多種 agent | [cass](https://github.com/Dicklesworthstone/coding_agent_session_search) |
 | 讓 agent 刻意記下決策，並透過 Git 分享 | [engram](https://github.com/Gentleman-Programming/engram) |
@@ -81,13 +81,13 @@ clio tui                      # 在一個畫面裡瀏覽全部
 
 **clio 做不到的：** 依意思搜尋。對話裡寫的是「登入」，你搜「sign-in」，就可能找不到。讓 Claude 幫你搜時，可以請它換幾個說法試試。
 
-功能有重疊：agentsview、cass、claude-history 也能在你的電腦上搜尋對話原文。詳見[完整比較](./docs/DETAILS_zh-TW.md#clio-和同類工具的比較)（2026 年 12 月的資料）。
+功能有重疊。agentsview、cass、claude-history 也能在你的電腦上搜尋對話原文，關鍵字搜尋同樣不必下載模型，也都能讓 agent 來搜。agentsview、cass、claude-mem 也能依意思搜尋。詳見[完整比較](./docs/DETAILS_zh-TW.md#clio-和同類工具的比較)（2026 年 12 月的資料）。
 
 ## 安全嗎？
 
 - clio 只讀取你的對話檔，絕不修改。
 - 存進去之前，會先遮掉它認得的密碼和金鑰。它不可能每個都認得，所以不要只靠這一層。
-- 不想被存的內容，用 `<private>…</private>` 包起來。想從 clio 刪掉某段對話，用 `clio forget <id>`。
+- 不想被存的內容，在跟 Claude 說的時候用 `<private>…</private>` 包起來：Claude 還是看得到，但 clio 不會存。想從 clio 刪掉某段對話，用 `clio forget <id>`。
 - Claude 從 clio 查到的內容會成為你和它對話的一部分，和它讀到的其他東西一樣。
 - 你把 clio 接上哪個程式，那個程式就讀得到裡面的所有對話。
 
@@ -95,7 +95,7 @@ clio tui                      # 在一個畫面裡瀏覽全部
 
 ## 補充
 
-- **Codex CLI 和 Antigravity CLI** 的對話也能搜，搜尋時加上 `--source codex` 或 `--source antigravity`。
+- **Codex CLI 和 Antigravity CLI**（OpenAI 和 Google 的 coding agent）的對話也能搜，搜尋時加上 `--source codex` 或 `--source antigravity`。
 - **怪怪的？** 執行 `clio doctor`，它會檢查安裝狀況並告訴你怎麼修。
 - **想看細節？** [索引哪些內容、如何保持更新、Claude 拿到哪些工具](./docs/DETAILS_zh-TW.md)。
 

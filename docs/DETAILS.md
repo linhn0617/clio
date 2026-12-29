@@ -51,6 +51,8 @@ Entries about other projects come from their READMEs, docs and source code as of
 
 **1. Install the binary**
 
+In short: download one file, name it `clio`, and put it in a folder where your terminal looks for programs (your `PATH`).
+
 **Prebuilt (recommended)** — download the asset for your platform from the [latest release](https://github.com/linhn0617/clio/releases/latest) (macOS/Linux `amd64`+`arm64`, Windows `amd64`), verify it against `SHASUMS256.txt`, then rename it to `clio` (`clio.exe` on Windows) and put it on your `PATH`; the commands below all call it `clio`:
 
 ```

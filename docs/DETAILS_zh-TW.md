@@ -51,6 +51,8 @@ clio 主要缺的是語意搜尋，agentsview、cass、claude-history 和 claude
 
 **1. 安裝執行檔**
 
+簡單說：下載一個檔案，改名為 `clio`，放進終端機會去找程式的資料夾（也就是 `PATH`）。
+
 **預編譯（推薦）** —— 從 [最新 release](https://github.com/linhn0617/clio/releases/latest)（macOS/Linux `amd64`+`arm64`、Windows `amd64`）下載你平台的檔案，用 `SHASUMS256.txt` 驗證後改名為 `clio`（Windows 為 `clio.exe`）並放進 `PATH`，後面的指令都以 `clio` 稱呼它：
 
 ```
