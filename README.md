@@ -29,6 +29,7 @@ A new Claude Code chat does not see what earlier chats said, and the old ones ar
 - **No more explaining things twice.** Claude can look up what you decided before.
 - **You see the real words.** Results are quotes from the chat. clio does not reword or summarize them.
 - **It stays on your computer.** No account, no cloud, no telemetry, and clio itself calls no AI model.
+- **You decide what it keeps.** `clio forget <id>` deletes a chat from clio and keeps it from being copied again. Claude Code's own chat files are not touched.
 - **Claude reads less when it looks back.** We asked Claude 40 questions about old chats, over 4.7 GB of real chat history, once with clio and once with only the chat files to search by itself. With clio it read about half as many tokens (108,000 against 200,000 per question, counting what is read again on every step), cost about a quarter less, and named the right chat as its answer 32 times against 29. This was one run with Claude Sonnet on one person's history, and the 40 answers lie in 5 chats, so take it as a rough size, not a promise. The numbers leave out what clio adds by itself in everyday use: the short recap at the start of each chat, and a note on a file's past before Claude reads it.
 
 ## Install
