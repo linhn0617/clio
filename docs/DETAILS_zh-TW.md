@@ -128,7 +128,8 @@ clio tui                        # 互動式儀表板：搜尋／瀏覽／活動�
 clio search "驗證 流程"          # 全文搜尋（中文 + 程式碼）
 clio ask "那個 auth bug 怎麼修的"        # 針對問題的帶引用證據包（不生成）
 clio list --since 7d --touched auth.ts   # 瀏覽最近 session，依活動過濾
-clio show <session-id>          # 印出完整對話（markdown|json|raw）
+clio show <session-id>          # 印出完整對話（markdown|html|json|raw）
+clio show <id> --format html --output chat.html  # 存成一個可分享的檔案；分享前先看過，機密不保證全部遮到
 clio show <id> --include-subagents         # ...並內嵌其 Claude Code 子代理逐字稿
 clio activity --by file --since 7d        # 動過的檔／跑過的指令／用過的工具
 clio search "race" --source codex          # 也索引／搜尋 OpenAI Codex CLI 歷史（opt-in；預設只看 Claude Code）

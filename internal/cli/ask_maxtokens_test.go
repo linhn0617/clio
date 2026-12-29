@@ -66,6 +66,16 @@ func runAskCapturingStdout(t *testing.T, seed func(d *db.DB), args ...string) []
 // runSeededCapturingStdout is runAskCapturingStdout for any command that reads the index.
 func runSeededCapturingStdout(t *testing.T, cmd *cobra.Command, seed func(d *db.DB), args ...string) []byte {
 	t.Helper()
+	raw, err := runSeeded(t, cmd, seed, args...)
+	if err != nil {
+		t.Fatalf("%s: %v", cmd.Name(), err)
+	}
+	return raw
+}
+
+// runSeeded is runSeededCapturingStdout for a command that may fail.
+func runSeeded(t *testing.T, cmd *cobra.Command, seed func(d *db.DB), args ...string) ([]byte, error) {
+	t.Helper()
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	if _, err := config.EnsureDataDir(); err != nil {
 		t.Fatal(err)
@@ -112,13 +122,10 @@ func runSeededCapturingStdout(t *testing.T, cmd *cobra.Command, seed func(d *db.
 	os.Stdout = origStdout
 
 	raw, readErr := io.ReadAll(r)
-	if execErr != nil {
-		t.Fatalf("%s: %v", cmd.Name(), execErr)
-	}
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	return raw
+	return raw, execErr
 }
 
 // The text view prints one short line per excerpt; that line must still show

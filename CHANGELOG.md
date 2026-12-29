@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `clio show <id> --format html --output chat.html` saves a conversation as one HTML file to
+  open in a browser or hand to a colleague. The file runs no script and loads nothing
+  from the network. `--no-tool-output` and `--include-subagents` work as in the other
+  formats. The project's full path and the resume command are left out, and a
+  message with terminal control characters, which can keep a secret from being masked, is
+  replaced by a notice. Read the
+  file before sharing it: clio masks the secrets it recognises, not every one.
+- `clio show --output <file>` writes any format to a file, which is replaced only when the
+  whole output could be built. On macOS and Linux only you can read the file.
 - `clio doctor` reports Codex transcripts that exist only as `rollout-*.jsonl.zst`,
   which clio cannot read. Codex has an option, off by default, that compresses
   conversations older than a week. The check warns about those not in the

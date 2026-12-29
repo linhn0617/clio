@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -29,14 +33,19 @@ func newShowCmd() *cobra.Command {
 		limit            int
 		includeSubagents bool
 		source           string
+		output           string
 	)
 	cmd := &cobra.Command{
 		Use:   "show <session-uuid-or-prefix>",
 		Short: "Print a full session",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			if err := validateSource(source); err != nil {
 				return err
+			}
+			format = resolveShowFormat(format, jsonFlag)
+			if !slices.Contains([]string{"markdown", "", "html", "json", "raw"}, format) {
+				return fmt.Errorf("invalid --format %q (markdown|html|json|raw)", format)
 			}
 			database, err := openAndCatchUp()
 			if err != nil {
@@ -48,7 +57,6 @@ func newShowCmd() *cobra.Command {
 			if err != nil {
 				return resolveError(err)
 			}
-			format = resolveShowFormat(format, jsonFlag)
 			// An unreadable setting only drops the retention hint from the note.
 			_, retention, rerr := database.RawRetention(cmd.Context())
 			if rerr != nil {
@@ -57,7 +65,7 @@ func newShowCmd() *cobra.Command {
 			if limit <= 0 {
 				limit = defaultShowMessages
 			}
-			msgs, _, err := sessions.GetMessages(cmd.Context(), database, sess.UUID, 0, limit, !noToolOutput, true)
+			msgs, more, err := sessions.GetMessages(cmd.Context(), database, sess.UUID, 0, limit, !noToolOutput, true)
 			if err != nil {
 				return err
 			}
@@ -71,6 +79,16 @@ func newShowCmd() *cobra.Command {
 			resume, rerr := sessions.ResumeCommand(cmd.Context(), database, sess.UUID)
 			if rerr != nil {
 				resume = ""
+			}
+
+			// With --output the whole output is built first, so that a failure leaves
+			// an existing file as it was. clio writes the bytes itself: a shell's ">"
+			// may re-encode them.
+			out := io.Writer(os.Stdout)
+			if output != "" {
+				var buf bytes.Buffer
+				out = &buf
+				defer func() { err = finishOutput(output, &buf, err) }()
 			}
 
 			switch format {
@@ -94,7 +112,7 @@ func newShowCmd() *cobra.Command {
 					}
 					subs = append(subs, so)
 				}
-				enc := json.NewEncoder(os.Stdout)
+				enc := json.NewEncoder(out)
 				enc.SetIndent("", "  ")
 				return enc.Encode(struct {
 					Session   sessions.Session `json:"session"`
@@ -104,7 +122,7 @@ func newShowCmd() *cobra.Command {
 					Resume    string           `json:"resume,omitempty"`
 				}{sess, toJSONMessages(msgs), subs, rawPruned, resume})
 			case "raw":
-				sawPruned, err := writeRaw(os.Stdout, msgs)
+				sawPruned, err := writeRaw(out, msgs)
 				if err != nil {
 					return err
 				}
@@ -117,7 +135,7 @@ func newShowCmd() *cobra.Command {
 						if err != nil {
 							return err
 						}
-						sp, err := writeRaw(os.Stdout, cm)
+						sp, err := writeRaw(out, cm)
 						if err != nil {
 							return err
 						}
@@ -128,28 +146,52 @@ func newShowCmd() *cobra.Command {
 				}
 				return nil
 			case "markdown", "":
-				writeShowMarkdown(os.Stdout, sess, msgs, children, resume)
+				writeShowMarkdown(out, sess, msgs, children, resume)
 				if includeSubagents {
 					for _, c := range children {
 						cmsgs, _, err := sessions.GetMessages(cmd.Context(), database, c.UUID, 0, limit, !noToolOutput, true)
 						if err != nil {
 							return err
 						}
-						fmt.Fprintf(os.Stdout, "---\n\n# ↳ subagent %s (%s)\n\n", shortID(c.UUID), termsafe.Strip(orPlaceholder(c.AgentType, "subagent")))
-						writeMarkdownMessages(os.Stdout, cmsgs)
+						fmt.Fprintf(out, "---\n\n# ↳ subagent %s (%s)\n\n", shortID(c.UUID), termsafe.Strip(orPlaceholder(c.AgentType, "subagent")))
+						writeMarkdownMessages(out, cmsgs)
 					}
 				}
 				return nil
-			default:
-				return fmt.Errorf("invalid --format %q (markdown|json|raw)", format)
+			case "html":
+				// Best effort: without it the project is left out.
+				var recorded bool
+				_ = database.QueryRowContext(cmd.Context(), `SELECT COALESCE(project_recorded, 0) FROM sessions WHERE uuid = ?`, sess.UUID).Scan(&recorded)
+				page := newHTMLPage(sess, recorded, htmlTranscriptOf(sess, msgs, more, limit))
+				page.ToolsOmitted, page.SubagentsOmitted = noToolOutput, !includeSubagents
+				slices.SortStableFunc(children, func(a, b sessions.Session) int { return cmp.Compare(a.StartedAt, b.StartedAt) })
+				for _, c := range children {
+					var transcript *htmlTranscript
+					if includeSubagents {
+						cm, cmore, err := sessions.GetMessages(cmd.Context(), database, c.UUID, 0, limit, !noToolOutput, false)
+						if err != nil {
+							return err
+						}
+						t := htmlTranscriptOf(c, cm, cmore, limit)
+						transcript = &t
+					}
+					page.addSubagent(c, transcript)
+				}
+				if err := writeShowHTML(out, page); err != nil {
+					return err
+				}
+				htmlShareNote(os.Stderr)
+				return nil
 			}
+			return nil
 		},
 	}
-	cmd.Flags().StringVar(&format, "format", "markdown", "Output format (markdown|json|raw)")
+	cmd.Flags().StringVar(&format, "format", "markdown", "Output format (markdown|html|json|raw); html is one file to share, read it first: not every secret is masked")
 	cmd.Flags().BoolVar(&noToolOutput, "no-tool-output", false, "Omit tool output")
 	cmd.Flags().BoolVar(&jsonFlag, "json", false, "Output JSON (alias for --format json)")
 	cmd.Flags().IntVar(&limit, "limit", defaultShowMessages, "Maximum messages to render")
 	cmd.Flags().BoolVar(&includeSubagents, "include-subagents", false, "Inline the transcripts of this session's subagents")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "Write to this file instead of the terminal; on macOS and Linux only you can read it")
 	addSourceFlag(cmd, &source)
 	return cmd
 }
@@ -251,4 +293,33 @@ func orPlaceholder(s, ph string) string {
 		return ph
 	}
 	return s
+}
+
+// finishOutput writes what was built to path, unless building it failed: the file
+// that was there is then left as it was.
+func finishOutput(path string, built *bytes.Buffer, err error) error {
+	if err != nil {
+		return err
+	}
+	return writePrivateFile(path, built.Bytes())
+}
+
+// writePrivateFile replaces path with data, through a temporary file beside it, so
+// that the file is either the old one or the whole new one. Only the owner can read it.
+func writePrivateFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".clio-show-*") // created 0600
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+	return err
 }
