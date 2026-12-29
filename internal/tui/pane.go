@@ -8,7 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/linhn0617/clio/internal/search"
-	"github.com/linhn0617/clio/internal/termsafe"
 )
 
 // block is one message, or one entry, of a detail pane.
@@ -51,7 +50,7 @@ func newPane(blocks []block, match *regexp.Regexp, w, h int) pane {
 		if b.text == "" {
 			continue
 		}
-		text := strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(termsafe.Strip(b.text))
+		text := strings.ReplaceAll(cleanText(b.text), "\t", "    ")
 		for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
 			var found [][]int
 			if match != nil {

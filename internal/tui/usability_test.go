@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -217,5 +218,70 @@ func TestActivityKeepsTheFileName(t *testing.T) {
 	v := activityView{entries: []sessions.ActivityCount{{Value: "/home/dev/some/very/deep/project/folder/internal/tui/browse_view.go", Count: 12}}}
 	if out := v.renderList(36, 5); !strings.Contains(out, "browse_view.go") || !strings.Contains(out, "12") {
 		t.Fatalf("the file name should survive the cut: %q", out)
+	}
+}
+
+// Terminals send the line breaks of a paste as carriage returns.
+func TestCarriageReturnsSeparateWords(t *testing.T) {
+	for _, brk := range []string{"\r", "\r\n", "\n"} {
+		q, _ := editQuery("", tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("docker" + brk + "compose"), Paste: true})
+		if q != "docker compose" {
+			t.Errorf("pasting with %q gave %q", brk, q)
+		}
+		p := newPane([]block{{text: "docker" + brk + "compose"}}, nil, 40, 5)
+		if len(p.rows) != 2 {
+			t.Errorf("a preview with %q has %d rows, want 2", brk, len(p.rows))
+		}
+	}
+}
+
+// clio show finds a shortened id only when it is unique within one source, and
+// subagent ids all start the same.
+func TestCutPreviewNamesTheFullID(t *testing.T) {
+	const id = "agent-a1b2c3d4e5f60718"
+	v := browseView{width: 120, height: 20, sessions: []sessions.Session{{UUID: id}}}
+	v, _ = v.Update(previewLoadedMsg{owner: tabBrowse, gen: v.previewGen, msgs: make([]sessions.Message, previewMessageLimit)})
+	for range 200 {
+		v, _ = v.Update(key(tea.KeyPgDown))
+	}
+	if out := v.View(); !strings.Contains(out, "clio show "+id) {
+		t.Fatalf("the end of a cut preview should name the full id:\n%s", out)
+	}
+}
+
+func TestCutLeft(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		w    int
+		want string
+	}{{"abcdef", 6, "abcdef"}, {"abcdef", 4, "…def"}, {"遷移流程", 5, "…流程"}, {"遷移流程", 4, "…程"}, {"abc", 1, "…"}, {"abc", 0, ""}} {
+		if got := cutLeft(c.in, c.w); got != c.want {
+			t.Errorf("cutLeft(%q, %d) = %q, want %q", c.in, c.w, got, c.want)
+		}
+	}
+}
+
+// The prompt is drawn on every frame, so a pasted log must not make it slow. The bound
+// is far above the linear cost and far below the quadratic one it guards against.
+func TestLongQueryDrawsQuickly(t *testing.T) {
+	start := time.Now()
+	promptRow(">", strings.Repeat("x", 100_000), 120)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("drawing a 100,000 character query took %v", d)
+	}
+}
+
+func TestAskCancelsTheReplacedQuestion(t *testing.T) {
+	for name, next := range map[string]tea.KeyMsg{"edit": runes("x"), "resubmit": key(tea.KeyEnter)} {
+		v := askView{db: testDB(t), ctx: context.Background(), query: "why flaky"}
+		v, cmd := v.Update(key(tea.KeyEnter))
+		v, _ = v.Update(next)
+		msg := cmd().(askAnswerMsg)
+		if !errors.Is(msg.err, context.Canceled) {
+			t.Errorf("%s: the replaced question should be cancelled, got err %v", name, msg.err)
+		}
+		if v, _ = v.Update(msg); v.err != nil {
+			t.Errorf("%s: a cancelled question must not show as an error", name)
+		}
 	}
 }

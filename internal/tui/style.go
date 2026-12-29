@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mattn/go-runewidth"
@@ -59,11 +60,15 @@ func cutLeft(s string, w int) string {
 	if narrow.StringWidth(s) <= w {
 		return s
 	}
-	r := []rune(s)
-	for len(r) > 0 && narrow.StringWidth(string(r)) > w-1 {
-		r = r[1:]
+	at, left := len(s), w-1
+	for at > 0 {
+		r, size := utf8.DecodeLastRuneInString(s[:at])
+		if left -= narrow.RuneWidth(r); left < 0 {
+			break
+		}
+		at -= size
 	}
-	return "…" + string(r)
+	return "…" + s[at:]
 }
 
 // span is a piece of a row with its style.
@@ -104,7 +109,13 @@ func listRow(w int, selected bool, spans ...span) string {
 
 // oneLine collapses text onto a single line for list rows.
 func oneLine(s string) string {
-	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(termsafe.Strip(s))
+	return strings.NewReplacer("\n", " ", "\t", " ").Replace(cleanText(s))
+}
+
+// cleanText makes text safe to print, with every line break as a newline. The breaks
+// come first: Strip drops a carriage return, which would join the words around it.
+func cleanText(s string) string {
+	return termsafe.Strip(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s))
 }
 
 // shortID abbreviates a session UUID.

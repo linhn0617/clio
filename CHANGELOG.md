@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The preview in `clio tui` opens at the matched text. It used to start a few messages
   earlier, which often left the match below the screen.
-- Typing in `clio tui` cancels the search already running instead of waiting for it.
+- Changing the query in `clio tui` cancels the search or question already running instead
+  of waiting for it.
 
 ### Fixed
 

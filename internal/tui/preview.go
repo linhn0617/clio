@@ -109,7 +109,8 @@ func speaker(role string) string {
 	return oneLine(role)
 }
 
-// moreBlock ends a preview that was cut at its limit with where to read the rest.
+// moreBlock ends a preview that was cut at its limit with where to read the rest. The id
+// is the full one: clio show looks a shortened id up in one source only.
 func moreBlock(sessionUUID string) block {
-	return block{text: "The preview ends here. For all of it: clio show " + shortID(sessionUUID)}
+	return block{text: "The preview ends here. For all of it:\nclio show " + sessionUUID}
 }

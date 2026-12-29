@@ -28,7 +28,8 @@ type askView struct {
 	groups        []ask.EvidenceGroup
 	selected      int
 	err           error
-	pane          pane // the selected group's excerpts, wrapped for the current width
+	pane          pane               // the selected group's excerpts, wrapped for the current width
+	cancel        context.CancelFunc // stops the question that is running
 }
 
 // askAnswerMsg carries an evidence bundle, tagged with the submit generation so a
@@ -45,6 +46,18 @@ func (v askView) showsAnswer() bool {
 	return v.answered != "" && v.answered == v.query
 }
 
+// supersede drops the question in flight: its answer is ignored, and its query stops,
+// because the index has one connection.
+func (v askView) supersede() askView {
+	v.gen++
+	v.loading = false
+	if v.cancel != nil {
+		v.cancel()
+		v.cancel = nil
+	}
+	return v
+}
+
 func (v askView) Update(msg tea.Msg) (askView, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -55,19 +68,23 @@ func (v askView) Update(msg tea.Msg) (askView, tea.Cmd) {
 			v.groups, v.err, v.selected = msg.groups, msg.err, 0
 			v.answered, v.loading, v.pane = msg.question, false, pane{}
 			v.pane = v.excerpts()
+			if v.cancel != nil {
+				v.cancel()
+				v.cancel = nil
+			}
 		}
 	case tea.KeyMsg:
 		// The question input is focused: printable keys are question text, Enter submits.
 		if q, ok := editQuery(v.query, msg); ok {
 			v.query = q
-			v.gen++ // editing supersedes any in-flight answer
-			v.loading = false
-			return v, nil
+			return v.supersede(), nil
 		}
 		if msg.Type == tea.KeyEnter && strings.TrimSpace(v.query) != "" {
-			v.gen++
+			v = v.supersede()
 			v.loading, v.groups, v.selected, v.pane = true, nil, 0, pane{}
-			return v, v.runAsk(v.gen)
+			run := v
+			run.ctx, v.cancel = context.WithCancel(orBackground(v.ctx))
+			return v, run.runAsk(v.gen)
 		}
 		_, h := v.excerptsSize()
 		if n := scrollKey(msg, h); n != 0 {
