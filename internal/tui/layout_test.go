@@ -3,8 +3,6 @@ package tui
 import (
 	"strings"
 	"testing"
-
-	"github.com/mattn/go-runewidth"
 )
 
 // A narrow terminal must not overflow: the right pane has to keep at least 2
@@ -14,7 +12,7 @@ func TestMasterDetailNarrowTerminalNoOverflow(t *testing.T) {
 		func(w, h int) string { return "list" },
 		"驗證資料庫遷移流程設計", "status")
 	for _, line := range strings.Split(out, "\n") {
-		if width := runewidth.StringWidth(line); width > 26 {
+		if width := cellWidth(line); width > 26 {
 			t.Fatalf("line exceeds terminal width 26 (got %d): %q", width, line)
 		}
 	}
@@ -27,7 +25,7 @@ func TestMasterDetailWidth1NoOverflow(t *testing.T) {
 		func(w, h int) string { return "list" },
 		"preview", "12 results · ↑/↓ navigate · esc quit")
 	for _, line := range strings.Split(out, "\n") {
-		if width := runewidth.StringWidth(line); width > 1 {
+		if width := cellWidth(line); width > 1 {
 			t.Fatalf("width-1 terminal overflowed (got %d): %q", width, line)
 		}
 	}

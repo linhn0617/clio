@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/linhn0617/clio/internal/ask"
 )
@@ -134,7 +133,7 @@ func TestAskViewRendersEvidence(t *testing.T) {
 	}
 	// One marker for the selected group row, one for the hit excerpt: dropping the
 	// IsHit marking would leave only the list marker.
-	if n := strings.Count(out, previewMatchMarker); n < 2 {
+	if n := strings.Count(out, selectionMarker); n < 2 {
 		t.Fatalf("the matched excerpt should be marked (markers=%d): %q", n, out)
 	}
 }
@@ -196,7 +195,7 @@ func TestAskViewEditedQueryHidesStaleAnswer(t *testing.T) {
 func TestAskViewHeaderNarrowNoOverflow(t *testing.T) {
 	v := askView{width: 20, height: 10, query: strings.Repeat("x", 50)}
 	line := strings.SplitN(v.View(), "\n", 2)[0]
-	if w := runewidth.StringWidth(line); w > 20 {
+	if w := cellWidth(line); w > 20 {
 		t.Fatalf("ask header exceeds terminal width 20 (got %d): %q", w, line)
 	}
 }
@@ -206,7 +205,7 @@ func TestAskViewHeaderNarrowNoOverflow(t *testing.T) {
 func TestAskViewHeaderWidth1NoOverflow(t *testing.T) {
 	v := askView{width: 1, height: 10, query: strings.Repeat("x", 50)}
 	line := strings.SplitN(v.View(), "\n", 2)[0]
-	if w := runewidth.StringWidth(line); w > 1 {
+	if w := cellWidth(line); w > 1 {
 		t.Fatalf("ask header exceeds terminal width 1 (got %d): %q", w, line)
 	}
 }

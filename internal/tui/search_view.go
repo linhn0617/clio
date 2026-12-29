@@ -2,18 +2,15 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/registry"
 	"github.com/linhn0617/clio/internal/search"
 	"github.com/linhn0617/clio/internal/sessions"
-	"github.com/linhn0617/clio/internal/termsafe"
 )
 
 // searchDebounce delays the query after the last keystroke so live search doesn't
@@ -52,6 +49,8 @@ type searchView struct {
 	previewGen    int // bumps on each preview load; stale preview responses are dropped
 	previewMsgs   []sessions.Message
 	previewErr    error
+	pane          pane               // previewMsgs, wrapped for the current width
+	cancel        context.CancelFunc // stops the query that is running
 }
 
 type searchDebounceMsg struct{ gen int }
@@ -71,7 +70,12 @@ func (v searchView) scheduleSearch() (searchView, tea.Cmd) {
 	// bump previewGen so an in-flight preview from the old selection is dropped.
 	v.results, v.previewMsgs, v.previewErr, v.selected = nil, nil, nil, 0
 	v.previewGen++
+	v.pane = pane{}
 	v.searching = true
+	if v.cancel != nil { // the index has one connection: free it for the new query
+		v.cancel()
+		v.cancel = nil
+	}
 	g := v.gen
 	return v, tea.Tick(searchDebounce, func(time.Time) tea.Msg { return searchDebounceMsg{gen: g} })
 }
@@ -80,49 +84,49 @@ func (v searchView) Update(msg tea.Msg) (searchView, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		v.width, v.height = msg.Width, msg.Height
+		v.pane = pane{} // wrapped for another width
+		v.pane = v.preview()
 	case searchDebounceMsg:
 		if msg.gen == v.gen { // no newer keystroke since this was scheduled
-			return v, v.runSearch(v.gen)
+			run := v
+			run.ctx, v.cancel = context.WithCancel(orBackground(v.ctx))
+			return v, run.runSearch(v.gen)
 		}
 	case searchResultsMsg:
 		if msg.gen == v.gen { // ignore results from a superseded query
 			v.results, v.err, v.selected = msg.results, msg.err, 0
-			v.previewMsgs, v.previewErr = nil, nil
+			v.previewMsgs, v.previewErr, v.pane = nil, nil, pane{}
 			v.searching = false
+			if v.cancel != nil {
+				v.cancel()
+				v.cancel = nil
+			}
 			return v.loadPreview()
 		}
 	case previewLoadedMsg:
 		if msg.owner == tabSearch && msg.gen == v.previewGen { // ours, and not superseded
 			v.previewMsgs, v.previewErr = msg.msgs, msg.err
+			v.pane = pane{}
+			v.pane = v.preview()
 		}
 	case detailTickMsg:
 		if msg.owner == tabSearch && msg.gen == v.previewGen { // debounce settled, still current
 			return v, v.previewCmd()
 		}
 	case tea.KeyMsg:
-		// The query input is focused: arrows navigate; printable keys (including
-		// j/k/q) are query text.
-		switch msg.String() {
-		case "up":
-			if v.selected > 0 {
-				v.selected--
-				return v.selectPreview()
-			}
-		case "down":
-			if v.selected < len(v.results)-1 {
-				v.selected++
-				return v.selectPreview()
-			}
-		case "backspace":
-			if r := []rune(v.query); len(r) > 0 {
-				v.query = string(r[:len(r)-1])
-				return v.scheduleSearch()
-			}
-		default:
-			if msg.Type == tea.KeyRunes {
-				v.query += string(msg.Runes)
-				return v.scheduleSearch()
-			}
+		// The query input is focused: printable keys (including j/k/q) are query text.
+		if q, ok := editQuery(v.query, msg); ok {
+			v.query = q
+			return v.scheduleSearch()
+		}
+		_, h := v.previewSize()
+		if n := scrollKey(msg, h); n != 0 {
+			v.pane = v.preview().scrolled(n, h)
+			return v, nil
+		}
+		if to, moved := moveSelection(msg, v.selected, len(v.results)); moved {
+			v.selected = to
+			return v.selectPreview()
 		}
 	}
 	return v, nil
@@ -196,50 +200,83 @@ func (v searchView) selectedHitSeq() int {
 // selectPreview drops the previous hit's preview before loading the new
 // selection's, so the preview pane never shows the wrong conversation.
 func (v searchView) selectPreview() (searchView, tea.Cmd) {
-	v.previewMsgs, v.previewErr = nil, nil
+	v.previewMsgs, v.previewErr, v.pane = nil, nil, pane{}
 	return v.loadPreview()
 }
 
-// View renders the master-detail layout: the results list on the left, the
-// session preview on the right, and a status line beneath.
+// previewSize is the size of the preview's scrolling part, below the prompt row.
+func (v searchView) previewSize() (w, h int) { return detailSize(v.width, max(v.height-1, 1)) }
+
+// preview is the wrapped preview, built when it is not there yet.
+func (v searchView) preview() pane {
+	if v.pane.width > 0 || len(v.previewMsgs) == 0 {
+		return v.pane
+	}
+	w, h := v.previewSize()
+	blocks := messageBlocks(v.previewMsgs, v.selectedHitSeq())
+	after := 0
+	for _, m := range v.previewMsgs {
+		if m.Seq > v.selectedHitSeq() {
+			after++
+		}
+	}
+	if after >= previewHitAfter {
+		blocks = append(blocks, moreBlock(v.selectedSession()))
+	}
+	return newPane(blocks, matcher(v.query), w, h)
+}
+
+// View renders the prompt above the master-detail layout: the results list on the
+// left, the session preview on the right, and a status line beneath.
 func (v searchView) View() string {
-	header := clampRow("› "+v.query, v.width)
-	body := masterDetail(v.width, max(v.height-1, 1), v.renderList,
-		renderPreview(v.previewMsgs, v.previewErr, v.selectedHitSeq()), v.statusLine())
-	return header + "\n" + body
+	return promptRow(">", v.query, v.width) + "\n" +
+		masterDetail(v.width, max(v.height-1, 1), v.renderList, v.renderPreview(), v.statusLine())
+}
+
+func (v searchView) renderPreview() string {
+	switch {
+	case v.previewErr != nil:
+		return errorRow("preview: " + v.previewErr.Error())
+	case len(v.previewMsgs) == 0 || v.selected >= len(v.results):
+		return ""
+	}
+	r := v.results[v.selected]
+	_, h := v.previewSize()
+	return v.preview().view(facts(projectName(r.project), fullDate(r.ts), shortID(r.sessionUUID)), h)
 }
 
 func (v searchView) renderList(w, h int) string {
 	if len(v.results) == 0 {
 		switch {
 		case v.searching:
-			return "Searching…"
+			return dimStyle.Render("Searching…")
 		case strings.TrimSpace(v.query) == "":
-			return "Type to search…"
+			return dimStyle.Render("Type to search…")
 		default:
-			return "No matches."
+			return dimStyle.Render("No matches.")
 		}
 	}
 	var lines []string
-	start, end := visibleWindow(v.selected, len(v.results), h)
+	match, now := matcher(v.query), time.Now()
+	start, end := visibleWindow(v.selected, len(v.results), max(h/itemHeight, 1))
 	for i := start; i < end; i++ {
 		r := v.results[i]
-		marker := "  "
-		if i == v.selected {
-			marker = previewMatchMarker
+		var lead string
+		if lbl := registry.Label(r.source); lbl != "" {
+			lead = lbl + " "
 		}
-		line := oneLine(r.snippet)
 		if r.parentSession != "" {
-			typ := termsafe.Strip(r.agentType)
+			typ := oneLine(r.agentType)
 			if typ == "" {
 				typ = "subagent"
 			}
-			line = "↳(" + typ + ") " + line
+			lead += "↳(" + typ + ") "
 		}
-		if lbl := registry.Label(r.source); lbl != "" {
-			line = lbl + " " + line
-		}
-		lines = append(lines, runewidth.Truncate(marker+line, w, "…"))
+		room := w - cellWidth(selectionMarker) - cellWidth(lead)
+		what := append([]span{dim(lead)}, matchedSpans(r.snippet, match, room)...)
+		lines = append(lines,
+			listRow(w, i == v.selected, what...),
+			listRow(w, i == v.selected, dim(facts(shortDate(r.ts, now), projectName(r.project)))))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -247,10 +284,12 @@ func (v searchView) renderList(w, h int) string {
 func (v searchView) statusLine() string {
 	switch {
 	case v.err != nil:
-		return "⚠ " + v.err.Error()
+		return errorRow(v.err.Error())
 	case v.previewErr != nil:
-		return "⚠ preview: " + v.previewErr.Error()
-	default:
-		return fmt.Sprintf("%d results · ↑/↓ navigate · ^R resume · tab switch view · esc quit", len(v.results))
+		return errorRow("preview: " + v.previewErr.Error())
+	case len(v.results) == 0:
+		return statusRow("", hintTab, hintQuit)
 	}
+	return statusRow(place(v.selected, len(v.results), searchResultLimit),
+		hintSelect, hintScroll, hintResume, hintTab, hintQuit)
 }

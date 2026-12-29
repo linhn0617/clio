@@ -23,7 +23,8 @@ func TestOneLineStripsTerminalEscapes(t *testing.T) {
 }
 
 func TestRenderPreviewStripsTerminalEscapes(t *testing.T) {
-	out := renderPreview([]sessions.Message{{Seq: 1, Role: "assistant", Content: hostile}}, nil, -1)
+	v := searchView{width: 80, height: 24, results: []searchHit{{seq: 1}}, previewMsgs: []sessions.Message{{Seq: 1, Role: "assistant", Content: hostile}}}
+	out := v.renderPreview()
 	if !noControl(out) || !strings.Contains(out, "abc") {
 		t.Fatalf("preview not clean: %q", out)
 	}

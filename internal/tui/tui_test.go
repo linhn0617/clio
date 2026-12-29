@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/sessions"
@@ -187,7 +186,7 @@ func TestRootClampsTinyHeight(t *testing.T) {
 func TestRootTabBarNarrowNoOverflow(t *testing.T) {
 	m := step(t, newTest(nil), tea.WindowSizeMsg{Width: 20, Height: 24})
 	line := strings.SplitN(m.View(), "\n", 2)[0]
-	if w := runewidth.StringWidth(line); w > 20 {
+	if w := cellWidth(line); w > 20 {
 		t.Fatalf("tab bar exceeds terminal width 20 (got %d): %q", w, line)
 	}
 }
@@ -197,7 +196,7 @@ func TestRootTabBarNarrowNoOverflow(t *testing.T) {
 func TestRootTabBarWidth1NoOverflow(t *testing.T) {
 	m := step(t, newTest(nil), tea.WindowSizeMsg{Width: 1, Height: 24})
 	line := strings.SplitN(m.View(), "\n", 2)[0]
-	if w := runewidth.StringWidth(line); w > 1 {
+	if w := cellWidth(line); w > 1 {
 		t.Fatalf("tab bar exceeds terminal width 1 (got %d): %q", w, line)
 	}
 }

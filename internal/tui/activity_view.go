@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/sessions"
@@ -42,6 +42,7 @@ type activityView struct {
 	drillTokens   map[string]int64
 	drillStale    map[string]bool
 	drillErr      error
+	pane          pane // drill, wrapped for the current width
 }
 
 // activityLoadedMsg carries the top values for a kind; keyed by kind so a load
@@ -77,7 +78,7 @@ func (v activityView) selectedValue() string {
 // switchKind drops the previous kind's rows, drill, and selection so the list
 // never shows stale data under the new kind's label, then reloads.
 func (v activityView) switchKind() (activityView, tea.Cmd) {
-	v.entries, v.drill, v.drillErr = nil, nil, nil
+	v.entries, v.drill, v.drillErr, v.pane = nil, nil, nil, pane{}
 	v.selected, v.loaded = 0, false
 	return v, v.load()
 }
@@ -85,7 +86,7 @@ func (v activityView) switchKind() (activityView, tea.Cmd) {
 // selectDrill drops the previous entry's drill before loading the new
 // selection's, so the detail pane never shows sessions for a different value.
 func (v activityView) selectDrill() (activityView, tea.Cmd) {
-	v.drill, v.drillErr = nil, nil
+	v.drill, v.drillErr, v.pane = nil, nil, pane{}
 	return v.scheduleDrill()
 }
 
@@ -138,33 +139,34 @@ func (v activityView) Update(msg tea.Msg) (activityView, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		v.width, v.height = msg.Width, msg.Height
+		v.pane = pane{} // wrapped for another width
 	case activityLoadedMsg:
 		if msg.kind == v.currentKind() {
 			v.entries, v.err, v.selected, v.loaded = msg.entries, msg.err, 0, true
-			v.drill, v.drillErr = nil, nil
+			v.drill, v.drillErr, v.pane = nil, nil, pane{}
 			return v.scheduleDrill()
 		}
 	case activityDrillMsg:
 		if msg.kind == v.currentKind() && msg.value == v.selectedValue() {
 			v.drill, v.drillErr = msg.sessions, msg.err
 			v.drillTokens, v.drillStale = msg.tokens, msg.stale
+			v.pane = pane{}
 		}
 	case detailTickMsg:
 		if msg.owner == tabActivity && msg.gen == v.drillGen { // debounce settled, still current
 			return v, v.drillCmd()
 		}
 	case tea.KeyMsg:
+		_, h := detailSize(v.width, v.height)
+		if n := scrollKey(msg, h); n != 0 {
+			v.pane = v.detail().scrolled(n, h)
+			return v, nil
+		}
+		if to, moved := moveSelection(vimKey(msg), v.selected, len(v.entries)); moved {
+			v.selected = to
+			return v.selectDrill()
+		}
 		switch msg.String() {
-		case "up", "k":
-			if v.selected > 0 {
-				v.selected--
-				return v.selectDrill()
-			}
-		case "down", "j":
-			if v.selected < len(v.entries)-1 {
-				v.selected++
-				return v.selectDrill()
-			}
 		case "left", "h":
 			v.kindIdx = (v.kindIdx - 1 + len(activityKinds)) % len(activityKinds)
 			return v.switchKind()
@@ -185,54 +187,58 @@ func (v activityView) View() string {
 func (v activityView) renderList(w, h int) string {
 	if len(v.entries) == 0 {
 		if v.loaded {
-			return "No activity."
+			return dimStyle.Render("No activity.")
 		}
-		return "Loading…"
+		return dimStyle.Render("Loading…")
 	}
 	var lines []string
 	start, end := visibleWindow(v.selected, len(v.entries), h)
 	for i := start; i < end; i++ {
 		e := v.entries[i]
-		marker := "  "
-		if i == v.selected {
-			marker = previewMatchMarker
+		count := fmt.Sprintf(" %d", e.Count)
+		room := max(w-cellWidth(selectionMarker)-len(count), 1)
+		value := oneLine(e.Value)
+		if v.currentKind() == "file" {
+			value = cutLeft(value, room) // the end of a path tells files apart
+		} else {
+			value = cut(value, room)
 		}
-		row := fmt.Sprintf("%s%s (%d)", marker, oneLine(e.Value), e.Count)
-		lines = append(lines, runewidth.Truncate(row, w, "…"))
+		pad := strings.Repeat(" ", max(room-cellWidth(value), 0))
+		lines = append(lines, listRow(w, i == v.selected, plain(value+pad), dim(count)))
 	}
 	return strings.Join(lines, "\n")
 }
 
+// detail lists the sessions behind the selected entry.
+func (v activityView) detail() pane {
+	if v.pane.width > 0 || len(v.drill) == 0 {
+		return v.pane
+	}
+	w, h := detailSize(v.width, v.height)
+	now := time.Now()
+	blocks := make([]block, len(v.drill))
+	for i, s := range v.drill {
+		blocks[i] = block{text: sessionTitle(s) + "\n" + facts(shortDate(s.EndedAt, now),
+			projectName(s.ProjectPath), tokenCount(v.drillTokens, v.drillStale, s.UUID), shortID(s.UUID))}
+	}
+	return newPane(blocks, nil, w, h)
+}
+
 func (v activityView) renderDrill() string {
 	if v.drillErr != nil {
-		return "drill error: " + v.drillErr.Error()
+		return errorRow("drill error: " + v.drillErr.Error())
 	}
 	if len(v.drill) == 0 {
 		return ""
 	}
-	var b strings.Builder
-	for _, s := range v.drill {
-		label := s.Title
-		if label == "" {
-			label = s.ProjectPath
-		}
-		line := shortID(s.UUID) + " " + oneLine(label)
-		if t, ok := v.drillTokens[s.UUID]; ok {
-			line += " [" + humanTokens(t) + " tok"
-			if v.drillStale[s.UUID] {
-				line += ", stale"
-			}
-			line += "]"
-		}
-		b.WriteString(line + "\n")
-	}
-	return b.String()
+	_, h := detailSize(v.width, v.height)
+	return v.detail().view(oneLine(v.selectedValue()), h)
 }
 
 func (v activityView) statusLine() string {
 	if v.err != nil {
-		return "⚠ " + v.err.Error()
+		return errorRow(v.err.Error())
 	}
-	return fmt.Sprintf("%s: %d · ←/→ kind · ↑/↓ navigate · tab switch view · esc quit",
-		v.currentLabel(), len(v.entries))
+	return statusRow(facts(v.currentLabel(), place(v.selected, len(v.entries), activityListLimit)),
+		hint{"←→", "files/commands/tools"}, hintSelect, hintScroll, hintTab, hintQuit)
 }

@@ -207,3 +207,7 @@ func asciiLower(s string) string {
 	}
 	return string(b)
 }
+
+// Terms returns the words and quoted phrases a query looks for, for a caller that
+// marks them in the text it shows.
+func Terms(q string) []string { return terms(q) }

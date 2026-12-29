@@ -9,7 +9,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/sessions"
@@ -309,15 +308,15 @@ func TestSearchViewPreviewMarksHit(t *testing.T) {
 	out := v.View()
 	// One marker for the selected list row, one for the hit message in the
 	// preview: if seq-marking broke, only the list row would be marked.
-	if n := strings.Count(out, previewMatchMarker); n < 2 {
+	if n := strings.Count(out, selectionMarker); n < 2 {
 		t.Fatalf("the selected hit should be marked in the preview (markers=%d): %q", n, out)
 	}
 }
 
-// renderPreview surfaces a load error instead of rendering an empty pane.
+// The preview pane surfaces a load error instead of staying empty.
 func TestRenderPreviewSurfacesError(t *testing.T) {
-	out := renderPreview(nil, errors.New("boom"), -1)
-	if !strings.Contains(out, "preview error") || !strings.Contains(out, "boom") {
+	out := searchView{previewErr: errors.New("boom")}.renderPreview()
+	if !strings.Contains(out, "error: preview") || !strings.Contains(out, "boom") {
 		t.Fatalf("a preview load error should be shown: %q", out)
 	}
 }
@@ -356,7 +355,7 @@ func TestSearchViewStatusShowsError(t *testing.T) {
 func TestSearchViewHeaderNarrowNoOverflow(t *testing.T) {
 	v := searchView{width: 20, height: 10, query: strings.Repeat("x", 50)}
 	line := strings.SplitN(v.View(), "\n", 2)[0]
-	if w := runewidth.StringWidth(line); w > 20 {
+	if w := cellWidth(line); w > 20 {
 		t.Fatalf("search header exceeds terminal width 20 (got %d): %q", w, line)
 	}
 }
@@ -366,7 +365,7 @@ func TestSearchViewHeaderNarrowNoOverflow(t *testing.T) {
 func TestSearchViewHeaderWidth1NoOverflow(t *testing.T) {
 	v := searchView{width: 1, height: 10, query: strings.Repeat("x", 50)}
 	line := strings.SplitN(v.View(), "\n", 2)[0]
-	if w := runewidth.StringWidth(line); w > 1 {
+	if w := cellWidth(line); w > 1 {
 		t.Fatalf("search header exceeds terminal width 1 (got %d): %q", w, line)
 	}
 }

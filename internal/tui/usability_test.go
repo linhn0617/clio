@@ -1,0 +1,221 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/linhn0617/clio/internal/sessions"
+)
+
+// space is what the terminal reader sends for the space bar: a type of its own, not KeyRunes.
+func space() tea.KeyMsg { return tea.KeyMsg{Type: tea.KeySpace, Runes: []rune(" ")} }
+
+func TestSpaceIsQueryText(t *testing.T) {
+	for _, active := range []tab{tabSearch, tabAsk} {
+		m := newTest(nil)
+		m.active = active
+		for _, k := range []tea.KeyMsg{runes("docker"), space(), runes("compose")} {
+			m = step(t, m, k)
+		}
+		if got := m.search.query + m.ask.query; got != "docker compose" {
+			t.Errorf("tab %d: query = %q, want %q", active, got, "docker compose")
+		}
+	}
+}
+
+// Text that spells the name of a key is still text: an input method commits a word at once.
+func TestWordsThatNameKeysAreText(t *testing.T) {
+	for _, word := range []string{"up", "down", "tab", "esc", "enter", "home", "end"} {
+		m := newTest(nil)
+		next, cmd := m.Update(runes(word))
+		if m = next.(Model); m.search.query != word || m.active != tabSearch {
+			t.Errorf("%q: query = %q on tab %d", word, m.search.query, m.active)
+		}
+		_ = cmd
+	}
+}
+
+func TestQueryEditing(t *testing.T) {
+	v := searchView{query: "docker compose  "}
+	v, _ = v.Update(tea.KeyMsg{Type: tea.KeyCtrlW})
+	if v.query != "docker " {
+		t.Fatalf("Ctrl-W left %q", v.query)
+	}
+	v, _ = v.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	if v.query != "" {
+		t.Fatalf("Ctrl-U left %q", v.query)
+	}
+	v, _ = v.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a\nb"), Paste: true})
+	if v.query != "a b" {
+		t.Fatalf("a pasted line break should become a space, got %q", v.query)
+	}
+}
+
+func longPreview(hit int) []sessions.Message {
+	var ms []sessions.Message
+	for i := range 9 {
+		ms = append(ms, sessions.Message{Seq: i, Role: "user", Content: strings.Repeat(fmt.Sprintf("filler%d ", i), 200)})
+	}
+	ms[hit].Content = "the NEEDLE sits here"
+	return ms
+}
+
+func loadedSearch(ms []sessions.Message, hit int) searchView {
+	v := searchView{width: 100, height: 20, query: "needle", results: []searchHit{{sessionUUID: "s1", seq: hit}}}
+	v, _ = v.Update(previewLoadedMsg{owner: tabSearch, gen: v.previewGen, msgs: ms})
+	return v
+}
+
+func TestPreviewOpensAtTheHit(t *testing.T) {
+	if out := loadedSearch(longPreview(3), 3).View(); !strings.Contains(out, "NEEDLE") {
+		t.Fatalf("the hit is off screen:\n%s", out)
+	}
+	// The match can also be deep inside one long message.
+	deep := []sessions.Message{{Seq: 0, Role: "assistant", Content: strings.Repeat("filler ", 2000) + "NEEDLE" + strings.Repeat(" filler", 2000)}}
+	if out := loadedSearch(deep, 0).View(); !strings.Contains(out, "NEEDLE") {
+		t.Fatalf("the match inside a long message is off screen:\n%s", out)
+	}
+}
+
+// Every row of a long preview can be reached, and the ends hold.
+func TestPreviewScrolls(t *testing.T) {
+	v := loadedSearch(longPreview(0), 0)
+	if strings.Contains(v.View(), "filler8") {
+		t.Fatal("the last message should start off screen")
+	}
+	for range 200 {
+		v, _ = v.Update(key(tea.KeyPgDown))
+	}
+	if !strings.Contains(v.View(), "filler8") {
+		t.Fatalf("PgDn never reached the last message:\n%s", v.View())
+	}
+	for range 200 {
+		v, _ = v.Update(key(tea.KeyPgUp))
+	}
+	if !strings.Contains(v.View(), "NEEDLE") {
+		t.Fatalf("PgUp never came back to the first message:\n%s", v.View())
+	}
+	if v.selected != 0 || v.query != "needle" {
+		t.Fatal("scrolling must not touch the selection or the query")
+	}
+}
+
+// A result row shows the words that matched, however late they come in the snippet.
+func TestResultRowShowsTheMatch(t *testing.T) {
+	v := searchView{query: "needle", results: []searchHit{{
+		sessionUUID: "s1", project: "/home/dev/shop", ts: 1700000000,
+		snippet: "…" + strings.Repeat("filler ", 20) + "the [needle] is late",
+	}}}
+	out := v.renderList(40, 10)
+	if !strings.Contains(out, "needle") || strings.Contains(out, "[needle]") {
+		t.Fatalf("row should show the match without the index's brackets: %q", out)
+	}
+	if !strings.Contains(out, "shop") || !strings.Contains(out, "2023-11-1") {
+		t.Fatalf("row should show the project and the date: %q", out)
+	}
+}
+
+// No rendered line may be wider than the terminal, and no view taller.
+func TestViewsFitTheTerminal(t *testing.T) {
+	was := lipgloss.ColorProfile()
+	defer lipgloss.SetColorProfile(was)
+	viewsFit(t)
+	lipgloss.SetColorProfile(1) // termenv.ANSI256: styled rows must fit too
+	if noColor() {
+		t.Fatal("the second pass should be styled")
+	}
+	viewsFit(t)
+}
+
+func viewsFit(t *testing.T) {
+	t.Helper()
+	texts := []string{"plain words here", "驗證資料庫遷移流程設計", "a\tb\tc", "👩‍👩‍👧 emoji · … │", strings.Repeat("x", 300), ""}
+	for _, w := range []int{1, 2, 10, 26, 40, 80, 121} {
+		for _, h := range []int{4, 5, 12, 30} {
+			m := newTest(nil)
+			m = step(t, m, tea.WindowSizeMsg{Width: w, Height: h})
+			var hits []searchHit
+			var ms []sessions.Message
+			var ss []sessions.Session
+			for i, s := range texts {
+				hits = append(hits, searchHit{sessionUUID: "s", seq: i, project: "/p/" + s, snippet: s})
+				ms = append(ms, sessions.Message{Seq: i, Role: "user", Content: s + "\n" + s})
+				ss = append(ss, sessions.Session{UUID: s, Title: s, ProjectPath: "/p/" + s, SubagentCount: i})
+			}
+			m.search.query, m.search.results = "words 遷移", hits
+			m = step(t, m, previewLoadedMsg{owner: tabSearch, gen: m.search.previewGen, msgs: ms})
+			m = step(t, m, browseLoadedMsg{sessions: ss})
+			m = step(t, m, previewLoadedMsg{owner: tabBrowse, gen: m.browse.previewGen, msgs: ms})
+			for m.active = 0; m.active < tabCount; m.active++ {
+				lines := strings.Split(m.View(), "\n")
+				if len(lines) != h {
+					t.Errorf("%dx%d tab %d: %d lines", w, h, m.active, len(lines))
+				}
+				for _, l := range lines {
+					if got := lipgloss.Width(l); got > w {
+						t.Errorf("%dx%d tab %d: line is %d wide: %q", w, h, m.active, got, l)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Wrapping drops nothing but the spaces it breaks at.
+func TestWrapKeepsText(t *testing.T) {
+	squeeze := func(s string) string { return strings.ReplaceAll(s, " ", "") }
+	for _, s := range []string{"", "a", "one two three four", "驗證 資料庫遷移流程設計 ok", strings.Repeat("x", 50), "  indented code here", "👩‍👩‍👧 family"} {
+		for w := 1; w < 14; w++ {
+			var got string
+			for _, seg := range wrapLine(s, w) {
+				part := s[seg[0]:seg[1]]
+				if w > 1 && cellWidth(part) > w && !strings.Contains(part, "👩") {
+					t.Errorf("width %d: %q is too wide", w, part)
+				}
+				got += part
+			}
+			if squeeze(got) != squeeze(s) {
+				t.Errorf("width %d: %q became %q", w, s, got)
+			}
+		}
+	}
+}
+
+// Typing on cancels the query it replaces: the index has one connection, so the new
+// query would otherwise wait for the old one.
+func TestTypingCancelsTheRunningQuery(t *testing.T) {
+	v := searchView{db: testDB(t), ctx: context.Background(), query: "old", gen: 1}
+	v, cmd := v.Update(searchDebounceMsg{gen: 1})
+	v, _ = v.Update(runes("x"))
+	msg := cmd().(searchResultsMsg)
+	if !errors.Is(msg.err, context.Canceled) {
+		t.Fatalf("the replaced query should be cancelled, got err %v", msg.err)
+	}
+	if v, _ = v.Update(msg); v.err != nil {
+		t.Fatal("a cancelled query must not show as an error")
+	}
+}
+
+func TestHomeAndEndMoveTheSelection(t *testing.T) {
+	v := browseView{sessions: make([]sessions.Session, 9)}
+	if v, _ = v.Update(key(tea.KeyEnd)); v.selected != 8 {
+		t.Fatalf("End selected %d", v.selected)
+	}
+	if v, _ = v.Update(key(tea.KeyHome)); v.selected != 0 {
+		t.Fatalf("Home selected %d", v.selected)
+	}
+}
+
+// Two files in one deep folder must not look the same in a narrow list.
+func TestActivityKeepsTheFileName(t *testing.T) {
+	v := activityView{entries: []sessions.ActivityCount{{Value: "/home/dev/some/very/deep/project/folder/internal/tui/browse_view.go", Count: 12}}}
+	if out := v.renderList(36, 5); !strings.Contains(out, "browse_view.go") || !strings.Contains(out, "12") {
+		t.Fatalf("the file name should survive the cut: %q", out)
+	}
+}
