@@ -31,7 +31,7 @@ type Result struct {
 	// so it never fails the run, but the report shows [skip] instead of ok.
 	Skipped bool
 	// Integration marks the checks that look outside the index (hooks, MCP, lease,
-	// freshness). Their failures carry their own remedy in Detail, so the CLI does not
+	// freshness, compressed transcripts). Their failures carry their own remedy in Detail, so the CLI does not
 	// append the index-rebuild hint for them.
 	Integration bool
 }
@@ -385,6 +385,22 @@ func RunWith(database *db.DB, projectsDir, dbPath string, opts Options) []Result
 		} else {
 			add("ingest coverage", ok, detail)
 		}
+	}
+
+	// Listed only when there are any: a Codex option, off by default, makes them.
+	if unread, indexed, cerr := compressedTranscripts(database, otherRoots); cerr != nil {
+		add("compressed transcripts", false, cerr.Error())
+	} else if len(unread) > 0 || indexed > 0 {
+		var parts []string
+		if len(unread) > 0 {
+			parts = append(parts, fmt.Sprintf("%d not in the index, which clio cannot read (e.g. %s); to index one, run `zstd -d <file>`, then `clio index`",
+				len(unread), unread[0]))
+		}
+		if indexed > 0 {
+			parts = append(parts, fmt.Sprintf("%d indexed before being compressed (`clio index --purge-missing` would drop them)", indexed))
+		}
+		// Integration: the detail has the remedy, `clio index --full` is not one.
+		out = append(out, Result{Name: "compressed transcripts", OK: len(unread) == 0, Detail: strings.Join(parts, "; "), Integration: true})
 	}
 
 	// DB size warning vs source size.
@@ -806,6 +822,48 @@ func coverageBySource(database *db.DB, roots []string) (ok bool, detail string, 
 		parts = append(parts, part)
 	}
 	return ok, strings.Join(parts, "; "), nil
+}
+
+// compressedTranscripts finds the transcripts that exist only in a compressed form
+// clio does not read: the files whose session is not in the index, and the number of
+// those indexed before they were compressed. Forgotten sessions are left out.
+func compressedTranscripts(database *db.DB, roots []registry.RootStatus) (unread []string, indexed int, err error) {
+	forgotten, err := ingest.NewWithBuiltinSources(database, nil).ForgottenFiles()
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, rs := range roots {
+		if rs.Compressed == nil || !rs.Exists {
+			continue
+		}
+		// An unreadable directory is skipped, as ingest skips it.
+		_ = filepath.WalkDir(rs.Dir, func(path string, d fs.DirEntry, werr error) error {
+			if werr != nil || d.IsDir() {
+				return nil
+			}
+			plain := rs.Compressed(rs.Dir, path)
+			if plain == "" || forgotten(plain) {
+				return nil
+			}
+			if _, serr := os.Stat(plain); serr == nil {
+				return nil // indexed from the plain file, which Codex prefers too
+			}
+			var n int
+			if err = database.QueryRow(`SELECT count(*) FROM ingest_state WHERE source_file = ?`, plain).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				indexed++
+			} else {
+				unread = append(unread, path)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	return unread, indexed, nil
 }
 
 // claudeDirStatus judges the ~/.claude/projects presence check. Its absence is only a

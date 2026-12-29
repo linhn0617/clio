@@ -1,0 +1,27 @@
+## ADDED Requirements
+
+### Requirement: doctor reports compressed transcripts
+`clio doctor` SHALL report the transcripts below an available source root that exist only in
+a compressed form the source's registry entry declares and clio does not read. The `codex`
+entry declares `rollout-*.jsonl.zst`. A file whose transcript is not in the index SHALL fail
+the check, and the detail SHALL give the number, one path and how to index it. Files whose
+transcript was indexed before SHALL be counted without failing the check. A file with its
+uncompressed transcript beside it, a file of a forgotten session and any other file SHALL NOT
+be reported. The check SHALL NOT be printed when there is nothing to report.
+
+#### Scenario: A conversation compressed before clio indexed it
+
+- **WHEN** a `rollout-*.jsonl.zst` lies below the Codex sessions root, without its `.jsonl`,
+  and that `.jsonl` was never indexed
+- **THEN** `doctor` SHALL warn, name the file and say how to index it
+
+#### Scenario: A conversation compressed after clio indexed it
+
+- **WHEN** the `.jsonl` was indexed and Codex has since replaced it with `rollout-*.jsonl.zst`
+- **THEN** `doctor` SHALL list it without failing this check, and SHALL say that
+  `clio index --purge-missing` would drop it
+
+#### Scenario: Other files under the Codex root
+
+- **WHEN** the root holds Codex's temporary files, backups or other `.zst` files
+- **THEN** `doctor` SHALL NOT report them

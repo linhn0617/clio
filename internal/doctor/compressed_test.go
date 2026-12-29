@@ -1,0 +1,92 @@
+package doctor
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Codex can replace an old rollout with rollout-*.jsonl.zst, which clio does not
+// read. doctor must say so, and must stay silent about every other file there.
+func TestCompressedCodexTranscripts(t *testing.T) {
+	const (
+		plain = "rollout-2026-06-19T10-00-00-0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee.jsonl"
+		id    = "0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee"
+	)
+	for _, tc := range []struct {
+		name      string
+		files     []string
+		tracked   string // a source_file already in the index
+		missing   bool   // and marked as gone from disk
+		forgotten string
+		found     bool
+		ok        bool
+		want      []string
+	}{
+		{name: "not indexed", files: []string{plain + ".zst"},
+			found: true, want: []string{"1 not in the index", plain + ".zst", "zstd -d", "clio index"}},
+		{name: "indexed before", files: []string{plain + ".zst"}, tracked: plain,
+			found: true, ok: true, want: []string{"1 indexed before", "--purge-missing"}},
+		{name: "indexed before and marked missing", files: []string{plain + ".zst"}, tracked: plain, missing: true,
+			found: true, ok: true, want: []string{"1 indexed before", "--purge-missing"}},
+		{name: "one of each", files: []string{plain + ".zst", "rollout-other.jsonl.zst"}, tracked: plain,
+			found: true, want: []string{"1 not in the index", "rollout-other.jsonl.zst", "1 indexed before"}},
+		{name: "plain copy beside it", files: []string{plain, plain + ".zst"}},
+		{name: "forgotten", files: []string{plain + ".zst"}, forgotten: id},
+		{name: "files that are no transcript", files: []string{
+			plain, "rollout-compress-locked-Ab12.tmp", ".rollout-materialize-Ab12", plain + ".paginated.zst",
+			plain + ".bak", plain + ".zst.tmp", "notes.jsonl.zst", "rollout-notes.zst", ".DS_Store"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			d, dir := testDoctorDB(t)
+			projects := filepath.Join(home, ".claude", "projects")
+			day := filepath.Join(home, ".codex", "sessions", "2026", "06", "19")
+			for _, p := range []string{projects, day} {
+				if err := os.MkdirAll(p, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, f := range tc.files {
+				if err := os.WriteFile(filepath.Join(day, f), []byte("{}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The same name under Claude Code's root is nobody's transcript.
+			if err := os.WriteFile(filepath.Join(projects, "rollout-x.jsonl.zst"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.tracked != "" {
+				var missingAt any
+				if tc.missing {
+					missingAt = 1
+				}
+				if _, err := d.Exec(`INSERT INTO ingest_state (source_file, last_size, last_mtime, last_byte_offset, tail_fingerprint, last_ingested_at, source_missing_at) VALUES (?, 3, 0, 3, '', 0, ?)`,
+					filepath.Join(day, tc.tracked), missingAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.forgotten != "" {
+				if _, err := d.Exec(`INSERT INTO forgotten_sessions (session_uuid, forgotten_at) VALUES (?, 1)`, tc.forgotten); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			r, found := hasResult(RunWith(d, projects, filepath.Join(dir, "x.sqlite"), Options{Quick: true}), "compressed transcripts")
+			if found != tc.found || r.OK != tc.ok {
+				t.Fatalf("found=%v OK=%v %q, want found=%v OK=%v", found, r.OK, r.Detail, tc.found, tc.ok)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(r.Detail, w) {
+					t.Errorf("detail %q lacks %q", r.Detail, w)
+				}
+			}
+			if tc.ok && strings.Contains(r.Detail, "not in the index") {
+				t.Errorf("detail %q reports a gap", r.Detail)
+			}
+		})
+	}
+}
