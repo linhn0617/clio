@@ -129,7 +129,8 @@ clio tui                        # interactive dashboard: search/browse/activity/
 clio search "驗證 流程"          # full-text search (CJK + code); prints how to resume each session
 clio ask "how did we fix that auth bug"   # cited evidence bundle for a question (no generation)
 clio list --since 7d --touched auth.ts    # browse recent sessions, filter by activity
-clio show <session-id>          # print a full conversation (markdown|json|raw)
+clio show <session-id>          # print a full conversation (markdown|html|json|raw)
+clio show <id> --format html > chat.html  # one file to share; read it first, not every secret is masked
 clio show <id> --include-subagents         # ...and inline its Claude Code subagent transcripts
 clio activity --by file --since 7d         # files touched / commands run / tools used
 clio search "race" --source codex          # also index & search OpenAI Codex CLI history (opt-in; default: Claude Code only)

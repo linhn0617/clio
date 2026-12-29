@@ -774,6 +774,10 @@ func balancedJSONSpans(s string) map[int]jsonSpan {
 // those spans. Free-text secrets with no recognizable shape are best-effort.
 func redactString(s string) string { return redactStringWith(s, true) }
 
+// RedactText is redactString for already indexed text that is about to leave the
+// machine: the rules may have grown since it was stored.
+func RedactText(s string) string { return redactString(s) }
+
 // redactStringWith is redactString with the regex prefilter switchable, so tests
 // can compare the filtered and unfiltered paths through the whole JSON walk.
 func redactStringWith(s string, filtered bool) string {

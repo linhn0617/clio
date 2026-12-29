@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -57,7 +59,7 @@ func newShowCmd() *cobra.Command {
 			if limit <= 0 {
 				limit = defaultShowMessages
 			}
-			msgs, _, err := sessions.GetMessages(cmd.Context(), database, sess.UUID, 0, limit, !noToolOutput, true)
+			msgs, more, err := sessions.GetMessages(cmd.Context(), database, sess.UUID, 0, limit, !noToolOutput, true)
 			if err != nil {
 				return err
 			}
@@ -140,12 +142,33 @@ func newShowCmd() *cobra.Command {
 					}
 				}
 				return nil
+			case "html":
+				page := newHTMLPage(sess, htmlTranscriptOf(sess, msgs, more, limit))
+				page.ToolsOmitted, page.SubagentsOmitted = noToolOutput, !includeSubagents
+				slices.SortStableFunc(children, func(a, b sessions.Session) int { return cmp.Compare(a.StartedAt, b.StartedAt) })
+				for _, c := range children {
+					var transcript *htmlTranscript
+					if includeSubagents {
+						cm, cmore, err := sessions.GetMessages(cmd.Context(), database, c.UUID, 0, limit, !noToolOutput, false)
+						if err != nil {
+							return err
+						}
+						t := htmlTranscriptOf(c, cm, cmore, limit)
+						transcript = &t
+					}
+					page.addSubagent(c, transcript)
+				}
+				if err := writeShowHTML(os.Stdout, page); err != nil {
+					return err
+				}
+				htmlShareNote(os.Stderr)
+				return nil
 			default:
-				return fmt.Errorf("invalid --format %q (markdown|json|raw)", format)
+				return fmt.Errorf("invalid --format %q (markdown|html|json|raw)", format)
 			}
 		},
 	}
-	cmd.Flags().StringVar(&format, "format", "markdown", "Output format (markdown|json|raw)")
+	cmd.Flags().StringVar(&format, "format", "markdown", "Output format (markdown|html|json|raw); html is one file to share, read it first: not every secret is masked")
 	cmd.Flags().BoolVar(&noToolOutput, "no-tool-output", false, "Omit tool output")
 	cmd.Flags().BoolVar(&jsonFlag, "json", false, "Output JSON (alias for --format json)")
 	cmd.Flags().IntVar(&limit, "limit", defaultShowMessages, "Maximum messages to render")

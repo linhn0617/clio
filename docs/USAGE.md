@@ -242,7 +242,7 @@ ffe5096c  2026-06-17 23:29    6 turns  lin  幫我找一下 obsidian-vault 的�
 
 | Flag | English | 中文 | Default |
 |------|---------|------|---------|
-| `--format` | Output format (`markdown`\|`json`\|`raw`) | 輸出格式 | `markdown` |
+| `--format` | Output format (`markdown`\|`html`\|`json`\|`raw`) | 輸出格式 | `markdown` |
 | `--no-tool-output` | Omit tool output | 省略 tool 輸出 | `false` |
 | `--include-subagents` | Also inline this session's subagent transcripts | 連同此 session 的子代理逐字稿一起內嵌 | `false` |
 
@@ -255,7 +255,34 @@ clio show 2f4d1a81                           # markdown (default)
 clio show 2f4d1a81 --format json
 clio show 2f4d1a81 --format raw              # original JSONL events / 原始事件
 clio show 2f4d1a81 --no-tool-output
+clio show 2f4d1a81 --format html > chat.html # one file to share / 可分享的單一檔案
 ```
+
+#### Sharing a conversation as a file / 把對話存成檔案分享
+
+EN: `--format html` writes one page that opens in any browser, offline. It runs no script
+and loads nothing from the network; the conversation is shown as plain text, so HTML or
+Markdown in it is not rendered. Tool results and thinking are folded.
+
+**Read the page before you share it, folded parts included.** clio masks the passwords and
+keys it recognises, once when indexing and again when exporting, but it does not recognise
+every one. Names, file paths, internal addresses and anything else private in the
+conversation stay as they are. `--no-tool-output` leaves out tool calls, tool results and
+thinking, where such details often are.
+
+The page gives the project folder's name only, not its path, and has no resume command.
+Subagents are listed; add `--include-subagents` to put their transcripts in the file. Tool
+calls are one-line summaries, and a message over 64 KB is shortened in the middle.
+
+中文：`--format html` 會產生一個網頁檔，任何瀏覽器都能離線開啟。它不執行任何腳本，也不從網路載入
+任何東西；對話以純文字顯示，裡面的 HTML 或 Markdown 不會被排版。工具結果與思考預設收合。
+
+**分享前請先把整頁看過一遍，收合的部分也要展開看。** clio 會遮蔽它認得的密碼與金鑰（索引時一次、
+匯出時再一次），但不保證全部認得。人名、檔案路徑、內部網址與對話裡的其他私人資訊都會原樣保留。
+這類內容常出現在工具輸出裡，加 `--no-tool-output` 可以拿掉工具呼叫、工具結果與思考。
+
+頁面只寫專案資料夾的名稱，不寫完整路徑，也不附接回對話的指令。子代理預設只列清單，
+加 `--include-subagents` 才會放進它們的逐字稿。工具呼叫只有一行摘要，超過 64 KB 的訊息會省略中段。
 
 ### `clio tui` — interactive dashboard / 互動式儀表板
 
@@ -821,7 +848,7 @@ clio install-mcp                                  # index + register MCP only
 clio search "<query>" [--since 7d] [--project X] [--role user|assistant] [--touched P] [--tool T] [--ran S] [--limit N] [--json]
 clio ask "<question>" [--since 7d] [--project X] [--limit N] [--window N] [--max-tokens N] [--json]
 clio list [--since 7d] [--project X] [--min-turns N] [--touched P] [--tool T] [--ran S] [--limit N] [--json]
-clio show <uuid-or-prefix> [--format markdown|json|raw] [--no-tool-output]
+clio show <uuid-or-prefix> [--format markdown|html|json|raw] [--no-tool-output]
 clio activity --by file|command|tool|pattern|url [--since 7d] [--project X]
 clio index [--full]                              # (re)index manually
 clio config raw-retention [14d|off]              # rolling raw_json retention (restore: clio config raw-retention off, then clio index --full)
