@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestEscapeLike(t *testing.T) {
@@ -339,5 +340,72 @@ func TestMigration0018BackfillsNulledEndedAt(t *testing.T) {
 		if again[u] != w {
 			t.Errorf("second run changed %s: %v -> %v", u, w, again[u])
 		}
+	}
+}
+
+// Another process may take longer to apply a migration than busy_timeout (3 s) allows,
+// and a clio mcp that starts meanwhile has to wait for it, not fail.
+func TestOpenWaitsForAnotherMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db.sqlite")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	const last = "0022_activity_filter_index.sql"
+	undo := func() {
+		t.Helper()
+		if _, err := d.Exec(`DROP INDEX idx_tool_targets_kind_value_session;
+			CREATE INDEX idx_tool_targets_kind_value ON tool_targets(kind, value);
+			DELETE FROM schema_migrations WHERE name = '` + last + `'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	undo()
+	tx, err := d.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan error, 1)
+	go func() {
+		other, err := Open(path)
+		if err == nil {
+			err = other.Close()
+		}
+		opened <- err
+	}()
+	select {
+	case err := <-opened:
+		t.Fatalf("opened while another process was writing: %v", err)
+	case <-time.After(4 * time.Second):
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-opened; err != nil {
+		t.Fatal(err)
+	}
+	var names string
+	if err := d.QueryRow(`SELECT group_concat(name) FROM sqlite_master WHERE name LIKE 'idx_tool_targets_kind%'`).Scan(&names); err != nil {
+		t.Fatal(err)
+	}
+	if names != "idx_tool_targets_kind_value_session" {
+		t.Errorf("indexes after the migration: %s", names)
+	}
+
+	// It gives up in the end.
+	undo()
+	orig := migrationWait
+	t.Cleanup(func() { migrationWait = orig })
+	migrationWait = 0
+	if tx, err = d.Begin(); err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if other, err := Open(path); !IsBusy(err) {
+		if err == nil {
+			other.Close()
+		}
+		t.Errorf("open with a writer that does not finish: %v; want busy", err)
 	}
 }

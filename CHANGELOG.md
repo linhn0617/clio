@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Search narrowed by `--tool`, `--ran` or `--touched` is faster when many sessions match.
+  On an index of 380,000 messages, a first search in sessions that used Bash or ran `git`
+  went from 4 to 5 seconds to 2 or 3. The first start after upgrading takes some seconds
+  longer on a large index, once; the index does not grow.
+
+### Fixed
+
+- A clio that starts while another one is still upgrading the index waits up to 20 seconds
+  for it instead of failing after 3.
+
 ## [0.32.0] - 2026-12-30
 
 ### Changed

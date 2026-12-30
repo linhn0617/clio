@@ -164,6 +164,9 @@ func TestFilterSetsDoNotReadMessages(t *testing.T) {
 			if strings.HasPrefix(s, "SCAN messages") && !strings.Contains(s, "INDEX") || strings.HasPrefix(s, "SEARCH messages USING INTEGER PRIMARY KEY") {
 				t.Errorf("%+v reads the messages table: %s\n%s", opt, s, strings.Join(steps, "\n"))
 			}
+			if strings.Contains(s, "tool_targets") && !strings.Contains(s, "COVERING INDEX") {
+				t.Errorf("%+v reads the tool_targets table: %s", opt, s)
+			}
 		}
 	}
 }
