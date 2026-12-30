@@ -19,7 +19,7 @@ English | [繁體中文](./README_zh-TW.md)
 
 Also: `clio usage` lists your tokens (the units AI use is counted in) by chat, project or model.
 
-![clio in a terminal: index, search, ask and list](./docs/demo/demo.gif)
+![clio in a terminal: index, search, ask, list, and the full-screen view](./docs/demo/demo.gif)
 
 ## Why use it?
 
@@ -70,7 +70,7 @@ From then on clio keeps itself up to date. To disconnect it, run `clio setup --u
 clio search "login bug"      # find the words
 clio ask "how did we fix the login bug"   # gather the most relevant quotes
 clio show <id>               # read the whole chat; the id starts each search result
-clio tui                     # browse everything on one screen
+clio tui                     # search and browse on one screen
 ```
 
 All commands are in the [usage guide](./docs/USAGE.md).
