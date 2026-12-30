@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The index's `db.sqlite-wal` file no longer stays large while a `clio mcp` is running. A
+  long search or a rebuild could grow it to hundreds of megabytes, and it kept that size
+  at least until every clio had closed; now later writes cut it back to 16 MB.
+
 ## [0.31.0] - 2026-12-30
 
 ### Changed
