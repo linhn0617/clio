@@ -206,11 +206,20 @@ func SourceFilter(col, source string) (string, []any) {
 	}
 }
 
+// migrationWait is how long opening the database waits for another process that is
+// writing when a migration is due. Tests change it.
+var migrationWait = 20 * time.Second
+
 // applyMigration runs one migration inside an IMMEDIATE transaction. It
 // re-checks the marker inside the transaction so a concurrent process that
 // already applied it is a clean no-op rather than a primary-key failure.
 func (d *DB) applyMigration(name, stmts string) error {
 	tx, err := d.Begin() // IMMEDIATE via _txlock=immediate
+	// Another process may be applying it, which can take longer on a large index than
+	// busy_timeout allows.
+	for deadline := time.Now().Add(migrationWait); isBusyErr(err) && time.Now().Before(deadline); {
+		tx, err = d.Begin()
+	}
 	if err != nil {
 		return fmt.Errorf("begin migration %s: %w", name, err)
 	}
