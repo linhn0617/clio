@@ -761,10 +761,8 @@ EN:
   transcript has been deleted cannot be backfilled. A full re-index renumbers the
   messages of a session that gains some.
 - Words of 1–2 characters, which most Chinese words are, are looked up in the index
-  too. A search for only such words lists the newest first. Very common ones, such as a
-  single letter, and searches narrowed by time, project, role, activity or one source
-  other than Claude Code are answered by reading the messages instead, which can take
-  several seconds on a large index. With `OR`, and when no message has all the words, only the newest
+  too. A search for only such words lists the newest first. On a large index,
+  narrowing by a tool or command that most sessions used can still take several seconds. With `OR`, and when no message has all the words, only the newest
   5,000 messages are checked for them.
 - After upgrading from 0.30.0 or older, such searches give the same results but stay as
   slow as before until older messages have been prepared. Restart Claude Code: the new
@@ -786,8 +784,7 @@ EN:
   raw-retention`。逐字稿已刪除的 session 補不回來。補上訊息的 session，完整重建後訊息
   編號會重排。
 - 1–2 個字的詞（多數中文詞都是）也用索引查。整個搜尋都是這種詞時，結果新的在前。
-  太常見的（例如單一個英文字母），以及限定時間、專案、角色、活動或 Claude Code 以外
-  單一來源的搜尋，改為逐則讀訊息，索引很大時可能要好幾秒。用 `OR`、或沒有
+  索引很大時，限定大多數對話都用過的工具或指令，仍可能要好幾秒。用 `OR`、或沒有
   訊息同時含所有詞時，這種詞只查最新的 5,000 則訊息。
 - 從 0.30.0 或更舊的版本升級後，舊訊息處理完之前，這種搜尋結果一樣，但和以前一樣慢。
   請重開 Claude Code，新的 `clio mcp` 會在背景處理；沒有 `clio mcp` 在跑時，

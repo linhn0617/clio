@@ -92,11 +92,18 @@ table scan when any term is short.
 
 #### Scenario: Short term not worth or not safe to look up
 
-- **WHEN** a short term is so common that listing its places costs more than the scan, or
-  has a character the index stores differently from how `LIKE` compares it (cased
-  non-ASCII letters, U+FFFD to U+FFFF), or the search is narrowed by time, project, role,
-  activity or one non-default source
+- **WHEN** a short term is so common that listing its places costs more than reading
+  messages from the newest until there are enough, or has a character the index stores
+  differently from how `LIKE` compares it (cased non-ASCII letters, U+FFFD to U+FFFF)
 - **THEN** the system SHALL NOT look that term up, and the results SHALL be the same
+
+#### Scenario: Short terms with filters
+
+- **WHEN** an all-short query is narrowed by time, project, role, activity or source
+- **THEN** the results SHALL be the same as from the substring scan with those filters; if
+  a time, project or activity filter leaves only a small number of messages, the system
+  SHALL read only those; and it SHALL NOT read the messages table to find which messages
+  pass a filter
 
 #### Scenario: Index not prepared for short terms yet
 

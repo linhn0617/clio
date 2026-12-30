@@ -191,28 +191,41 @@ func hybridQuery(ctx context.Context, database *db.DB, opt Options, long, short 
 
 func likeQuery(ctx context.Context, database *db.DB, opt Options) (*sql.Rows, error) {
 	filt, fargs := commonFilters(opt)
-	word, err := wordToLookUp(ctx, database, opt, terms(opt.Query))
-	if err != nil {
-		return nil, err
-	}
 	var conds []string
 	var args []any
 	from := "messages m"
-	if word != "" {
-		ids, iargs := shortWordIDs(word)
-		conds = append(conds, `+m.id IN (`+ids+`)`)
-		args = append(args, iargs...)
-		// Walk the messages newest first and read only those in every id list. The
-		// filters are lists too, so a message that fails one is not read either.
-		from += " INDEXED BY idx_messages_ts"
-		include, iargs, exclude, eargs := filterIDSets(opt)
-		if include != "" {
-			conds = append(conds, `+m.id IN (`+include+`)`)
+	few, err := smallSet(ctx, database, opt)
+	if err != nil {
+		return nil, err
+	}
+	if few != nil {
+		// CROSS JOIN keeps this order: read the few messages that pass, and no others.
+		from = `(` + few.query + `) few CROSS JOIN messages m ON m.id = few.id`
+		args = append(args, few.args...)
+	} else {
+		word, common, err := wordToLookUp(ctx, database, terms(opt.Query))
+		if err != nil {
+			return nil, err
+		}
+		if word != "" {
+			ids, iargs := shortWordIDs(word)
+			conds = append(conds, `+m.id IN (`+ids+`)`)
 			args = append(args, iargs...)
 		}
-		if exclude != "" {
-			conds = append(conds, `+m.id NOT IN (`+exclude+`)`)
-			args = append(args, eargs...)
+		if word != "" || common {
+			// Walk the messages newest first and read only those in every id list. The
+			// filters are lists too, so a message that fails one is not read either. With
+			// a common word that soon gives as many as asked for.
+			from += " INDEXED BY idx_messages_ts"
+			include, iargs, exclude, eargs := filterIDSets(opt)
+			if include != "" {
+				conds = append(conds, `+m.id IN (`+include+`)`)
+				args = append(args, iargs...)
+			}
+			if exclude != "" {
+				conds = append(conds, `+m.id NOT IN (`+exclude+`)`)
+				args = append(args, eargs...)
+			}
 		}
 	}
 	for _, t := range terms(opt.Query) {

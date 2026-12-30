@@ -80,7 +80,11 @@ func TestShortWordsSameAsScan(t *testing.T) {
 			}
 		}
 	}
-	// Without its tables, search reads every message, as it does on an older index.
+	// Without its tables, search reads every message, as it does on an older index. All
+	// filters here leave few messages, so turn the way for those off until its turn.
+	origFew := fewMessages
+	t.Cleanup(func() { fewMessages = origFew })
+	fewMessages = -1
 	exec(`ALTER TABLE message_tails_state RENAME TO hidden`)
 	want, hits := results()
 	exec(`ALTER TABLE hidden RENAME TO message_tails_state`)
@@ -90,12 +94,17 @@ func TestShortWordsSameAsScan(t *testing.T) {
 	if hits < 500 {
 		t.Fatalf("only %d hits: the comparison shows little", hits)
 	}
-	compare("built while indexing", want)
 	orig := maxPerMessage
 	t.Cleanup(func() { maxPerMessage = orig })
+	maxPerMessage = 1000
+	compare("every word looked up", want)
 	maxPerMessage = 0
 	compare("every word too common", want)
-	maxPerMessage = orig
+	fewMessages = 1000
+	compare("few messages left by a filter", want)
+	fewMessages = 60
+	compare("few messages left by some filters", want)
+	fewMessages, maxPerMessage = -1, 1000
 	exec(`DELETE FROM message_tails`)
 	exec(`UPDATE message_tails_state SET missing_through = (SELECT MAX(id) FROM messages)`)
 	compare("nothing built", want)
@@ -106,6 +115,80 @@ func TestShortWordsSameAsScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	compare("filled", want)
+}
+
+// Ids of messages that pass the filters come from indexes. A set that reads the messages
+// table instead takes many seconds on a large index, and searches that use one twice took
+// minutes: SQLite did that by itself for a time limit joined with any other filter.
+func TestFilterSetsDoNotReadMessages(t *testing.T) {
+	d := testDB(t)
+	all := Options{Role: "user", Since: 1, ProjectPrefix: "/p", Touched: "/p", Tool: "Bash", Ran: "go", Source: "codex"}
+	for _, opt := range []Options{{Since: 1}, {ProjectPrefix: "/p"}, {Touched: "/p"}, {Tool: "Bash"}, {Ran: "go"},
+		{Role: "user", Since: 1}, {Since: 1, ProjectPrefix: "/p", IncludeToolOutput: true}, all} {
+		q, args := newestFirst(opt)
+		rows, err := d.Query(`EXPLAIN QUERY PLAN `+q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var steps []string
+		for rows.Next() {
+			var id, parent, x int
+			var detail string
+			if err := rows.Scan(&id, &parent, &x, &detail); err != nil {
+				t.Fatal(err)
+			}
+			steps = append(steps, detail)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range steps {
+			if strings.HasPrefix(s, "SCAN messages") && !strings.Contains(s, "INDEX") || strings.HasPrefix(s, "SEARCH messages USING INTEGER PRIMARY KEY") {
+				t.Errorf("%+v reads the messages table: %s\n%s", opt, s, strings.Join(steps, "\n"))
+			}
+		}
+	}
+}
+
+func TestSmallSet(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s0", "/p0")
+	addSession(t, d, "s1", "/p1")
+	for i := range 20 {
+		addMsg(t, d, "s0", i, "user", "x", int64(i))
+	}
+	for i := range 3 {
+		addMsg(t, d, "s1", i, "user", "x", int64(100+i))
+	}
+	addTarget(t, d, "s0", "tool", "Bash")
+	addTarget(t, d, "s1", "tool", "Read")
+	for i := range 5 {
+		addTarget(t, d, "s0", "file", fmt.Sprint("/x/", i))
+	}
+	orig := fewMessages
+	t.Cleanup(func() { fewMessages = orig })
+	fewMessages = 3
+	for _, c := range []struct {
+		opt  Options
+		want bool
+	}{
+		{Options{}, false},
+		{Options{Role: "user"}, false},
+		{Options{Since: 100}, true},
+		{Options{Since: 19}, false}, // one more than few
+		{Options{ProjectPrefix: "/p1"}, true},
+		{Options{ProjectPrefix: "/p"}, false},
+		{Options{Tool: "Read"}, true},
+		{Options{Tool: "Bash"}, false}, // one call, in a session of many messages
+		{Options{Since: 1, Tool: "Read"}, true},
+		{Options{Touched: "/x", Tool: "Read"}, true}, // the first has many calls, the second does not
+	} {
+		set, err := smallSet(context.Background(), d, c.opt)
+		if err != nil || (set != nil) != c.want {
+			t.Errorf("%+v: small set %v, %v; want one: %v", c.opt, set, err, c.want)
+		}
+	}
 }
 
 // The point of the index: a short word is found without reading the messages that lack it.
@@ -152,38 +235,28 @@ func TestWordToLookUp(t *testing.T) {
 	for i := range 2000 {
 		addMsg(t, d, "s", 20+i, "user", "先做遮蔽規則", int64(20+i))
 	}
-	for _, c := range []struct {
-		opt  Options
-		want string
-	}{
-		{Options{Query: "遮蔽"}, "遮蔽"},
-		{Options{Query: "規則 遮蔽"}, "遮蔽"}, // the rarer one
-		{Options{Query: "é \uffff"}, ""},
-		{Options{Query: "é 遮蔽"}, "遮蔽"},
-		{Options{Query: "遮蔽", Source: "all"}, "遮蔽"},
-		{Options{Query: "遮蔽", Source: "claude-code", IncludeToolOutput: true}, "遮蔽"},
-		{Options{Query: "遮蔽", Source: "codex"}, ""},
-		{Options{Query: "遮蔽", Since: 1}, ""},
-		{Options{Query: "遮蔽", ProjectPrefix: "/p"}, ""},
-		{Options{Query: "遮蔽", Role: "user"}, ""},
-		{Options{Query: "遮蔽", Touched: "/p"}, ""},
-		{Options{Query: "遮蔽", Tool: "Bash"}, ""},
-		{Options{Query: "遮蔽", Ran: "go"}, ""},
-	} {
-		got, err := wordToLookUp(context.Background(), d, c.opt, terms(c.opt.Query))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != c.want {
-			t.Errorf("%+v: looked up %q, want %q", c.opt, got, c.want)
-		}
-	}
 	orig := maxPerMessage
 	t.Cleanup(func() { maxPerMessage = orig })
-	maxPerMessage = 1 // 遮蔽 is once in nearly every message, 規則 more than once on average
-	for q, want := range map[string]string{"規則": "", "遮蔽": "遮蔽"} {
-		if got, err := wordToLookUp(context.Background(), d, Options{}, []string{q}); err != nil || got != want {
-			t.Errorf("limit of one per message: %q looked up as %q, %v; want %q", q, got, err, want)
+	for _, c := range []struct {
+		limit  int
+		query  string
+		want   string
+		common bool
+	}{
+		{8, "遮蔽", "遮蔽", false},
+		{8, "規則 遮蔽", "遮蔽", false}, // the rarer one
+		{8, "é \uffff", "", false},
+		{8, "é 遮蔽", "遮蔽", false},
+		// 遮蔽 is once in nearly every message, 規則 more than once on average
+		{1, "遮蔽", "遮蔽", false},
+		{1, "規則", "", true},
+		{1, "規則 遮蔽", "遮蔽", false},
+		{1, "規則 é", "", false}, // é may be rare: do not count on finding enough soon
+	} {
+		maxPerMessage = c.limit
+		got, common, err := wordToLookUp(context.Background(), d, terms(c.query))
+		if err != nil || got != c.want || common != c.common {
+			t.Errorf("%q, limit %d: looked up %q, common %v, %v; want %q, %v", c.query, c.limit, got, common, err, c.want, c.common)
 		}
 	}
 }
