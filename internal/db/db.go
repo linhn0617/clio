@@ -23,6 +23,13 @@ var migrationsFS embed.FS
 const (
 	pingMaxAttempts = 50 // ~5s ceiling, above busy_timeout, for cold-start WAL-init races
 	pingRetryDelay  = 100 * time.Millisecond
+
+	// walSizeLimit is what the -wal file is cut back to when SQLite starts it over. It
+	// does not stop the file from growing past that while a long read or one large write
+	// needs it; without it the file would keep its largest size for as long as any clio
+	// has the database open. SQLite normally starts over at about 4 MB, so everyday
+	// writes never reach the limit.
+	walSizeLimit = 16 << 20
 )
 
 // DB wraps a *sql.DB configured for clio.
@@ -41,7 +48,8 @@ func Open(path string) (*DB, error) {
 		}
 	}
 
-	dsn := "file:" + path + "?_txlock=immediate&_pragma=busy_timeout(3000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=cache_size(-8000)"
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=busy_timeout(3000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=cache_size(-8000)" +
+		fmt.Sprintf("&_pragma=journal_size_limit(%d)", walSizeLimit)
 	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
