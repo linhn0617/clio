@@ -114,21 +114,31 @@ func newestAreEnough(ctx context.Context, database *db.DB, opt Options, words []
 	return n >= want, err
 }
 
-// planShort decides how to answer a query of short words only: look word up, or, with
-// walk, read from the newest message until there are enough results, or neither and read
-// every message.
-func planShort(ctx context.Context, database *db.DB, opt Options, words []string, want int) (word string, walk bool, err error) {
+// shortPlan is a way to answer a query of short words only.
+type shortPlan int
+
+const (
+	readAll     shortPlan = iota // read every message
+	readPassing                  // read every message that passes the filters
+	walkNewest                   // read from the newest message until there are enough results
+	lookUp                       // read the messages that have one of the words
+)
+
+// planShort picks the way that reads least, and the word for lookUp.
+func planShort(ctx context.Context, database *db.DB, opt Options, words []string, want int) (shortPlan, string, error) {
 	if indexed, err := shortWordIndex(ctx, database); err != nil || !indexed {
-		return "", false, err
+		return readAll, "", err
 	}
-	if word, err = wordToLookUp(ctx, database, words, rarePerMessage); err != nil || word != "" {
-		return word, false, err
+	if word, err := wordToLookUp(ctx, database, words, rarePerMessage); err != nil || word != "" {
+		return lookUp, word, err
 	}
-	if walk, err = newestAreEnough(ctx, database, opt, words, want); err != nil || walk {
-		return "", walk, err
+	if enough, err := newestAreEnough(ctx, database, opt, words, want); err != nil || enough {
+		return walkNewest, "", err
 	}
-	word, err = wordToLookUp(ctx, database, words, maxPerMessage)
-	return word, false, err
+	if word, err := wordToLookUp(ctx, database, words, maxPerMessage); err != nil || word != "" {
+		return lookUp, word, err
+	}
+	return readPassing, "", nil
 }
 
 // canLookUp reports whether the index stores every character of t the way LIKE compares it.

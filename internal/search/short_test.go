@@ -294,18 +294,19 @@ func TestPlanShort(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		opt  Options
-		want string
-		walk bool
+		plan shortPlan
+		word string
 	}{
-		{"rare", Options{Query: "稀有"}, "稀有", false},
-		{"common", Options{Query: "的"}, "", true},
-		{"common in tool output only", Options{Query: ":="}, ":=", false},
-		{"the same, with tool output", Options{Query: ":=", IncludeToolOutput: true}, "", true},
-		{"common, but not together", Options{Query: "的 :="}, "的", false},
+		{"rare", Options{Query: "稀有"}, lookUp, "稀有"},
+		{"common", Options{Query: "的"}, walkNewest, ""},
+		{"common in tool output only", Options{Query: ":="}, lookUp, ":="},
+		{"the same, with tool output", Options{Query: ":=", IncludeToolOutput: true}, walkNewest, ""},
+		{"common, but not together", Options{Query: "的 :="}, lookUp, "的"},
+		{"cannot be looked up", Options{Query: "é"}, readPassing, ""},
 	} {
-		word, walk, err := planShort(context.Background(), d, c.opt, terms(c.opt.Query), 20)
-		if err != nil || word != c.want || walk != c.walk {
-			t.Errorf("%s: %q, walk %v, %v; want %q, %v", c.name, word, walk, err, c.want, c.walk)
+		plan, word, err := planShort(context.Background(), d, c.opt, terms(c.opt.Query), 20)
+		if err != nil || plan != c.plan || word != c.word {
+			t.Errorf("%s: plan %d %q, %v; want %d %q", c.name, plan, word, err, c.plan, c.word)
 		}
 	}
 }

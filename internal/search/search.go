@@ -203,20 +203,21 @@ func likeQuery(ctx context.Context, database *db.DB, opt Options) (*sql.Rows, er
 		from = `(` + few.query + `) few CROSS JOIN messages m ON m.id = few.id`
 		args = append(args, few.args...)
 	} else {
-		word, walk, err := planShort(ctx, database, opt, terms(opt.Query), opt.Limit*overscan)
+		plan, word, err := planShort(ctx, database, opt, terms(opt.Query), opt.Limit*overscan)
 		if err != nil {
 			return nil, err
 		}
-		if word != "" {
-			ids, iargs := shortWordIDs(word)
-			conds = append(conds, `+m.id IN (`+ids+`)`)
-			args = append(args, iargs...)
-		}
-		if word != "" || walk {
+		include, iargs, exclude, eargs := filterIDSets(opt)
+		switch {
+		case plan == lookUp || plan == walkNewest:
+			if plan == lookUp {
+				ids, idargs := shortWordIDs(word)
+				conds = append(conds, `+m.id IN (`+ids+`)`)
+				args = append(args, idargs...)
+			}
 			// Walk the messages newest first and read only those in every id list. The
 			// filters are lists too, so a message that fails one is not read either.
 			from += " INDEXED BY idx_messages_ts"
-			include, iargs, exclude, eargs := filterIDSets(opt)
 			if include != "" {
 				conds = append(conds, `+m.id IN (`+include+`)`)
 				args = append(args, iargs...)
@@ -225,6 +226,14 @@ func likeQuery(ctx context.Context, database *db.DB, opt Options) (*sql.Rows, er
 				conds = append(conds, `+m.id NOT IN (`+exclude+`)`)
 				args = append(args, eargs...)
 			}
+		case plan == readPassing && include != "":
+			// All of them have to be read, which is faster in the order they are stored than
+			// from the newest on. INTERSECT and EXCEPT give the ids in that order.
+			if exclude != "" {
+				include += ` EXCEPT ` + exclude
+			}
+			from = `(` + include + `) passing CROSS JOIN messages m ON m.id = passing.id`
+			args = append(append(args, iargs...), eargs...)
 		}
 	}
 	for _, t := range terms(opt.Query) {
