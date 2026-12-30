@@ -18,7 +18,7 @@ It can also index OpenAI Codex CLI (`~/.codex/sessions/`) and Google Antigravity
 You *could* `grep ~/.claude/projects/*.jsonl` — but that's exactly what clio is built to do well:
 
 - **Memory across sessions.** A fresh Claude Code session can't see past ones. clio gives Claude (and you) a searchable index of every conversation across every project — not just whatever's open now.
-- **Ranked by relevance.** Most queries are ordered by relevance (BM25) and recency, so the conversation you meant rises to the top — instead of every line that merely contains the word, in file order. (Very short queries — 1–2 characters, e.g. some CJK words — fall back to a recency-ordered substring scan.)
+- **Ranked by relevance.** Most queries are ordered by relevance (BM25) and recency, so the conversation you meant rises to the top — instead of every line that merely contains the word, in file order. (Searches for only 1–2 character words, such as many Chinese words, list the newest first instead.)
 - **Signal, not noise.** Tool output (file dumps, command logs) is excluded by default and snippets are trimmed, so you — and Claude's context window — get the relevant lines, not megabytes of JSONL.
 - **The right session, exactly.** Sessions resolve by id or unambiguous prefix, so you open the one you meant — not whichever file happened to contain the string.
 
@@ -160,7 +160,7 @@ The hooks let Claude carry context between sessions automatically. `clio setup` 
 - **MCP server running** (Claude Code open): a file watcher live-ingests new activity; you never run anything manually.
 - **MCP server not running**: each CLI command does a quick incremental catch-up before querying. Run `clio index` anytime to force one; `clio index --full` rebuilds from scratch.
 
-Short queries (1-2 characters, e.g. most CJK words) automatically fall back to a substring scan, since the trigram index needs 3+ characters.
+Words of 1–2 characters, which most Chinese words are, are looked up in the same index. A search for only such words lists the newest first.
 
 ### When Claude Code deletes old transcripts
 
@@ -186,7 +186,7 @@ When registered via `clio install-mcp`, Claude Code can call:
 
 | Tool | What it does |
 |------|--------------|
-| `search` | Full-text search, **ranked** by relevance + recency; all terms must be in one message, otherwise partial matches are returned and marked; an uppercase `OR` matches any term; each hit carries `seq` for `read_session` (short queries fall back to a substring scan; tool output excluded by default) |
+| `search` | Full-text search, **ranked** by relevance + recency; all terms must be in one message, otherwise partial matches are returned and marked; an uppercase `OR` matches any term; each hit carries `seq` for `read_session` (1–2 character words alone: newest first; tool output excluded by default) |
 | `ask` | Answer a question from history: a cited bundle of the most relevant excerpts, windowed in their turns and grouped by session, for Claude to synthesize from; `max_tokens` bounds the bundle's estimated size (default 2000, min 200, max 8000) |
 | `list_sessions` | List sessions by date/project/turn count, or by file touched / tool used / command run; subagent children are hidden by default (each parent carries a `subagent_count`), `include_subagents` adds them as rows with `parent_session` / `agent_type` |
 | `activity_summary` | Counts by day or project, your most-used files / commands / tools / patterns / URLs ("what did I touch last week?"), or session token usage ("which sessions burned my tokens?") |

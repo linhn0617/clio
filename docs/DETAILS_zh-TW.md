@@ -18,7 +18,7 @@ clio 也能索引 OpenAI Codex CLI（`~/.codex/sessions/`）與 Google Antigravi
 你當然可以 `grep ~/.claude/projects/*.jsonl` —— 但這正是 clio 想做得更好的事：
 
 - **跨 session 的記憶。** 全新的 Claude Code session 看不到過去的對話；clio 給 Claude（和你）一份涵蓋所有專案、所有對話的可搜尋索引，不只是當下開著的那個。
-- **依相關性排序。** 多數查詢依相關性（BM25）與近期程度排序，你要找的那段會浮到最前面 —— 而不是把每一行含到那個字的都照檔案順序丟出來。（1–2 字的極短查詢，例如部分中文詞，會退回依時間排序的子字串掃描。）
+- **依相關性排序。** 多數查詢依相關性（BM25）與近期程度排序，你要找的那段會浮到最前面 —— 而不是把每一行含到那個字的都照檔案順序丟出來。（只搜 1–2 個字的詞時，例如許多中文詞，改為新的在前。）
 - **是訊號，不是雜訊。** tool output（檔案傾印、指令輸出）預設排除、snippet 也會裁剪，所以你 —— 還有 Claude 的 context —— 拿到的是相關的幾行，不是好幾 MB 的 JSONL。
 - **精準命中那一個 session。** session 用 id 或不會混淆的前綴解析，你打開的就是你要的那個 —— 不是剛好含到那串字的某個檔。
 
@@ -159,7 +159,7 @@ hook 讓 Claude 自動在 session 之間帶上下文。`clio setup` 會一併安
 - **MCP server 執行中**（Claude Code 開著）：file watcher 即時 ingest 新活動，你完全不用手動跑。
 - **MCP server 沒在跑**：每個 CLI 指令查詢前會做一次快速增量補抓。隨時可 `clio index` 強制執行；`clio index --full` 從頭重建。
 
-短查詢（1-2 個字，例如大多數中文詞）會自動 fallback 到子字串掃描，因為 trigram 索引需要 3 個字以上才能匹配。
+1–2 個字的詞（大多數中文詞都是）也用同一份索引查。整個搜尋都是這種詞時，結果新的在前。
 
 ### Claude Code 刪掉舊逐字稿時
 
@@ -185,7 +185,7 @@ clio 並不是把 Claude Code 的 session 檔一字不差地收進索引。文�
 
 | Tool | 用途 |
 |------|------|
-| `search` | 全文搜尋、**依相關性與近期排序**；多個詞需在同一則訊息，找不到時改回部分符合並標明；大寫 `OR` 表示任一詞；每筆結果帶 `seq` 可接 `read_session`（短查詢會退回子字串掃描；預設排除 tool output） |
+| `search` | 全文搜尋、**依相關性與近期排序**；多個詞需在同一則訊息，找不到時改回部分符合並標明；大寫 `OR` 表示任一詞；每筆結果帶 `seq` 可接 `read_session`（只有 1–2 個字的詞時新的在前；預設排除 tool output） |
 | `ask` | 從歷史回答問題：回傳最相關片段的帶引用證據包（依 session 分組、含前後 turn），交給 Claude 合成；`max_tokens` 限制證據包的估計大小（預設 2000，最小 200，最大 8000） |
 | `list_sessions` | 依日期/專案/turn 數，或依動過的檔／用過的工具／跑過的指令列出 session；子代理子項預設隱藏（母體帶 `subagent_count`），`include_subagents` 會以帶 `parent_session` / `agent_type` 的列補上 |
 | `activity_summary` | 依天或專案、你最常動的檔／指令／工具／pattern／URL，或各 session 的 token 用量統計（「我的 token 燒去哪了？」） |

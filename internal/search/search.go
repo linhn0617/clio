@@ -191,8 +191,30 @@ func hybridQuery(ctx context.Context, database *db.DB, opt Options, long, short 
 
 func likeQuery(ctx context.Context, database *db.DB, opt Options) (*sql.Rows, error) {
 	filt, fargs := commonFilters(opt)
+	word, err := wordToLookUp(ctx, database, opt, terms(opt.Query))
+	if err != nil {
+		return nil, err
+	}
 	var conds []string
 	var args []any
+	from := "messages m"
+	if word != "" {
+		ids, iargs := shortWordIDs(word)
+		conds = append(conds, `+m.id IN (`+ids+`)`)
+		args = append(args, iargs...)
+		// Walk the messages newest first and read only those in every id list. The
+		// filters are lists too, so a message that fails one is not read either.
+		from += " INDEXED BY idx_messages_ts"
+		include, iargs, exclude, eargs := filterIDSets(opt)
+		if include != "" {
+			conds = append(conds, `+m.id IN (`+include+`)`)
+			args = append(args, iargs...)
+		}
+		if exclude != "" {
+			conds = append(conds, `+m.id NOT IN (`+exclude+`)`)
+			args = append(args, eargs...)
+		}
+	}
 	for _, t := range terms(opt.Query) {
 		conds = append(conds, `m.content LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+db.EscapeLike(t)+"%")
@@ -204,10 +226,10 @@ func likeQuery(ctx context.Context, database *db.DB, opt Options) (*sql.Rows, er
 	// the matched term if it occurs past the 160th char.
 	q := `SELECT m.id, m.seq, m.session_uuid, COALESCE(s.project_path,''), COALESCE(s.parent_session,''), COALESCE(s.agent_type,''), COALESCE(s.source,'claude-code'), m.role, COALESCE(m.ts,0),
 		m.content, 0.0
-		FROM messages m
+		FROM ` + from + `
 		LEFT JOIN sessions s ON s.uuid = m.session_uuid
 		WHERE ` + where + filt + `
-		ORDER BY m.ts DESC LIMIT ?`
+		ORDER BY m.ts DESC, m.id DESC LIMIT ?`
 	args = append(args, fargs...)
 	args = append(args, opt.Limit*overscan)
 	return database.QueryContext(ctx, q, args...)

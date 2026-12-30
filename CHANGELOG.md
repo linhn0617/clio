@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Searching for words of one or two characters, which most Chinese words are, uses the
+  index instead of reading every message. On an index of 370,000 messages, a first search
+  for such a word went from about 10 seconds to about 1 or less. Very common ones, such as
+  a single letter, do not get faster, and each adds up to about a second. Searches
+  narrowed by time, project, role, activity or one source other than Claude Code work as
+  before. Restart Claude Code after upgrading: until the new `clio mcp` has prepared older
+  messages in the background, or `clio index` has done it with no `clio mcp` running,
+  these searches give the same results at the old speed.
+- Results of such a search that have the same time are listed in a fixed order.
+
 ## [0.30.0] - 2026-12-30
 
 ### Added

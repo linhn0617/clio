@@ -760,11 +760,19 @@ EN:
   `--full` behaves as described under `clio config raw-retention`. A session whose
   transcript has been deleted cannot be backfilled. A full re-index renumbers the
   messages of a session that gains some.
-- Short queries (1–2 chars, e.g. most CJK words) fall back to a substring scan,
-  since the trigram FTS index needs 3+ characters. Note the asymmetry with
-  `clio ask`: ask extracts terms from your question and deliberately drops a
-  lone CJK character (too broad to be useful evidence), so a single-character
-  ask finds nothing — use `clio search` for single-character lookups.
+- Words of 1–2 characters, which most Chinese words are, are looked up in the index
+  too. A search for only such words lists the newest first. Very common ones, such as a
+  single letter, and searches narrowed by time, project, role, activity or one source
+  other than Claude Code are answered by reading the messages instead, which can take
+  several seconds on a large index. With `OR`, and when no message has all the words, only the newest
+  5,000 messages are checked for them.
+- After upgrading from 0.30.0 or older, such searches give the same results but stay as
+  slow as before until older messages have been prepared. Restart Claude Code: the new
+  `clio mcp` then does it in the background. If no `clio mcp` is running, `clio index`
+  does it at once, and other commands do a little each time.
+- `clio ask` extracts terms from your question and deliberately drops a lone CJK
+  character (too broad to be useful evidence), so a single-character ask finds
+  nothing — use `clio search` for single-character lookups.
 
 中文：
 - **MCP server 執行中**（Claude Code 開著）：file watcher 即時 ingest 新活動，不用手動跑。
@@ -777,10 +785,15 @@ EN:
   會繼續略過它們）；有設 raw retention 時，`--full` 的行為見 `clio config
   raw-retention`。逐字稿已刪除的 session 補不回來。補上訊息的 session，完整重建後訊息
   編號會重排。
-- 短查詢（1–2 字，例如多數中文詞）會 fallback 到子字串掃描，因為 trigram FTS 索引
-  需要 3 字以上。注意與 `clio ask` 的不對稱：ask 從問題抽取關鍵詞時會刻意丟棄
-  單一漢字（範圍太廣、不構成有用證據），所以單字的 ask 查不到東西——單字查詢
-  請用 `clio search`。
+- 1–2 個字的詞（多數中文詞都是）也用索引查。整個搜尋都是這種詞時，結果新的在前。
+  太常見的（例如單一個英文字母），以及限定時間、專案、角色、活動或 Claude Code 以外
+  單一來源的搜尋，改為逐則讀訊息，索引很大時可能要好幾秒。用 `OR`、或沒有
+  訊息同時含所有詞時，這種詞只查最新的 5,000 則訊息。
+- 從 0.30.0 或更舊的版本升級後，舊訊息處理完之前，這種搜尋結果一樣，但和以前一樣慢。
+  請重開 Claude Code，新的 `clio mcp` 會在背景處理；沒有 `clio mcp` 在跑時，
+  `clio index` 會一次處理完，其他指令則每次處理一點。
+- `clio ask` 從問題抽取關鍵詞時會刻意丟棄單一漢字（範圍太廣、不構成有用證據），所以
+  單字的 ask 查不到東西——單字查詢請用 `clio search`。
 
 ---
 
@@ -860,7 +873,7 @@ EN:
 
 | Symptom / 症狀 | Fix / 解法 |
 |---|---|
-| CJK/short query finds nothing / 中文或短詞搜不到 | 1–2 chars fall back to substring scan; add more characters or quote a phrase. / 1–2 字會走子字串掃描，多打幾字或用引號。 |
+| CJK/short query finds nothing / 中文或短詞搜不到 | Tool output is not searched by default; add `--include-tool-output`. / 預設不搜尋工具輸出，加上 `--include-tool-output`。 |
 | clio tools not in Claude Code / Claude Code 裡沒有 clio 工具 | Run `clio install-mcp` and **restart** Claude Code; check with `/mcp`; run `clio doctor`. / 跑 `clio install-mcp` 並**重開**；用 `/mcp` 確認；`clio doctor` 檢查。 |
 | Index looks stale / wrong / 索引看起來舊或怪 | `clio index` (incremental) or `clio index --full` (rebuild); `clio doctor` to diagnose. / `clio index` 或 `clio index --full`；`clio doctor` 診斷。 |
 
