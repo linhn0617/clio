@@ -369,12 +369,13 @@ func TestOverlappingWords(t *testing.T) {
 }
 
 // One endless line full of matches: the cost must grow with the line, not with its
-// length times its matches. The bound is loose on purpose.
+// length times its matches. Under the race detector, as in CI, this takes about a second
+// and the slow way over ten; without it both are quick, and this test shows nothing.
 func TestLongLineWrapsQuickly(t *testing.T) {
-	line := strings.Repeat("e ", 300_000)
+	line := strings.Repeat("e ", 50_000)
 	start := time.Now()
 	newPane([]block{{text: line, hit: true}}, matcher("e"), 60, 20)
-	if d := time.Since(start); d > 3*time.Second {
+	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("wrapping took %v", d)
 	}
 }
