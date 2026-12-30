@@ -127,6 +127,7 @@ func (v askView) Update(msg tea.Msg) (askView, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		v.width, v.height = msg.Width, msg.Height
 		v.pane = pane{} // wrapped for another width
+		v.pane = v.excerpts()
 	case previewLoadedMsg:
 		if msg.owner == tabAsk && msg.gen == v.openGen { // ours, and not left since
 			v.opening, v.conversation, v.openErr = false, msg.msgs, msg.err

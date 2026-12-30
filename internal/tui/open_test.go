@@ -295,3 +295,21 @@ func TestOpenedViewsFitTheTerminal(t *testing.T) {
 		}
 	}
 }
+
+// Wrapping is too slow to repeat on every frame, so the pane is kept once its content or
+// its width changes.
+func TestDetailPanesAreWrappedOnce(t *testing.T) {
+	m := step(t, newTest(nil), tea.WindowSizeMsg{Width: 120, Height: 20})
+	m.activity.entries = []sessions.ActivityCount{{Value: "/a"}}
+	m = step(t, m, activityDrillMsg{kind: "file", value: "/a", sessions: []sessions.Session{{UUID: "s"}}})
+	m.ask.query, m.ask.answered = "q", "q"
+	m.ask.groups = []ask.EvidenceGroup{{SessionUUID: "s"}}
+	m = step(t, m, previewLoadedMsg{owner: tabAsk, gen: m.ask.openGen, msgs: []sessions.Message{{Content: "hi"}}})
+	for _, width := range []int{120, 90} {
+		want, _ := detailSize(width, 20)
+		if m.activity.pane.width != want || m.ask.pane.width != want {
+			t.Errorf("at %d columns: activity pane %d, ask pane %d, want %d", width, m.activity.pane.width, m.ask.pane.width, want)
+		}
+		m = step(t, m, tea.WindowSizeMsg{Width: 90, Height: 20})
+	}
+}

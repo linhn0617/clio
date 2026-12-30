@@ -188,6 +188,7 @@ func (v activityView) Update(msg tea.Msg) (activityView, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		v.width, v.height = msg.Width, msg.Height
 		v.pane = pane{} // wrapped for another width
+		v.pane = v.detail()
 	case activityLoadedMsg:
 		if msg.kind == v.currentKind() {
 			v.entries, v.err, v.selected, v.loaded = msg.entries, msg.err, 0, true
@@ -199,6 +200,7 @@ func (v activityView) Update(msg tea.Msg) (activityView, tea.Cmd) {
 			v.drill, v.drillErr = msg.sessions, msg.err
 			v.drillTokens, v.drillStale = msg.tokens, msg.stale
 			v.pane = pane{}
+			v.pane = v.detail()
 			if v.opening {
 				return v.openDrill()
 			}
