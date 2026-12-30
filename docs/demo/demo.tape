@@ -10,7 +10,7 @@ Output demo.gif
 Set Shell "bash"
 Set FontSize 15
 Set Width 1180
-Set Height 440
+Set Height 520
 Set Padding 18
 Set TypingSpeed 40ms
 Set Theme "Catppuccin Mocha"
@@ -35,3 +35,17 @@ Sleep 7s
 Type "clear && clio list"
 Enter
 Sleep 3s
+
+Type "clear && clio tui"
+Enter
+Sleep 1500ms
+Type "rate limit"
+Sleep 3s
+Down
+Sleep 2s
+Tab
+Sleep 1500ms
+Down
+Sleep 2500ms
+Escape
+Sleep 500ms

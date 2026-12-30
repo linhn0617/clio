@@ -19,7 +19,7 @@
 
 另外，`clio usage` 會依對話、專案或模型列出你的 token（AI 用量的計算單位）用量。
 
-![在終端機執行 clio：建立索引、搜尋、提問、列出對話](./docs/demo/demo.gif)
+![在終端機執行 clio：建立索引、搜尋、提問、列出對話，以及全螢幕介面](./docs/demo/demo.gif)
 
 ## 為什麼要用？
 
@@ -70,7 +70,7 @@ Claude 應該會使用 clio 的工具去查，這就代表接上了；沒有的�
 clio search "登入 bug"         # 找出有這些字的地方
 clio ask "登入 bug 怎麼修的"    # 收集最相關的幾段原文
 clio show <id>                # 讀完整段對話，id 是每筆搜尋結果最前面那串
-clio tui                      # 在一個畫面裡瀏覽全部
+clio tui                      # 在一個畫面裡搜尋和瀏覽
 ```
 
 所有指令見[使用教學](./docs/USAGE.md)。

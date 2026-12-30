@@ -329,13 +329,14 @@ depends on the tab — see below).
 | `Esc` / `Ctrl-C` | Quit, from any tab / 離開（任一分頁） |
 | `q` | Quit on Browse/Activity (it is query text on Search/Ask) / 在 Browse/Activity 離開（在 Search/Ask 是查詢文字） |
 
-Colours come from your terminal's own palette, and `NO_COLOR` turns them off.
+Colours come from your terminal's own palette, and `NO_COLOR` turns them off;
+matched words are then shown in brackets, like `[docker]`.
 
 `clio tui --source <tool>` shows another tool's sessions, or `all`. It opens like `search`: a quick incremental catch-up
 first (or it defers to a running MCP server), and if no index exists yet it exits
 with a hint to run `clio index`.
 
-顏色沿用終端機自己的配色，設了 `NO_COLOR` 就不上色。
+顏色沿用終端機自己的配色，設了 `NO_COLOR` 就不上色，搜尋詞改用中括號標出，例如 `[docker]`。
 
 `clio tui --source <工具>` 改看其他工具的對話，`all` 是全部。開啟方式跟 `search` 一樣：先做一次增量補進度（若有在跑的 MCP
 server 就交給它），若還沒有索引會提示你先跑 `clio index`。
