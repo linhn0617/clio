@@ -12,10 +12,7 @@ import (
 	"github.com/linhn0617/clio/internal/sessions"
 )
 
-const (
-	activityListLimit = 50
-	drillSessionLimit = 50
-)
+const activityListLimit = 50
 
 // activityKinds are the activity dimensions the view cycles through. Only kinds
 // with a session drill-down (Touched / Ran / Tool filters) are included.
@@ -43,6 +40,9 @@ type activityView struct {
 	drillStale    map[string]bool
 	drillErr      error
 	pane          pane // drill, wrapped for the current width
+	opening       bool // Enter was pressed before the drill arrived
+	opened        bool // the drill's sessions are open as a list, in open
+	open          browseView
 }
 
 // activityLoadedMsg carries the top values for a kind; keyed by kind so a load
@@ -97,6 +97,47 @@ func (v activityView) scheduleDrill() (activityView, tea.Cmd) {
 	return v, scheduleDetail(tabActivity, v.drillGen)
 }
 
+// openDrill lists the drill's sessions in place of the entries, each with its preview.
+func (v activityView) openDrill() (activityView, tea.Cmd) {
+	v.opening = false
+	if len(v.drill) == 0 {
+		return v, nil
+	}
+	v.opened = true
+	v.open = browseView{
+		db: v.db, ctx: v.ctx, source: v.source, width: v.width, height: v.height,
+		owner: tabActivityList, title: v.currentLabel() + ": " + oneLine(v.selectedValue()),
+		sessions: v.drill, tokens: v.drillTokens, staleUsage: v.drillStale, loaded: true,
+		previewGen: v.open.previewGen, // so a preview still loading for the last list is dropped
+	}
+	var cmd tea.Cmd
+	v.open, cmd = v.open.loadPreview()
+	return v, cmd
+}
+
+// back leaves the project filter, then the open list; ok is false when neither is there.
+func (v activityView) back() (_ activityView, cmd tea.Cmd, ok bool) {
+	switch {
+	case v.opening:
+		v.opening = false
+	case !v.opened:
+		return v, nil, false
+	default:
+		if v.open, cmd, ok = v.open.back(); !ok {
+			v.opened = false
+		}
+	}
+	return v, cmd, true
+}
+
+// selectedSession is the session selected in the open list, or "".
+func (v activityView) selectedSession() string {
+	if !v.opened {
+		return ""
+	}
+	return v.open.selectedSession()
+}
+
 // load aggregates the top values of the current kind.
 func (v activityView) load() tea.Cmd {
 	database, source, ctx := v.db, v.source, orBackground(v.ctx)
@@ -117,7 +158,7 @@ func (v activityView) drillCmd() tea.Cmd {
 		return nil
 	}
 	kind := v.currentKind()
-	filter := sessions.ListFilter{Limit: drillSessionLimit, TargetKind: kind, TargetValue: value, Source: v.source}
+	filter := sessions.ListFilter{Limit: everySession, TargetKind: kind, TargetValue: value, Source: v.source}
 	return func() tea.Msg {
 		ss, err := sessions.ListSessions(ctx, database, filter)
 		msg := activityDrillMsg{kind: kind, value: value, sessions: ss, err: err}
@@ -136,10 +177,18 @@ func (v activityView) drillCmd() tea.Cmd {
 }
 
 func (v activityView) Update(msg tea.Msg) (activityView, tea.Cmd) {
+	if v.opened {
+		var cmd tea.Cmd
+		v.open, cmd = v.open.Update(msg)
+		if _, size := msg.(tea.WindowSizeMsg); !size {
+			return v, cmd
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		v.width, v.height = msg.Width, msg.Height
 		v.pane = pane{} // wrapped for another width
+		v.pane = v.detail()
 	case activityLoadedMsg:
 		if msg.kind == v.currentKind() {
 			v.entries, v.err, v.selected, v.loaded = msg.entries, msg.err, 0, true
@@ -151,12 +200,24 @@ func (v activityView) Update(msg tea.Msg) (activityView, tea.Cmd) {
 			v.drill, v.drillErr = msg.sessions, msg.err
 			v.drillTokens, v.drillStale = msg.tokens, msg.stale
 			v.pane = pane{}
+			v.pane = v.detail()
+			if v.opening {
+				return v.openDrill()
+			}
 		}
 	case detailTickMsg:
 		if msg.owner == tabActivity && msg.gen == v.drillGen { // debounce settled, still current
 			return v, v.drillCmd()
 		}
 	case tea.KeyMsg:
+		v.opening = false
+		if msg.Type == tea.KeyEnter {
+			v.opening = len(v.entries) > 0 && v.drillErr == nil
+			if len(v.drill) == 0 {
+				return v, nil // opens when it arrives
+			}
+			return v.openDrill()
+		}
 		_, h := detailSize(v.width, v.height)
 		if n := scrollKey(msg, h); n != 0 {
 			v.pane = v.detail().scrolled(n, h)
@@ -181,6 +242,9 @@ func (v activityView) Update(msg tea.Msg) (activityView, tea.Cmd) {
 // View renders the master-detail layout: the activity entries on the left, the
 // drilled sessions on the right, and a status line beneath.
 func (v activityView) View() string {
+	if v.opened {
+		return v.open.View()
+	}
 	return masterDetail(v.width, v.height, v.renderList, v.renderDrill(), v.statusLine())
 }
 
@@ -240,5 +304,5 @@ func (v activityView) statusLine() string {
 		return errorRow(v.err.Error())
 	}
 	return statusRow(facts(v.currentLabel(), place(v.selected, len(v.entries), activityListLimit)),
-		hint{"←→", "files/commands/tools"}, hintSelect, hintScroll, hintTab, hintQuit)
+		hint{"←→", "files/commands/tools"}, hintSelect, hint{"Enter", "open"}, hintTab, hintQuit)
 }

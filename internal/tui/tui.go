@@ -24,6 +24,10 @@ const (
 	tabActivity
 	tabAsk
 	tabCount
+
+	// tabActivityList is no tab: it owns the messages of the session list opened on the
+	// Activity tab, whose own details load under tabActivity.
+	tabActivityList
 )
 
 // Model is the root dashboard model: the active tab, shared geometry, and the
@@ -45,6 +49,9 @@ type Model struct {
 // noResumeNotice explains a Ctrl-R that found nothing to print.
 const noResumeNotice = "can't resume: transcript deleted, or session type not supported"
 
+// openFirstNotice answers a Ctrl-R on an Activity entry, which stands for many sessions.
+const openFirstNotice = "to resume, press Enter and pick a conversation"
+
 // Resume is the command chosen with Ctrl-R, or "".
 func (m Model) Resume() string { return m.resume }
 
@@ -64,6 +71,10 @@ func (m Model) selectedSession() string {
 		return m.search.selectedSession()
 	case tabBrowse:
 		return m.browse.selectedSession()
+	case tabActivity:
+		return m.activity.selectedSession()
+	case tabAsk:
+		return m.ask.selectedSession()
 	}
 	return ""
 }
@@ -119,7 +130,29 @@ func (m Model) Init() tea.Cmd {
 // inputFocused reports whether the active tab has a focused text input, in which
 // case 'q' and the digit keys are text rather than shortcuts.
 func (m Model) inputFocused() bool {
-	return m.active == tabSearch || m.active == tabAsk
+	switch m.active {
+	case tabSearch, tabAsk:
+		return true
+	case tabBrowse:
+		return m.browse.filtering
+	case tabActivity:
+		return m.activity.opened && m.activity.open.filtering
+	}
+	return false
+}
+
+// back undoes the active view's last step in: a project filter, an opened conversation.
+// ok is false when there is nothing to undo, and Esc quits.
+func (m Model) back() (_ Model, cmd tea.Cmd, ok bool) {
+	switch m.active {
+	case tabBrowse:
+		m.browse, cmd, ok = m.browse.back()
+	case tabActivity:
+		m.activity, cmd, ok = m.activity.back()
+	case tabAsk:
+		m.ask, ok = m.ask.back()
+	}
+	return m, cmd, ok
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -139,8 +172,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch msg.String() {
 		case "ctrl+r":
+			if m.active == tabActivity && !m.activity.opened && len(m.activity.entries) > 0 {
+				m.notice = openFirstNotice
+				return m, nil
+			}
 			return m, m.lookupResume()
-		case "ctrl+c", "esc":
+		case "esc":
+			if m, cmd, ok := m.back(); ok {
+				return m, cmd
+			}
+			return m, tea.Quit
+		case "ctrl+c":
 			return m, tea.Quit
 		case "tab":
 			m.active = (m.active + 1) % tabCount

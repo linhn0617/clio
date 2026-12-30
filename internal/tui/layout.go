@@ -97,6 +97,7 @@ var (
 	hintResume = hint{"^R", "resume"}
 	hintTab    = hint{"Tab", "next view"}
 	hintQuit   = hint{"Esc", "quit"}
+	hintBack   = hint{"Esc", "back"}
 )
 
 // statusRow is the selection's place in the list, then the keys that work here.

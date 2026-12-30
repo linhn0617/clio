@@ -28,6 +28,9 @@ const (
 	maxTerms      = maxLongTerms + maxShortTerms
 )
 
+// Terms is what a question searches for, so that a caller can mark it in a conversation.
+func Terms(question string) []string { return extractTerms(question) }
+
 // extractTerms reduces a natural-language question to the content terms used for
 // retrieval: lowercased, surrounding punctuation trimmed, stopwords removed, and
 // de-duplicated in first-seen order. Unspaced CJK runs are expanded into
