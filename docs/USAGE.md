@@ -762,7 +762,8 @@ EN:
   messages of a session that gains some.
 - Words of 1–2 characters, which most Chinese words are, are looked up in the index
   too. A search for only such words lists the newest first. On a large index,
-  narrowing by a tool or command that most sessions used can still take several seconds. With `OR`, and when no message has all the words, only the newest
+  narrowing by a tool or command that most sessions used can still take several seconds,
+  and so can a word that is common in tool output but rare in conversation. With `OR`, and when no message has all the words, only the newest
   5,000 messages are checked for them.
 - After upgrading from 0.30.0 or older, such searches give the same results but stay as
   slow as before until older messages have been prepared. Restart Claude Code: the new
@@ -784,7 +785,8 @@ EN:
   raw-retention`。逐字稿已刪除的 session 補不回來。補上訊息的 session，完整重建後訊息
   編號會重排。
 - 1–2 個字的詞（多數中文詞都是）也用索引查。整個搜尋都是這種詞時，結果新的在前。
-  索引很大時，限定大多數對話都用過的工具或指令，仍可能要好幾秒。用 `OR`、或沒有
+  索引很大時，限定大多數對話都用過的工具或指令，或搜尋工具輸出裡常見、對話裡少見的詞，
+  仍可能要好幾秒。用 `OR`、或沒有
   訊息同時含所有詞時，這種詞只查最新的 5,000 則訊息。
 - 從 0.30.0 或更舊的版本升級後，舊訊息處理完之前，這種搜尋結果一樣，但和以前一樣慢。
   請重開 Claude Code，新的 `clio mcp` 會在背景處理；沒有 `clio mcp` 在跑時，

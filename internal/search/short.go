@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"strings"
 	"unicode"
 
 	"github.com/linhn0617/clio/internal/db"
@@ -22,11 +23,14 @@ func shortWordIndex(ctx context.Context, database *db.DB) (bool, error) {
 	return missing == 0, err
 }
 
-// maxPerMessage is how many times a word may occur, for each message in the index, and
-// still be looked up. The whole list of places has to be read before the first result, so
-// for a word as common as "a" it takes longer than reading messages from the newest until
-// there are enough. Tests change it.
-var maxPerMessage = 1
+// How many times a word may occur, for each message in the index, and still be looked up:
+// the whole list of places has to be read before the first result. Up to rarePerMessage
+// that is the quickest way. Up to maxPerMessage it is, unless the newest messages already
+// have enough results; beyond that, reading every message is quicker. Tests change them.
+var (
+	rarePerMessage = 1
+	maxPerMessage  = 8
+)
 
 // fewEnough is a number of places that is not worth finding a rarer word for.
 const fewEnough = 1000
@@ -63,40 +67,68 @@ func smallSet(ctx context.Context, database *db.DB, opt Options) (*idSet, error)
 }
 
 // wordToLookUp returns the short word of the query that is worth looking up: the one with
-// the fewest places or the first with few enough, or "" for none. One is enough: the text
-// is compared with the others for the messages that have it, which takes less than listing
-// their places too. common says that there is none because every word is very common.
-func wordToLookUp(ctx context.Context, database *db.DB, words []string) (word string, common bool, err error) {
-	indexed, err := shortWordIndex(ctx, database)
-	if err != nil || !indexed {
-		return "", false, err
-	}
+// the fewest places or the first with few enough, or "" if all have more than perMessage
+// for each message or cannot be looked up. One is enough: the text is compared with the
+// others for the messages that have it, which takes less than listing their places too.
+func wordToLookUp(ctx context.Context, database *db.DB, words []string, perMessage int) (string, error) {
 	var messages int
 	if err := database.QueryRowContext(ctx, `SELECT count(*) FROM message_tails`).Scan(&messages); err != nil {
-		return "", false, err
+		return "", err
 	}
-	tooMany := messages*maxPerMessage + 1
-	fewest := tooMany
-	common = true
+	best, fewest := "", messages*perMessage+1
 	for _, t := range words {
 		if !canLookUp(t) {
-			common = false
 			continue
 		}
 		from, to := trigramRange(t)
 		var n int
 		if err := database.QueryRowContext(ctx, `SELECT count(*) FROM
 			(SELECT 1 FROM message_terms WHERE term >= ? AND term <= ? LIMIT ?)`, from, to, fewest).Scan(&n); err != nil {
-			return "", false, err
+			return "", err
 		}
 		if n < fewest {
-			word, fewest = t, n
+			best, fewest = t, n
 		}
 		if fewest <= fewEnough {
 			break
 		}
 	}
-	return word, common && fewest == tooMany, nil
+	return best, nil
+}
+
+// newestToTry is how many of the newest messages that pass the filters are read to see if
+// they have enough results. Tests change it.
+var newestToTry = 3000
+
+// newestAreEnough reports whether the newest messages have at least want results. How
+// common the words are does not tell: they may be so in tool output only, or never occur
+// together.
+func newestAreEnough(ctx context.Context, database *db.DB, opt Options, words []string, want int) (bool, error) {
+	newest, args := newestFirst(opt)
+	args = append(args, newestToTry)
+	conds, cargs := likeConds(words)
+	args = append(append(args, cargs...), want)
+	var n int
+	err := database.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM messages m
+		WHERE m.id IN (`+newest+` LIMIT ?) AND `+strings.Join(conds, " AND ")+` LIMIT ?)`, args...).Scan(&n)
+	return n >= want, err
+}
+
+// planShort decides how to answer a query of short words only: look word up, or, with
+// walk, read from the newest message until there are enough results, or neither and read
+// every message.
+func planShort(ctx context.Context, database *db.DB, opt Options, words []string, want int) (word string, walk bool, err error) {
+	if indexed, err := shortWordIndex(ctx, database); err != nil || !indexed {
+		return "", false, err
+	}
+	if word, err = wordToLookUp(ctx, database, words, rarePerMessage); err != nil || word != "" {
+		return word, false, err
+	}
+	if walk, err = newestAreEnough(ctx, database, opt, words, want); err != nil || walk {
+		return "", walk, err
+	}
+	word, err = wordToLookUp(ctx, database, words, maxPerMessage)
+	return word, false, err
 }
 
 // canLookUp reports whether the index stores every character of t the way LIKE compares it.

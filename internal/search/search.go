@@ -203,7 +203,7 @@ func likeQuery(ctx context.Context, database *db.DB, opt Options) (*sql.Rows, er
 		from = `(` + few.query + `) few CROSS JOIN messages m ON m.id = few.id`
 		args = append(args, few.args...)
 	} else {
-		word, common, err := wordToLookUp(ctx, database, terms(opt.Query))
+		word, walk, err := planShort(ctx, database, opt, terms(opt.Query), opt.Limit*overscan)
 		if err != nil {
 			return nil, err
 		}
@@ -212,10 +212,9 @@ func likeQuery(ctx context.Context, database *db.DB, opt Options) (*sql.Rows, er
 			conds = append(conds, `+m.id IN (`+ids+`)`)
 			args = append(args, iargs...)
 		}
-		if word != "" || common {
+		if word != "" || walk {
 			// Walk the messages newest first and read only those in every id list. The
-			// filters are lists too, so a message that fails one is not read either. With
-			// a common word that soon gives as many as asked for.
+			// filters are lists too, so a message that fails one is not read either.
 			from += " INDEXED BY idx_messages_ts"
 			include, iargs, exclude, eargs := filterIDSets(opt)
 			if include != "" {

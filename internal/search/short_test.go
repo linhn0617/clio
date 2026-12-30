@@ -94,17 +94,34 @@ func TestShortWordsSameAsScan(t *testing.T) {
 	if hits < 500 {
 		t.Fatalf("only %d hits: the comparison shows little", hits)
 	}
-	orig := maxPerMessage
-	t.Cleanup(func() { maxPerMessage = orig })
-	maxPerMessage = 1000
+	origRare, origMax, origTry := rarePerMessage, maxPerMessage, newestToTry
+	t.Cleanup(func() { rarePerMessage, maxPerMessage, newestToTry = origRare, origMax, origTry })
+	rarePerMessage = 1000
 	compare("every word looked up", want)
+	rarePerMessage, maxPerMessage, newestToTry = 0, 1000, 0
+	compare("every word looked up after trying the newest", want)
 	maxPerMessage = 0
 	compare("every word too common", want)
+	// A limit this low is reached by the newest messages alone for many queries.
+	for i := range queries {
+		queries[i].Limit = 1
+	}
+	fewMessages, maxPerMessage = -1, 1000
+	exec(`ALTER TABLE message_tails_state RENAME TO hidden`)
+	wantShort, _ := results()
+	exec(`ALTER TABLE hidden RENAME TO message_tails_state`)
+	for _, newestToTry = range []int{20, 100, 1000} {
+		compare(fmt.Sprintf("newest %d tried", newestToTry), wantShort)
+	}
+	for i := range queries {
+		queries[i].Limit = 1000
+	}
+	maxPerMessage = 0
 	fewMessages = 1000
 	compare("few messages left by a filter", want)
 	fewMessages = 60
 	compare("few messages left by some filters", want)
-	fewMessages, maxPerMessage = -1, 1000
+	fewMessages, rarePerMessage = -1, 1000
 	exec(`DELETE FROM message_tails`)
 	exec(`UPDATE message_tails_state SET missing_through = (SELECT MAX(id) FROM messages)`)
 	compare("nothing built", want)
@@ -235,28 +252,60 @@ func TestWordToLookUp(t *testing.T) {
 	for i := range 2000 {
 		addMsg(t, d, "s", 20+i, "user", "先做遮蔽規則", int64(20+i))
 	}
-	orig := maxPerMessage
-	t.Cleanup(func() { maxPerMessage = orig })
 	for _, c := range []struct {
-		limit  int
-		query  string
-		want   string
-		common bool
+		perMessage  int
+		query, want string
 	}{
-		{8, "遮蔽", "遮蔽", false},
-		{8, "規則 遮蔽", "遮蔽", false}, // the rarer one
-		{8, "é \uffff", "", false},
-		{8, "é 遮蔽", "遮蔽", false},
+		{8, "遮蔽", "遮蔽"},
+		{8, "規則 遮蔽", "遮蔽"}, // the rarer one
+		{8, "é \uffff", ""},
+		{8, "é 遮蔽", "遮蔽"},
 		// 遮蔽 is once in nearly every message, 規則 more than once on average
-		{1, "遮蔽", "遮蔽", false},
-		{1, "規則", "", true},
-		{1, "規則 遮蔽", "遮蔽", false},
-		{1, "規則 é", "", false}, // é may be rare: do not count on finding enough soon
+		{1, "遮蔽", "遮蔽"},
+		{1, "規則", ""},
+		{1, "規則 遮蔽", "遮蔽"},
 	} {
-		maxPerMessage = c.limit
-		got, common, err := wordToLookUp(context.Background(), d, terms(c.query))
-		if err != nil || got != c.want || common != c.common {
-			t.Errorf("%q, limit %d: looked up %q, common %v, %v; want %q, %v", c.query, c.limit, got, common, err, c.want, c.common)
+		got, err := wordToLookUp(context.Background(), d, terms(c.query), c.perMessage)
+		if err != nil || got != c.want {
+			t.Errorf("%q, %d per message: looked up %q, %v; want %q", c.query, c.perMessage, got, err, c.want)
+		}
+	}
+}
+
+// A common word is only read for from the newest message on when that is known to give
+// enough results soon.
+func TestPlanShort(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s", "/p")
+	for i := range 100 {
+		addMsg(t, d, "s", 2*i, "tool_result", strings.Repeat(":= 甲乙 ", 5), int64(2*i))
+		text := "的 甲乙 的 的"
+		if i%2 == 0 {
+			text = "的 丙丁 的 的"
+		}
+		if i == 3 {
+			text += " := 稀有"
+		}
+		addMsg(t, d, "s", 2*i+1, "user", text, int64(2*i+1))
+	}
+	orig := newestToTry
+	t.Cleanup(func() { newestToTry = orig })
+	newestToTry = 40
+	for _, c := range []struct {
+		name string
+		opt  Options
+		want string
+		walk bool
+	}{
+		{"rare", Options{Query: "稀有"}, "稀有", false},
+		{"common", Options{Query: "的"}, "", true},
+		{"common in tool output only", Options{Query: ":="}, ":=", false},
+		{"the same, with tool output", Options{Query: ":=", IncludeToolOutput: true}, "", true},
+		{"common, but not together", Options{Query: "的 :="}, "的", false},
+	} {
+		word, walk, err := planShort(context.Background(), d, c.opt, terms(c.opt.Query), 20)
+		if err != nil || word != c.want || walk != c.walk {
+			t.Errorf("%s: %q, walk %v, %v; want %q, %v", c.name, word, walk, err, c.want, c.walk)
 		}
 	}
 }

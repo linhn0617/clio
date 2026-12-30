@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Searching for words of one or two characters is fast with filters too. On an index of
   380,000 messages, a first search for such a word in the last 7 days or in one project
-  went from about 10 seconds to 1 or 2. Very common ones, such as a single letter, now
-  take about a second as well, with or without filters.
+  went from about 10 seconds to 1 or 2. Very common ones, such as a single letter, are
+  faster as well, with or without filters.
 
 ### Fixed
 

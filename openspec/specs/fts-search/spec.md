@@ -93,7 +93,7 @@ table scan when any term is short.
 #### Scenario: Short term not worth or not safe to look up
 
 - **WHEN** a short term is so common that listing its places costs more than reading
-  messages from the newest until there are enough, or has a character the index stores
+  messages, or is common and the newest messages alone have enough results, or has a character the index stores
   differently from how `LIKE` compares it (cased non-ASCII letters, U+FFFD to U+FFFF)
 - **THEN** the system SHALL NOT look that term up, and the results SHALL be the same
 
