@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `clio tui`: `/` on Browse filters the list by project.
+- `clio tui`: Enter on Activity lists the conversations behind an entry, each with its
+  preview, and Enter on an Ask result opens that conversation at the first match. Ctrl-R
+  resumes from both.
+
+### Changed
+
+- Browse in `clio tui` lists every conversation instead of the latest 50, and so does an
+  Activity entry.
+- Esc in `clio tui` first clears the project filter or leaves an opened conversation. It
+  quits when there is nothing to go back from.
+
 ## [0.29.0] - 2026-12-30
 
 ### Added

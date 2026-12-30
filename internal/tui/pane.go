@@ -181,9 +181,11 @@ func wrapLine(s string, w int) [][2]int {
 // words finds a query's words in text.
 type words []*regexp.Regexp
 
-func matcher(query string) words {
+func matcher(query string) words { return matchTerms(search.Terms(query)) }
+
+func matchTerms(terms []string) words {
 	var out words
-	for _, t := range search.Terms(query) {
+	for _, t := range terms {
 		if t = strings.TrimSpace(t); t == "" {
 			continue
 		}
@@ -290,7 +292,10 @@ func editQuery(q string, msg tea.KeyMsg) (edited string, ok bool) {
 }
 
 // promptRow renders the query being typed, its end in view, with a cursor.
-func promptRow(sign, query string, width int) string {
+func promptRow(sign, query string, width int) string { return inputRow(sign, query, width, true) }
+
+// inputRow is promptRow with the cursor only while the text is being typed.
+func inputRow(sign, query string, width int, typing bool) string {
 	if width <= 0 {
 		width = 80
 	}
@@ -299,5 +304,9 @@ func promptRow(sign, query string, width int) string {
 	if left < 1 {
 		return line
 	}
-	return line + " " + cutLeft(oneLine(query), left) + cursorStyle.Render(" ")
+	line += " " + cutLeft(oneLine(query), left)
+	if typing {
+		line += cursorStyle.Render(" ")
+	}
+	return line
 }

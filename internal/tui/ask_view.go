@@ -10,6 +10,7 @@ import (
 	"github.com/linhn0617/clio/internal/ask"
 	"github.com/linhn0617/clio/internal/db"
 	"github.com/linhn0617/clio/internal/registry"
+	"github.com/linhn0617/clio/internal/sessions"
 )
 
 // askView is the question tab: a question input, the ask.Ask evidence bundle
@@ -28,8 +29,12 @@ type askView struct {
 	groups        []ask.EvidenceGroup
 	selected      int
 	err           error
-	pane          pane               // the selected group's excerpts, wrapped for the current width
+	pane          pane               // what the detail pane shows, wrapped for the current width
 	cancel        context.CancelFunc // stops the question that is running
+	openGen       int                // bumps when a conversation is opened or left; stale loads are dropped
+	opening       bool               // the selected conversation is loading
+	conversation  []sessions.Message // the opened conversation, in place of the excerpts
+	openErr       error
 }
 
 // askAnswerMsg carries an evidence bundle, tagged with the submit generation so a
@@ -46,9 +51,68 @@ func (v askView) showsAnswer() bool {
 	return v.answered != "" && v.answered == v.query
 }
 
+// answer is the selected group while its answer is on screen, or nil.
+func (v askView) answer() *ask.EvidenceGroup {
+	if !v.showsAnswer() || v.selected < 0 || v.selected >= len(v.groups) {
+		return nil
+	}
+	return &v.groups[v.selected]
+}
+
+// selectedSession is the session of the selected group, or "".
+func (v askView) selectedSession() string {
+	if g := v.answer(); g != nil {
+		return g.SessionUUID
+	}
+	return ""
+}
+
+// hitSeq is where the opened conversation starts: the group's first matching message.
+func hitSeq(g ask.EvidenceGroup) int {
+	for _, e := range g.Excerpts {
+		if e.IsHit {
+			return e.Seq
+		}
+	}
+	if len(g.Excerpts) > 0 {
+		return g.Excerpts[0].Seq
+	}
+	return 0
+}
+
+// openConversation loads the selected conversation around its first match.
+func (v askView) openConversation() (askView, tea.Cmd) {
+	g := v.answer()
+	if g == nil || v.opening || len(v.conversation) > 0 {
+		return v, nil
+	}
+	cmd := loadHitPreview(v.ctx, v.db, g.SessionUUID, hitSeq(*g), tabAsk, v.openGen+1)
+	v.openGen++
+	v.opening, v.openErr = cmd != nil, nil
+	return v, cmd
+}
+
+// closeConversation goes back to the excerpts.
+func (v askView) closeConversation() askView {
+	v.openGen++
+	v.opening, v.conversation, v.openErr = false, nil, nil
+	v.pane = pane{}
+	v.pane = v.excerpts()
+	return v
+}
+
+// back leaves the opened conversation; ok is false when none is open.
+func (v askView) back() (_ askView, ok bool) {
+	if !v.opening && len(v.conversation) == 0 {
+		return v, false
+	}
+	return v.closeConversation(), true
+}
+
 // supersede drops the question in flight: its answer is ignored, and its query stops,
 // because the index has one connection.
 func (v askView) supersede() askView {
+	v = v.closeConversation()
 	v.gen++
 	v.loading = false
 	if v.cancel != nil {
@@ -63,6 +127,12 @@ func (v askView) Update(msg tea.Msg) (askView, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		v.width, v.height = msg.Width, msg.Height
 		v.pane = pane{} // wrapped for another width
+	case previewLoadedMsg:
+		if msg.owner == tabAsk && msg.gen == v.openGen { // ours, and not left since
+			v.opening, v.conversation, v.openErr = false, msg.msgs, msg.err
+			v.pane = pane{}
+			v.pane = v.excerpts()
+		}
 	case askAnswerMsg:
 		if msg.gen == v.gen { // ignore an answer the user has superseded
 			v.groups, v.err, v.selected = msg.groups, msg.err, 0
@@ -79,6 +149,9 @@ func (v askView) Update(msg tea.Msg) (askView, tea.Cmd) {
 			v.query = q
 			return v.supersede(), nil
 		}
+		if msg.Type == tea.KeyEnter && v.answer() != nil {
+			return v.openConversation()
+		}
 		if msg.Type == tea.KeyEnter && strings.TrimSpace(v.query) != "" {
 			v = v.supersede()
 			v.loading, v.groups, v.selected, v.pane = true, nil, 0, pane{}
@@ -92,8 +165,8 @@ func (v askView) Update(msg tea.Msg) (askView, tea.Cmd) {
 			return v, nil
 		}
 		if to, moved := moveSelection(msg, v.selected, len(v.groups)); moved {
-			v.selected, v.pane = to, pane{}
-			v.pane = v.excerpts()
+			v.selected = to
+			v = v.closeConversation()
 		}
 	}
 	return v, nil
@@ -115,12 +188,27 @@ func (v askView) runAsk(g int) tea.Cmd {
 // excerptsSize is the size of the pane's scrolling part, below the prompt row.
 func (v askView) excerptsSize() (w, h int) { return detailSize(v.width, max(v.height-1, 1)) }
 
-// excerpts is the selected group's wrapped excerpts, built when they are not there yet.
+// excerpts is the selected group's wrapped excerpts, or its conversation once opened,
+// built when they are not there yet.
 func (v askView) excerpts() pane {
 	if v.pane.width > 0 || v.selected < 0 || v.selected >= len(v.groups) {
 		return v.pane
 	}
 	w, h := v.excerptsSize()
+	if len(v.conversation) > 0 {
+		g := v.groups[v.selected]
+		at, after := hitSeq(g), 0
+		for _, m := range v.conversation {
+			if m.Seq > at {
+				after++
+			}
+		}
+		blocks := messageBlocks(v.conversation, at)
+		if after >= previewHitAfter {
+			blocks = append(blocks, moreBlock(g.SessionUUID))
+		}
+		return newPane(blocks, matchTerms(ask.Terms(v.answered)), w, h)
+	}
 	var blocks []block
 	for _, e := range v.groups[v.selected].Excerpts {
 		blocks = append(blocks, block{head: speaker(e.Role), text: e.Text, hit: e.IsHit})
@@ -178,8 +266,13 @@ func (v askView) statusLine() string {
 	switch {
 	case v.err != nil:
 		return errorRow(v.err.Error())
-	case v.showsAnswer() && len(v.groups) > 0:
-		return statusRow(place(v.selected, len(v.groups), 0), hintSelect, hintScroll, hintTab, hintQuit)
+	case v.openErr != nil:
+		return errorRow("open: " + v.openErr.Error())
+	case v.answer() != nil:
+		if len(v.conversation) > 0 {
+			return statusRow(place(v.selected, len(v.groups), 0), hintSelect, hintScroll, hintResume, hintBack)
+		}
+		return statusRow(place(v.selected, len(v.groups), 0), hintSelect, hintScroll, hint{"Enter", "open"}, hintResume, hintQuit)
 	case v.loading:
 		return statusRow("", hintTab, hintQuit)
 	}

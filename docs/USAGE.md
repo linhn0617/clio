@@ -313,9 +313,9 @@ depends on the tab — see below).
 | Tab / 分頁 | English | 中文 |
 |------|---------|------|
 | **Search** | Live full-text search; matched words are coloured, and the preview opens at the selected hit | 即時全文搜尋；搜尋詞會上色，右邊直接停在選中的那一句 |
-| **Browse** | Recent sessions; a parent that spawned subagents shows `▸+N` and expands to a message preview of the selection | 最近的 session；有子代理的母 session 顯示 `▸+N`，可展開；右邊預覽選取的訊息 |
-| **Activity** | Top files / commands / tools; drill into the sessions behind each entry | 最常動的檔／指令／工具；鑽進每項背後的 session |
-| **Ask** | A question's cited evidence groups with their windowed excerpts | 問題的帶引用證據組與加窗片段 |
+| **Browse** | Every session, newest first; `/` narrows the list to a project; a parent that spawned subagents shows `▸+N` and expands to a message preview of the selection | 所有 session，最新的在上；按 `/` 可依專案篩選；有子代理的母 session 顯示 `▸+N`，可展開；右邊預覽選取的訊息 |
+| **Activity** | Top files / commands / tools; `Enter` lists the sessions behind an entry, each with its preview | 最常動的檔／指令／工具；按 `Enter` 列出該項背後的 session，並可逐一預覽 |
+| **Ask** | A question's cited evidence groups with their windowed excerpts; `Enter` opens the conversation at the first match | 問題的帶引用證據組與加窗片段；按 `Enter` 在第一個命中處打開對話 |
 
 | Key / 按鍵 | Action / 動作 |
 |-----|--------|
@@ -324,10 +324,12 @@ depends on the tab — see below).
 | `PgUp` / `PgDn`, `Shift-↑` / `Shift-↓` | Scroll the right pane, by page or by line / 捲動右邊窗格，一次一頁或一行 |
 | `Ctrl-W` / `Ctrl-U` | On Search/Ask, delete the last word / the whole query / 在 Search/Ask 刪掉最後一個詞／整段查詢 |
 | `j` / `k` | Move the selection on Browse/Activity (query text on Search/Ask) / 在 Browse/Activity 移動選取（在 Search/Ask 是查詢文字） |
-| `Enter` | On Browse, expand/collapse a parent's subagents; on Ask, submit the question / 在 Browse 展開或收合子代理；在 Ask 送出問題 |
-| `Ctrl-R` | On Search/Browse, quit and print the command that resumes the selected session / 在 Search/Browse 離開，並印出接回選取 session 的指令 |
-| `Esc` / `Ctrl-C` | Quit, from any tab / 離開（任一分頁） |
-| `q` | Quit on Browse/Activity (it is query text on Search/Ask) / 在 Browse/Activity 離開（在 Search/Ask 是查詢文字） |
+| `/` | On Browse, or in a list opened from Activity, show only the projects whose path contains every word you type; `Enter` keeps the filter / 在 Browse 或從 Activity 打開的清單，只留路徑含有所有輸入字詞的專案；按 `Enter` 保留篩選 |
+| `Enter` | On Browse, expand/collapse a parent's subagents; on Activity, open the sessions behind the entry; on Ask, submit the question, then open the selected conversation / 在 Browse 展開或收合子代理；在 Activity 打開該項背後的 session；在 Ask 送出問題，之後打開選取的對話 |
+| `Ctrl-R` | Quit and print the command that resumes the selected session; on Activity, open an entry first / 離開，並印出接回選取 session 的指令；在 Activity 要先打開一項 |
+| `Esc` | Clear the project filter, or go back from what `Enter` opened on Activity/Ask; otherwise quit / 清掉專案篩選，或從 Activity/Ask 打開的畫面返回；都沒有時離開 |
+| `Ctrl-C` | Quit, from any tab / 離開（任一分頁） |
+| `q` | Quit on Browse/Activity (it is text on Search/Ask and in the project filter) / 在 Browse/Activity 離開（在 Search/Ask 和專案篩選裡是文字） |
 
 Colours come from your terminal's own palette, and `NO_COLOR` turns them off;
 matched words are then shown in brackets, like `[docker]`.
