@@ -37,6 +37,7 @@ jobs:
           go test -timeout 10m -v -run 'TestRedactNeighbours' ./internal/ingest | tee neighbours.log
           grep -q -- '--- PASS: TestRedactNeighboursKeepWhatTheBaselineHides' neighbours.log
           grep -q -- '--- PASS: TestRedactNeighboursReachEveryRule' neighbours.log
+          grep -q -- '--- PASS: TestRedactNeighboursEveryPair' neighbours.log
 
   # The minimum Go in go.mod, kept apart so the required "test" check keeps its name.
   test-go1_26:

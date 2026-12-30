@@ -18,6 +18,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"log"
 	"os"
 	"os/exec"
@@ -53,6 +54,24 @@ func main() {
 		decls = append(decls, d)
 	}
 	f.Decls = decls
+	// A name from another file would stay the product's own, and the copy would change with it.
+	imports := map[string]bool{}
+	for _, im := range f.Imports {
+		path := strings.Trim(im.Path.Value, `"`)
+		imports[path[strings.LastIndex(path, "/")+1:]] = true
+		if im.Name != nil {
+			imports[im.Name.Name] = true
+		}
+	}
+	for _, id := range f.Unresolved {
+		used := false
+		for _, d := range decls {
+			used = used || d.Pos() <= id.Pos() && id.Pos() < d.End()
+		}
+		if used && !imports[id.Name] && types.Universe.Lookup(id.Name) == nil {
+			log.Fatalf("%s: %s is not declared in redact.go, so the copy would use today's: move it there", fset.Position(id.Pos()), id.Name)
+		}
+	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok && id.Obj != nil && f.Scope.Lookup(id.Name) == id.Obj {
 			id.Name = rename(id.Name)
@@ -69,7 +88,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if dirty, _ := exec.Command("git", "status", "--porcelain", "--", "redact.go").Output(); len(dirty) > 0 {
+	dirty, err := exec.Command("git", "status", "--porcelain", "--", "redact.go").Output()
+	if err != nil {
+		log.Fatalf("git status: %v", err)
+	}
+	if len(dirty) > 0 {
 		log.Fatal("redact.go has uncommitted changes: commit the rule change first, then take the baseline")
 	}
 	out := strings.Replace(header, "%s", strings.TrimSpace(string(rev)), 1) + body.String()

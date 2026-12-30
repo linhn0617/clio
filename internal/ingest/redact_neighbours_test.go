@@ -3,12 +3,15 @@ package ingest
 //go:generate go run redact_baseline_gen.go
 
 import (
+	"bytes"
 	"encoding/json"
 	"math/rand"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -50,15 +53,36 @@ func expandWitnesses(r *rand.Rand, tmpl string, witnesses *[]string) string {
 	return out.String()
 }
 
-// shown counts the places of w from which five characters in a row are still in out.
-func shown(out, w string) int {
-	n := 0
-	for i := 0; i+5 <= len(w); i++ {
-		if strings.Contains(out, w[i:i+5]) {
-			n++
+// showsNew reports whether now shows a part of w that older hides: four characters in a
+// row, or all of a shorter value. It goes by place, not by how much shows, so hiding one
+// half of a value does not make up for showing the other.
+func showsNew(now, older, w string) bool {
+	k := min(4, len(w))
+	for i := 0; k > 0 && i+k <= len(w); i++ {
+		if part := w[i : i+k]; strings.Contains(now, part) && !strings.Contains(older, part) {
+			return true
 		}
 	}
-	return n
+	return false
+}
+
+func TestShowsNew(t *testing.T) {
+	for _, c := range []struct {
+		name, now, older, w string
+		want                bool
+	}{
+		{"nothing changed", "a=abcdefgh", "a=abcdefgh", "abcdefgh", false},
+		{"less shows", "a=abcd", "a=abcdefgh", "abcdefgh", false},
+		{"the other half shows", "a=efgh", "a=abcd", "abcdefgh", true},
+		{"four characters show", "a=[x]efgh", "a=[x]", "abcdefgh", true},
+		{"three characters do not count", "a=[x]fgh", "a=[x]", "abcdefgh", false},
+		{"all of a short value shows", "u:Zq7@h", "u:[x]@h", "Zq7", true},
+		{"a short value stays hidden", "u:[y]@h", "u:[x]@h", "Zq7", false},
+	} {
+		if got := showsNew(c.now, c.older, c.w); got != c.want {
+			t.Errorf("%s: showsNew = %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 var neighbourSecrets = []string{
@@ -121,20 +145,52 @@ func neighbourText(r *rand.Rand, witnesses *[]string) string {
 
 // The ways text meets the rules: the bare patterns, the string walk that also reads
 // JSON, a stored line, and each of them again on text that was redacted once (an
-// export of indexed text, with the same rules or with rules that have grown since).
+// export of indexed text, with the same rules or with rules that have grown since), also
+// where the index kept only part of the text in between.
 var neighbourPaths = []struct {
 	name       string
 	now, older func(string) string
+	// cut says that the path drops part of the text between two passes. A shorter marker
+	// moves the cut; text that comes into view that way is no news if the baseline shows
+	// it without the cut, after one pass or two.
+	cut bool
 }{
-	{"Redact", Redact, baseOracleRedact},
-	{"redactString", redactString, baseOracleRedactString},
-	{"redactJSON", func(s string) string { return string(redactJSON([]byte(s))) }, func(s string) string { return string(baseOracleRedactJSON([]byte(s))) }},
-	{"redactString twice", func(s string) string { return redactString(redactString(s)) }, func(s string) string { return baseOracleRedactString(baseOracleRedactString(s)) }},
-	{"redactString over the baseline's output", func(s string) string { return redactString(baseOracleRedactString(s)) }, func(s string) string { return baseOracleRedactString(baseOracleRedactString(s)) }},
+	{"Redact", Redact, baseOracleRedact, false},
+	{"redactString", redactString, baseOracleRedactString, false},
+	{"redactJSON", func(s string) string { return string(redactJSON([]byte(s))) }, func(s string) string { return string(baseOracleRedactJSON([]byte(s))) }, false},
+	{"redactString twice", func(s string) string { return redactString(redactString(s)) }, baseOracleTwice, false},
+	{"redactString over the baseline's output", func(s string) string { return redactString(baseOracleRedactString(s)) }, baseOracleTwice, false},
 	{"redactString over redactJSON", func(s string) string { return redactString(string(redactJSON([]byte(s)))) }, func(s string) string {
 		return baseOracleRedactString(string(baseOracleRedactJSON([]byte(s))))
-	}},
-	{"Redact twice", func(s string) string { return Redact(Redact(s)) }, func(s string) string { return baseOracleRedact(baseOracleRedact(s)) }},
+	}, false},
+	{"Redact twice", func(s string) string { return Redact(Redact(s)) }, func(s string) string { return baseOracleRedact(baseOracleRedact(s)) }, false},
+	{"redactString over a tool summary", func(s string) string { return redactString(firstLine(redactString(s), 200)) }, func(s string) string {
+		return baseOracleRedactString(firstLine(baseOracleRedactString(s), 200))
+	}, true},
+	{"redactString over a title", func(s string) string { return redactString(titleFrom(redactString(s))) }, func(s string) string {
+		return baseOracleRedactString(titleFrom(baseOracleRedactString(s)))
+	}, true},
+	{"redactString over a long message", func(s string) string { return redactString(cutMiddle(redactString(s), 160)) }, func(s string) string {
+		return baseOracleRedactString(cutMiddle(baseOracleRedactString(s), 160))
+	}, true},
+}
+
+func baseOracleTwice(s string) string { return baseOracleRedactString(baseOracleRedactString(s)) }
+
+// cutMiddle is truncateForFTS with a limit that generated texts reach.
+func cutMiddle(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	return trimToValidUTF8(s[:limit/2]) + "\n…[truncated]…\n" + trimLeadingToValidUTF8(s[len(s)-limit/2:])
+}
+
+func TestCutMiddleIsTruncateForFTS(t *testing.T) {
+	for _, s := range []string{"short", strings.Repeat("a", maxFTSContentBytes+1), strings.Repeat("驗", maxFTSContentBytes)} {
+		if cutMiddle(s, maxFTSContentBytes) != truncateForFTS(s) {
+			t.Errorf("cutMiddle differs from truncateForFTS on %d bytes", len(s))
+		}
+	}
 }
 
 // showsMore reports the first path on which a witness shows more under today's rules.
@@ -144,13 +200,28 @@ func showsMore(in string, witnesses []string) (path, older, now, witness string)
 		if older == now {
 			continue
 		}
+		known := older
+		if p.cut {
+			known += "\x00" + baseOracleRedactString(in) + "\x00" + baseOracleTwice(in)
+		}
 		for _, w := range witnesses {
-			if shown(now, w) > shown(older, w) {
+			if showsNew(now, known, w) {
 				return p.name, older, now, w
 			}
 		}
 	}
 	return "", "", "", ""
+}
+
+// plainJSON encodes v the way transcripts and the index do: <, > and & stay as they are.
+func plainJSON(v any) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		panic(err)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // neighbourRound is round i of the generated texts: neighbours, wrapped in one of the
@@ -159,14 +230,11 @@ func neighbourRound(r *rand.Rand, i int) (in string, witnesses []string) {
 	in = neighbourText(r, &witnesses)
 	switch i % 4 {
 	case 1: // as a value in a stored line
-		line, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"content": in}})
-		in = string(line)
+		in = plainJSON(map[string]any{"type": "user", "message": map[string]any{"content": in}})
 	case 2: // as tool input next to a structured secret
-		line, _ := json.Marshal(map[string]any{"cmd": in, "password": expandWitnesses(r, "§12", &witnesses)})
-		in = "result: " + string(line) + " done"
+		in = "result: " + plainJSON(map[string]any{"cmd": in, "password": expandWitnesses(r, "§12", &witnesses)}) + " done"
 	case 3: // as a JSON string inside prose, the way a quoted command arrives
-		quoted, _ := json.Marshal(in)
-		in = "ran " + string(quoted)
+		in = "ran " + plainJSON(in)
 	}
 	return in, witnesses
 }
@@ -174,8 +242,6 @@ func neighbourRound(r *rand.Rand, i int) (in string, witnesses []string) {
 const neighbourSeed = 20261229
 
 func TestRedactNeighboursKeepWhatTheBaselineHides(t *testing.T) {
-	// The three attempts of 2026-12-29 first fail in rounds 4, 282 and 282 of this list of
-	// templates; the numbers move whenever the list does.
 	rounds := 4000
 	if testing.Short() || raceDetector {
 		rounds = 400 // CI runs the full count in a step of its own, without the race detector
@@ -244,7 +310,7 @@ func TestRedactNeighboursReachEveryRule(t *testing.T) {
 					continue
 				}
 				for _, w := range rd.witnesses {
-					if shown(now, w) > shown(rd.whole[k], w) {
+					if showsNew(now, rd.whole[k], w) {
 						return true
 					}
 				}
@@ -283,6 +349,53 @@ func TestRedactNeighboursReachEveryRule(t *testing.T) {
 		}
 		secretKeyRe, credentialSuffixRe, secretKeyExact = keyRe, suffixRe, exact
 	}
+}
+
+// pairGlue is what the rules treat specially between two secrets: nothing, the two
+// characters that decide where a word ends, a quote, and a line break in both spellings.
+var pairGlue = []string{"", "_", "/", `"`, `\n`, "\n"}
+
+// Random texts put only a small part of all secrets side by side. This goes through
+// every ordered pair, with each of pairGlue between the two.
+func TestRedactNeighboursEveryPair(t *testing.T) {
+	step := 1
+	if testing.Short() || raceDetector {
+		step = 101 // CI runs every pair in the step without the race detector
+	}
+	type pair struct {
+		in        string
+		witnesses []string
+	}
+	r := rand.New(rand.NewSource(neighbourSeed))
+	var pairs []pair
+	n := 0
+	for _, a := range neighbourSecrets {
+		for _, b := range neighbourSecrets {
+			for _, glue := range pairGlue {
+				if n++; n%step != 0 {
+					continue
+				}
+				var p pair
+				p.in = expandWitnesses(r, a, &p.witnesses) + glue + expandWitnesses(r, b, &p.witnesses)
+				pairs = append(pairs, p)
+			}
+		}
+	}
+	workers := runtime.GOMAXPROCS(0)
+	var wg sync.WaitGroup
+	for k := range workers {
+		wg.Go(func() {
+			failures := 0
+			for i := k; i < len(pairs) && failures < 2; i += workers {
+				if path, older, now, w := showsMore(pairs[i].in, pairs[i].witnesses); path != "" {
+					failures++
+					t.Errorf("pair %d, %s: %q shows more than under the baseline\n input    %q\n baseline %q\n today    %q", i, path, w, pairs[i].in, older, now)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	t.Logf("%d pairs", len(pairs))
 }
 
 // The texts on which the three attempts of 2026-12-29 showed more than main did.
