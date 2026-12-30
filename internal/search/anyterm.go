@@ -44,9 +44,10 @@ func candidateCount(limit, floor int) int {
 }
 
 // recentShortScan is how many of the newest messages passing the filters are
-// scanned for short terms, which the trigram index cannot look up. Tests lower it.
+// scanned for short terms. Tests lower it.
 // debt: an older message matching only short terms is not found by the any-term
-// path (strict search still scans everything); callers are only told that the
+// path, while strict search covers them all; shortWordIDs could look them up here
+// too. Callers are only told that the
 // cap was hit, and the TUI is not told at all.
 var recentShortScan = 5000
 

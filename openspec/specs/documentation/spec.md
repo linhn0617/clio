@@ -7,7 +7,7 @@ TBD - created by archiving change 2026-05-30-readme-ranking-and-grep-comparison.
 
 The user-facing README (`README.md` and `README_zh-TW.md`) SHALL describe the
 `search` tool as ranked by relevance and recency for normal queries — noting that
-very short (1–2 character) queries fall back to a substring scan — and SHALL
+searches for only 1–2 character words list the newest first — and SHALL
 include a section contrasting clio with grepping the raw session files
 (`~/.claude/projects/*.jsonl`). The English and Traditional Chinese editions SHALL
 stay in sync.

@@ -86,6 +86,9 @@ func newIndexCmd() *cobra.Command {
 				}
 				fmt.Fprintf(os.Stdout, "purged: %d session source(s) whose transcript no longer exists\n", n)
 			}
+			if err := database.FillTails(cmd.Context(), 0, tailsRest); err != nil {
+				log.Warn("short-word index not finished", "err", err)
+			}
 			// A sweep failure does not undo the committed ingest; it fails the
 			// command after the remaining checks have run.
 			roots := append([]string{projects}, ing.ExtraRoots()...)

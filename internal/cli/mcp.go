@@ -113,14 +113,37 @@ var newMCPRuntime = func(rw *db.DB, projects string, log *slog.Logger, guard fun
 	return mcpRuntime{ing: ing, watch: func(ctx context.Context) {
 		w := watcher.New(ing, projects, log)
 		w.BackstopGuard = guard
+		var filling sync.WaitGroup
+		filling.Go(func() { fillTails(ctx, rw, log) })
 		if err := runWatcher(ctx, w); err != nil {
 			log.Warn("watcher stopped", "err", err)
 		}
+		filling.Wait()
 	}, sweep: func(ctx context.Context, st ingest.Stats) error {
 		// stdout carries the MCP protocol, so the summary line is dropped.
 		roots := append([]string{projects}, ing.ExtraRoots()...)
 		return sweepRawRetention(ctx, rw, roots, st.RawCutoff, st.RawRetention, io.Discard)
 	}}
+}
+
+// fillTails finishes the short-word index in the background, trying again while another
+// process holds the write lock.
+func fillTails(ctx context.Context, rw *db.DB, log *slog.Logger) {
+	for {
+		err := rw.FillTails(ctx, 0, tailsRest)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		if !db.IsBusy(err) {
+			log.Warn("short-word index not finished", "err", err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // leaderIngester is the slice of *ingest.Ingester the leader lifecycle uses; an

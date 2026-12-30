@@ -143,7 +143,7 @@ func TestNewMCPRuntimeWiresBackstopGuard(t *testing.T) {
 	runWatcher = func(_ context.Context, w *watcher.Watcher) error { got = w; return nil }
 
 	env := testEnv(&fakeIngester{}, time.Second)
-	rt := newMCPRuntime(nil, "/p", discardLogger(), env.tryWalk)
+	rt := newMCPRuntime(unfilledDB(t), "/p", discardLogger(), env.tryWalk)
 	rt.watch(context.Background())
 	if got == nil || got.BackstopGuard == nil {
 		t.Fatal("watcher built without a BackstopGuard")

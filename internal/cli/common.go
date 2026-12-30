@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -72,6 +73,13 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+// tailsBudget is a read command's share of DB.FillTails.
+const tailsBudget = 300 * time.Millisecond
+
+// tailsRest is the pause between the steps of a longer DB.FillTails: without it other
+// processes hardly ever get the write lock. Tests raise it.
+var tailsRest = 50 * time.Millisecond
+
 // openAndCatchUp opens the database for a read-mostly CLI command and performs a
 // quick incremental catch-up so results reflect the latest sessions. When a
 // live MCP leader is detected via the lock file, the CLI defers to it and
@@ -100,6 +108,11 @@ func openAndCatchUp() (*db.DB, error) {
 		// Codex-only machine ~/.claude/projects is absent, but the Codex source still
 		// has history to ingest. IngestAll/PurgeMissing handle missing roots per-source.
 		runCatchUp(context.Background(), ingest.NewWithBuiltinSources(database, discardLogger()), projects, stderrLogger())
+	}
+	// Without clio mcp nothing else finishes the short-word index, so each command does a
+	// little of it. Search is right either way, only slower.
+	if err := database.FillTails(context.Background(), tailsBudget, 0); err != nil && !db.IsBusy(err) {
+		stderrLogger().Warn("short-word index not updated", "err", err)
 	}
 	return database, nil
 }
