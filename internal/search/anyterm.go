@@ -322,36 +322,61 @@ func anyShortCandidates(opt Options, short, all []string) (string, []any) {
 	return q, append(args, candidateCount(opt.Limit, 0))
 }
 
-// filterIDSets expresses opt's filters as subqueries of message ids, each
-// answerable from a covering index, so rows that fail a filter are never read
-// from the messages table. include is the ids that pass ("" = no restriction),
-// exclude those the source filter rejects. commonFilters remains the
-// authoritative check on whatever is then fetched.
-func filterIDSets(opt Options) (include string, iargs []any, exclude string, eargs []any) {
-	var sets []string
-	add := func(where string, args ...any) {
-		sets = append(sets, `SELECT id FROM messages WHERE `+where)
-		iargs = append(iargs, args...)
+// idSet is one filter as a subquery of the ids of the messages that pass it.
+type idSet struct {
+	query string
+	args  []any
+	// places, for a filter on activity, selects the recorded calls that match, of which
+	// every one belongs to a message that passes. Counting a few of them is quick, while
+	// query has to read them all before its first id.
+	places string
+}
+
+// idSets expresses opt's filters other than source as id sets, the one on role first if
+// there is one. Each names the index that holds all it needs: left to itself, SQLite reads
+// the whole messages table for a set it is to intersect with another, as that gives the
+// ids in order.
+func idSets(opt Options) []idSet {
+	var sets []idSet
+	add := func(index, where string, args ...any) {
+		sets = append(sets, idSet{query: `SELECT id FROM messages INDEXED BY ` + index + ` WHERE ` + where, args: args})
+	}
+	activity := func(where string, arg any) {
+		add("idx_messages_session_seq", `session_uuid IN (SELECT session_uuid FROM tool_targets WHERE `+where+`)`, arg)
+		sets[len(sets)-1].places = `SELECT 1 FROM tool_targets WHERE ` + where
 	}
 	if opt.Role != "" {
-		add(`role = ?`, opt.Role)
+		add("idx_messages_role", `role = ?`, opt.Role)
 	} else if !opt.IncludeToolOutput {
-		add(`role IN ('user','assistant')`)
+		add("idx_messages_role", `role IN ('user','assistant')`)
 	}
 	if opt.Since > 0 {
-		add(`ts >= ?`, opt.Since)
+		add("idx_messages_ts", `ts >= ?`, opt.Since)
 	}
 	if opt.ProjectPrefix != "" {
-		add(`session_uuid IN (SELECT uuid FROM sessions WHERE project_path LIKE ? ESCAPE '\')`, db.EscapeLike(opt.ProjectPrefix)+"%")
+		add("idx_messages_session_seq", `session_uuid IN (SELECT uuid FROM sessions WHERE project_path LIKE ? ESCAPE '\')`, db.EscapeLike(opt.ProjectPrefix)+"%")
 	}
 	if opt.Touched != "" {
-		add(`session_uuid IN (SELECT session_uuid FROM tool_targets WHERE kind='file' AND value LIKE ? ESCAPE '\')`, db.EscapeLike(opt.Touched)+"%")
+		activity(`kind='file' AND value LIKE ? ESCAPE '\'`, db.EscapeLike(opt.Touched)+"%")
 	}
 	if opt.Tool != "" {
-		add(`session_uuid IN (SELECT session_uuid FROM tool_targets WHERE kind='tool' AND value = ?)`, opt.Tool)
+		activity(`kind='tool' AND value = ?`, opt.Tool)
 	}
 	if opt.Ran != "" {
-		add(`session_uuid IN (SELECT session_uuid FROM tool_targets WHERE kind='command' AND value LIKE ? ESCAPE '\')`, "%"+db.EscapeLike(opt.Ran)+"%")
+		activity(`kind='command' AND value LIKE ? ESCAPE '\'`, "%"+db.EscapeLike(opt.Ran)+"%")
+	}
+	return sets
+}
+
+// filterIDSets joins opt's filters into subqueries of message ids, each answerable from
+// indexes, so rows that fail a filter are never read from the messages table. include is
+// the ids that pass ("" = no restriction), exclude those the source filter rejects.
+// commonFilters remains the authoritative check on whatever is then fetched.
+func filterIDSets(opt Options) (include string, iargs []any, exclude string, eargs []any) {
+	var sets []string
+	for _, set := range idSets(opt) {
+		sets = append(sets, set.query)
+		iargs = append(iargs, set.args...)
 	}
 	if clause, args := db.SourceFilter("source", opt.Source); clause != "" {
 		exclude = `SELECT id FROM messages WHERE session_uuid IN (SELECT uuid FROM sessions WHERE NOT (1` + clause + `))`

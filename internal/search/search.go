@@ -191,28 +191,49 @@ func hybridQuery(ctx context.Context, database *db.DB, opt Options, long, short 
 
 func likeQuery(ctx context.Context, database *db.DB, opt Options) (*sql.Rows, error) {
 	filt, fargs := commonFilters(opt)
-	word, err := wordToLookUp(ctx, database, opt, terms(opt.Query))
-	if err != nil {
-		return nil, err
-	}
 	var conds []string
 	var args []any
 	from := "messages m"
-	if word != "" {
-		ids, iargs := shortWordIDs(word)
-		conds = append(conds, `+m.id IN (`+ids+`)`)
-		args = append(args, iargs...)
-		// Walk the messages newest first and read only those in every id list. The
-		// filters are lists too, so a message that fails one is not read either.
-		from += " INDEXED BY idx_messages_ts"
-		include, iargs, exclude, eargs := filterIDSets(opt)
-		if include != "" {
-			conds = append(conds, `+m.id IN (`+include+`)`)
-			args = append(args, iargs...)
+	few, err := smallSet(ctx, database, opt)
+	if err != nil {
+		return nil, err
+	}
+	if few != nil {
+		// CROSS JOIN keeps this order: read the few messages that pass, and no others.
+		from = `(` + few.query + `) few CROSS JOIN messages m ON m.id = few.id`
+		args = append(args, few.args...)
+	} else {
+		plan, word, err := planShort(ctx, database, opt, terms(opt.Query), opt.Limit*overscan)
+		if err != nil {
+			return nil, err
 		}
-		if exclude != "" {
-			conds = append(conds, `+m.id NOT IN (`+exclude+`)`)
-			args = append(args, eargs...)
+		include, iargs, exclude, eargs := filterIDSets(opt)
+		switch {
+		case plan == lookUp || plan == walkNewest:
+			if plan == lookUp {
+				ids, idargs := shortWordIDs(word)
+				conds = append(conds, `+m.id IN (`+ids+`)`)
+				args = append(args, idargs...)
+			}
+			// Walk the messages newest first and read only those in every id list. The
+			// filters are lists too, so a message that fails one is not read either.
+			from += " INDEXED BY idx_messages_ts"
+			if include != "" {
+				conds = append(conds, `+m.id IN (`+include+`)`)
+				args = append(args, iargs...)
+			}
+			if exclude != "" {
+				conds = append(conds, `+m.id NOT IN (`+exclude+`)`)
+				args = append(args, eargs...)
+			}
+		case plan == readPassing && include != "":
+			// All of them have to be read, which is faster in the order they are stored than
+			// from the newest on. INTERSECT and EXCEPT give the ids in that order.
+			if exclude != "" {
+				include += ` EXCEPT ` + exclude
+			}
+			from = `(` + include + `) passing CROSS JOIN messages m ON m.id = passing.id`
+			args = append(append(args, iargs...), eargs...)
 		}
 	}
 	for _, t := range terms(opt.Query) {

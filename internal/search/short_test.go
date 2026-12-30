@@ -80,7 +80,11 @@ func TestShortWordsSameAsScan(t *testing.T) {
 			}
 		}
 	}
-	// Without its tables, search reads every message, as it does on an older index.
+	// Without its tables, search reads every message, as it does on an older index. All
+	// filters here leave few messages, so turn the way for those off until its turn.
+	origFew := fewMessages
+	t.Cleanup(func() { fewMessages = origFew })
+	fewMessages = -1
 	exec(`ALTER TABLE message_tails_state RENAME TO hidden`)
 	want, hits := results()
 	exec(`ALTER TABLE hidden RENAME TO message_tails_state`)
@@ -90,12 +94,34 @@ func TestShortWordsSameAsScan(t *testing.T) {
 	if hits < 500 {
 		t.Fatalf("only %d hits: the comparison shows little", hits)
 	}
-	compare("built while indexing", want)
-	orig := maxPerMessage
-	t.Cleanup(func() { maxPerMessage = orig })
+	origRare, origMax, origTry := rarePerMessage, maxPerMessage, newestToTry
+	t.Cleanup(func() { rarePerMessage, maxPerMessage, newestToTry = origRare, origMax, origTry })
+	rarePerMessage = 1000
+	compare("every word looked up", want)
+	rarePerMessage, maxPerMessage, newestToTry = 0, 1000, 0
+	compare("every word looked up after trying the newest", want)
 	maxPerMessage = 0
 	compare("every word too common", want)
-	maxPerMessage = orig
+	// A limit this low is reached by the newest messages alone for many queries.
+	for i := range queries {
+		queries[i].Limit = 1
+	}
+	fewMessages, maxPerMessage = -1, 1000
+	exec(`ALTER TABLE message_tails_state RENAME TO hidden`)
+	wantShort, _ := results()
+	exec(`ALTER TABLE hidden RENAME TO message_tails_state`)
+	for _, newestToTry = range []int{20, 100, 1000} {
+		compare(fmt.Sprintf("newest %d tried", newestToTry), wantShort)
+	}
+	for i := range queries {
+		queries[i].Limit = 1000
+	}
+	maxPerMessage = 0
+	fewMessages = 1000
+	compare("few messages left by a filter", want)
+	fewMessages = 60
+	compare("few messages left by some filters", want)
+	fewMessages, rarePerMessage = -1, 1000
 	exec(`DELETE FROM message_tails`)
 	exec(`UPDATE message_tails_state SET missing_through = (SELECT MAX(id) FROM messages)`)
 	compare("nothing built", want)
@@ -106,6 +132,80 @@ func TestShortWordsSameAsScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	compare("filled", want)
+}
+
+// Ids of messages that pass the filters come from indexes. A set that reads the messages
+// table instead takes many seconds on a large index, and searches that use one twice took
+// minutes: SQLite did that by itself for a time limit joined with any other filter.
+func TestFilterSetsDoNotReadMessages(t *testing.T) {
+	d := testDB(t)
+	all := Options{Role: "user", Since: 1, ProjectPrefix: "/p", Touched: "/p", Tool: "Bash", Ran: "go", Source: "codex"}
+	for _, opt := range []Options{{Since: 1}, {ProjectPrefix: "/p"}, {Touched: "/p"}, {Tool: "Bash"}, {Ran: "go"},
+		{Role: "user", Since: 1}, {Since: 1, ProjectPrefix: "/p", IncludeToolOutput: true}, all} {
+		q, args := newestFirst(opt)
+		rows, err := d.Query(`EXPLAIN QUERY PLAN `+q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var steps []string
+		for rows.Next() {
+			var id, parent, x int
+			var detail string
+			if err := rows.Scan(&id, &parent, &x, &detail); err != nil {
+				t.Fatal(err)
+			}
+			steps = append(steps, detail)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range steps {
+			if strings.HasPrefix(s, "SCAN messages") && !strings.Contains(s, "INDEX") || strings.HasPrefix(s, "SEARCH messages USING INTEGER PRIMARY KEY") {
+				t.Errorf("%+v reads the messages table: %s\n%s", opt, s, strings.Join(steps, "\n"))
+			}
+		}
+	}
+}
+
+func TestSmallSet(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s0", "/p0")
+	addSession(t, d, "s1", "/p1")
+	for i := range 20 {
+		addMsg(t, d, "s0", i, "user", "x", int64(i))
+	}
+	for i := range 3 {
+		addMsg(t, d, "s1", i, "user", "x", int64(100+i))
+	}
+	addTarget(t, d, "s0", "tool", "Bash")
+	addTarget(t, d, "s1", "tool", "Read")
+	for i := range 5 {
+		addTarget(t, d, "s0", "file", fmt.Sprint("/x/", i))
+	}
+	orig := fewMessages
+	t.Cleanup(func() { fewMessages = orig })
+	fewMessages = 3
+	for _, c := range []struct {
+		opt  Options
+		want bool
+	}{
+		{Options{}, false},
+		{Options{Role: "user"}, false},
+		{Options{Since: 100}, true},
+		{Options{Since: 19}, false}, // one more than few
+		{Options{ProjectPrefix: "/p1"}, true},
+		{Options{ProjectPrefix: "/p"}, false},
+		{Options{Tool: "Read"}, true},
+		{Options{Tool: "Bash"}, false}, // one call, in a session of many messages
+		{Options{Since: 1, Tool: "Read"}, true},
+		{Options{Touched: "/x", Tool: "Read"}, true}, // the first has many calls, the second does not
+	} {
+		set, err := smallSet(context.Background(), d, c.opt)
+		if err != nil || (set != nil) != c.want {
+			t.Errorf("%+v: small set %v, %v; want one: %v", c.opt, set, err, c.want)
+		}
+	}
 }
 
 // The point of the index: a short word is found without reading the messages that lack it.
@@ -153,37 +253,60 @@ func TestWordToLookUp(t *testing.T) {
 		addMsg(t, d, "s", 20+i, "user", "先做遮蔽規則", int64(20+i))
 	}
 	for _, c := range []struct {
-		opt  Options
-		want string
+		perMessage  int
+		query, want string
 	}{
-		{Options{Query: "遮蔽"}, "遮蔽"},
-		{Options{Query: "規則 遮蔽"}, "遮蔽"}, // the rarer one
-		{Options{Query: "é \uffff"}, ""},
-		{Options{Query: "é 遮蔽"}, "遮蔽"},
-		{Options{Query: "遮蔽", Source: "all"}, "遮蔽"},
-		{Options{Query: "遮蔽", Source: "claude-code", IncludeToolOutput: true}, "遮蔽"},
-		{Options{Query: "遮蔽", Source: "codex"}, ""},
-		{Options{Query: "遮蔽", Since: 1}, ""},
-		{Options{Query: "遮蔽", ProjectPrefix: "/p"}, ""},
-		{Options{Query: "遮蔽", Role: "user"}, ""},
-		{Options{Query: "遮蔽", Touched: "/p"}, ""},
-		{Options{Query: "遮蔽", Tool: "Bash"}, ""},
-		{Options{Query: "遮蔽", Ran: "go"}, ""},
+		{8, "遮蔽", "遮蔽"},
+		{8, "規則 遮蔽", "遮蔽"}, // the rarer one
+		{8, "é \uffff", ""},
+		{8, "é 遮蔽", "遮蔽"},
+		// 遮蔽 is once in nearly every message, 規則 more than once on average
+		{1, "遮蔽", "遮蔽"},
+		{1, "規則", ""},
+		{1, "規則 遮蔽", "遮蔽"},
 	} {
-		got, err := wordToLookUp(context.Background(), d, c.opt, terms(c.opt.Query))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != c.want {
-			t.Errorf("%+v: looked up %q, want %q", c.opt, got, c.want)
+		got, err := wordToLookUp(context.Background(), d, terms(c.query), c.perMessage)
+		if err != nil || got != c.want {
+			t.Errorf("%q, %d per message: looked up %q, %v; want %q", c.query, c.perMessage, got, err, c.want)
 		}
 	}
-	orig := maxPerMessage
-	t.Cleanup(func() { maxPerMessage = orig })
-	maxPerMessage = 1 // 遮蔽 is once in nearly every message, 規則 more than once on average
-	for q, want := range map[string]string{"規則": "", "遮蔽": "遮蔽"} {
-		if got, err := wordToLookUp(context.Background(), d, Options{}, []string{q}); err != nil || got != want {
-			t.Errorf("limit of one per message: %q looked up as %q, %v; want %q", q, got, err, want)
+}
+
+// A common word is only read for from the newest message on when that is known to give
+// enough results soon.
+func TestPlanShort(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s", "/p")
+	for i := range 100 {
+		addMsg(t, d, "s", 2*i, "tool_result", strings.Repeat(":= 甲乙 ", 5), int64(2*i))
+		text := "的 甲乙 的 的"
+		if i%2 == 0 {
+			text = "的 丙丁 的 的"
+		}
+		if i == 3 {
+			text += " := 稀有"
+		}
+		addMsg(t, d, "s", 2*i+1, "user", text, int64(2*i+1))
+	}
+	orig := newestToTry
+	t.Cleanup(func() { newestToTry = orig })
+	newestToTry = 40
+	for _, c := range []struct {
+		name string
+		opt  Options
+		plan shortPlan
+		word string
+	}{
+		{"rare", Options{Query: "稀有"}, lookUp, "稀有"},
+		{"common", Options{Query: "的"}, walkNewest, ""},
+		{"common in tool output only", Options{Query: ":="}, lookUp, ":="},
+		{"the same, with tool output", Options{Query: ":=", IncludeToolOutput: true}, walkNewest, ""},
+		{"common, but not together", Options{Query: "的 :="}, lookUp, "的"},
+		{"cannot be looked up", Options{Query: "é"}, readPassing, ""},
+	} {
+		plan, word, err := planShort(context.Background(), d, c.opt, terms(c.opt.Query), 20)
+		if err != nil || plan != c.plan || word != c.word {
+			t.Errorf("%s: plan %d %q, %v; want %d %q", c.name, plan, word, err, c.plan, c.word)
 		}
 	}
 }

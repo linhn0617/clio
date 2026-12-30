@@ -7,8 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Searching for words of one or two characters is fast with filters too. On an index of
+  380,000 messages, a first search for such a word in the last 7 days or in one project
+  went from about 10 seconds to 1 or 2. Very common ones, such as a single letter, are
+  faster as well, with or without filters.
+
 ### Fixed
 
+- With `--since`, a search that falls back to partial matches, or uses `OR`, and has a
+  word of one or two characters no longer takes minutes on a large index.
 - The index's `db.sqlite-wal` file no longer stays large while a `clio mcp` is running. A
   long search or a rebuild could grow it to hundreds of megabytes, and it kept that size
   at least until every clio had closed; now later writes cut it back to 16 MB.
