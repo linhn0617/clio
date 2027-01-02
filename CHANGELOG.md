@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On an index of 380,000 messages, a first search in sessions that used Bash or ran `git`
   went from 4 to 5 seconds to 2 or 3. The first start after upgrading takes some seconds
   longer on a large index, once; the index does not grow.
+- `clio search` and the MCP `search` tool now find something for a Chinese sentence typed
+  without spaces. It used to count as one word, so only a verbatim copy matched. When no
+  word of a search matches, its Chinese is now split into three-character pieces, and messages
+  with the most pieces come first, marked as partial matches. Put text in double quotes to keep it whole.
 
 ### Fixed
 

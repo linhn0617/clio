@@ -110,6 +110,7 @@ More in [privacy](./docs/DETAILS.md#privacy).
 
 - **Codex CLI and Antigravity CLI** (coding agents from OpenAI and Google): their chats work too. Add `--source codex` or `--source antigravity` to a search.
 - **Something wrong?** `clio doctor` checks the installation and says what to fix.
+- **How well does it find things?** [Measured on real conversations](https://github.com/linhn0617/clio-search-eval) (in Chinese).
 - **Want the details?** [What is indexed, how it stays current, and the tools Claude gets](./docs/DETAILS.md).
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/linhn0617/clio)

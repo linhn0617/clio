@@ -3,6 +3,7 @@ package search
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -49,18 +50,20 @@ type Result struct {
 // matching. Lower-case "or" is too common in prose to carry that meaning.
 const orOperator = "OR"
 
-// parseQuery splits a query into terms, honoring double-quoted phrases, and
-// reports whether an OR operator was present (the operator is not a term).
-func parseQuery(q string) (terms []string, anyTerm bool) {
+// token is one word or phrase of a query as typed.
+type token struct {
+	text   string
+	quoted bool // any part of it was in double quotes
+}
+
+// tokenize splits a query on spaces, honoring double-quoted phrases.
+func tokenize(q string) []token {
+	var out []token
 	var cur strings.Builder
 	inQuote, quoted := false, false
 	flush := func() {
 		if cur.Len() > 0 {
-			if t := cur.String(); t == orOperator && !quoted {
-				anyTerm = true
-			} else {
-				terms = append(terms, t)
-			}
+			out = append(out, token{cur.String(), quoted})
 			cur.Reset()
 		}
 		quoted = false
@@ -77,7 +80,107 @@ func parseQuery(q string) (terms []string, anyTerm bool) {
 		}
 	}
 	flush()
+	return out
+}
+
+// parseQuery splits a query into terms and reports whether an OR operator was
+// present (the operator is not a term).
+func parseQuery(q string) (terms []string, anyTerm bool) {
+	for _, t := range tokenize(q) {
+		if t.text == orOperator && !t.quoted {
+			anyTerm = true
+		} else {
+			terms = append(terms, t.text)
+		}
+	}
 	return terms, anyTerm
+}
+
+// ProsePunct is the punctuation trimmed from the ends of a word. It leaves out
+// characters that carry meaning in a search, like the # of an issue number.
+const ProsePunct = ".,?!;:\"'()[]{}…？。，！；：、「」『』（）"
+
+// chinesePieces splits the Chinese in a query for a last retry. Chinese is written
+// without spaces, so a sentence is one term that only a verbatim copy matches. Each
+// unquoted term holding Chinese is cut where it meets another script, a line break
+// or punctuation, and a Chinese run longer than three characters becomes its
+// overlapping trigrams, which is what the index stores. Terms without Chinese are
+// left out: by then they are known to match nothing.
+//
+// Pairs are not used: they match far more messages, and ranked the wanted
+// conversation lower when tried on real questions.
+func chinesePieces(q string) []string {
+	var whole, grams []string
+	for _, t := range tokenize(q) {
+		if t.quoted || !strings.ContainsFunc(t.text, IsCJK) {
+			continue
+		}
+		for _, part := range strings.FieldsFunc(t.text, isBreak) {
+			runs := scriptRuns(part)
+			if len(runs) == 0 {
+				// Only lone characters, as in 第3章: keep it together.
+				if part = strings.Trim(part, ProsePunct); utf8.RuneCountInString(part) > 1 {
+					whole = append(whole, part)
+				}
+			}
+			for _, run := range runs {
+				r := []rune(run)
+				if len(r) <= 3 || !IsCJK(r[0]) {
+					whole = append(whole, run)
+					continue
+				}
+				for k := range len(r) - 2 {
+					grams = append(grams, string(r[k:k+3]))
+				}
+			}
+		}
+	}
+	// A long paste has more trigrams than an any-term search takes. Use ones from
+	// the whole text rather than from its beginning only.
+	whole, grams = distinctTerms(whole), distinctTerms(grams)
+	long, _ := capTerms(whole)
+	if room := MaxLongTerms - len(long); len(grams) > room {
+		for i := range room {
+			grams[i] = grams[i*len(grams)/room]
+		}
+		grams = grams[:room]
+	}
+	return distinctTerms(append(whole, grams...))
+}
+
+// isBreak reports whether r separates words inside Chinese text. ASCII punctuation
+// does not: it can be part of a word (max_conns, #139).
+func isBreak(r rune) bool {
+	return unicode.IsSpace(r) || r > unicode.MaxASCII && (unicode.IsPunct(r) || unicode.IsSymbol(r))
+}
+
+// scriptRuns cuts text into its Chinese and non-Chinese runs, leaving out
+// punctuation, markup around a word, and lone characters, which match almost anything.
+// debt: a lone character inside a sentence is lost even when it matters (第3章講什麼
+// searches only 講什麼); revisit if such questions turn out to be common.
+func scriptRuns(s string) []string {
+	var out []string
+	runes := []rune(s)
+	for i := 0; i < len(runes); {
+		cjk, j := IsCJK(runes[i]), i+1
+		for j < len(runes) && IsCJK(runes[j]) == cjk {
+			j++
+		}
+		run := strings.Trim(string(runes[i:j]), ProsePunct+"`*<>=|~")
+		i = j
+		if utf8.RuneCountInString(run) > 1 && strings.ContainsFunc(run, func(r rune) bool {
+			return unicode.IsLetter(r) || unicode.IsNumber(r)
+		}) {
+			out = append(out, run)
+		}
+	}
+	return out
+}
+
+// IsCJK reports whether r is a CJK ideograph (Unified + Extension A), the scripts
+// clio's index is exercised with. Kana and Hangul are out of scope.
+func IsCJK(r rune) bool {
+	return (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF)
 }
 
 // terms returns a query's terms, without the OR operator.

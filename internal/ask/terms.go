@@ -182,11 +182,7 @@ func cjkGrams(run []rune, n int) []string {
 	return out
 }
 
-// isCJK reports whether r is a CJK ideograph (Unified + Extension A), the scripts
-// clio's index is exercised with. Kana/Hangul are out of scope for v1.
-func isCJK(r rune) bool {
-	return (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF)
-}
+func isCJK(r rune) bool { return search.IsCJK(r) }
 
 func hasCJK(s string) bool {
 	for _, r := range s {
@@ -199,7 +195,7 @@ func hasCJK(s string) bool {
 
 // punctCutset is trimmed from the ends of each token (ASCII + common full-width
 // CJK punctuation), so "bug?" and "遷移。" reduce to "bug" and "遷移".
-const punctCutset = ".,?!;:\"'()[]{}…？。，！；：、「」『』（）"
+const punctCutset = search.ProsePunct
 
 // splitTerms lowercases the question, splits on whitespace, and trims surrounding
 // punctuation from each token, dropping empties.

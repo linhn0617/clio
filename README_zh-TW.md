@@ -110,6 +110,7 @@ clio tui                      # 在一個畫面裡搜尋和瀏覽
 
 - **Codex CLI 和 Antigravity CLI**（OpenAI 和 Google 的 coding agent）的對話也能搜，搜尋時加上 `--source codex` 或 `--source antigravity`。
 - **怪怪的？** 執行 `clio doctor`，它會檢查安裝狀況並告訴你怎麼修。
+- **找得準不準？** [用真實對話量過的結果](https://github.com/linhn0617/clio-search-eval)。
 - **想看細節？** [索引哪些內容、如何保持更新、Claude 拿到哪些工具](./docs/DETAILS_zh-TW.md)。
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/linhn0617/clio)

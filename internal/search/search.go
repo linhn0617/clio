@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -82,10 +83,11 @@ func Search(ctx context.Context, database *db.DB, opt Options) ([]Result, error)
 	return results, nil
 }
 
-// SearchRelaxed is Search with a fallback: when a query of two or more terms
-// matches nothing, it is retried matching any term, and relaxed reports that the
-// returned results are such partial matches. capped reports that an any-term scan
-// (the fallback, or an OR query) left older messages unread for short terms, even
+// SearchRelaxed is Search with fallbacks. When a query of two or more terms matches
+// nothing, it is retried matching any term; when that finds nothing either, its
+// Chinese is split (see chinesePieces) and any piece matches. relaxed reports that
+// the returned results are such partial matches. capped reports that an any-term scan
+// (a fallback, or an OR query) left older messages unread for short terms, even
 // when it found nothing. Callers that set either must say so.
 func SearchRelaxed(ctx context.Context, database *db.DB, opt Options) (results []Result, relaxed, capped bool, err error) {
 	if opt.Limit <= 0 {
@@ -97,10 +99,26 @@ func SearchRelaxed(ctx context.Context, database *db.DB, opt Options) (results [
 		return results, false, capped, err
 	}
 	results, err = Search(ctx, database, opt)
-	if err != nil || len(results) > 0 || len(distinctTerms(ts)) < 2 {
+	if err != nil || len(results) > 0 {
 		return results, false, false, err
 	}
-	results, capped, err = fallbackSearch(ctx, database, opt, ts)
+	if len(distinctTerms(ts)) >= 2 {
+		results, capped, err = fallbackSearch(ctx, database, opt, ts)
+	}
+	if err == nil && len(results) == 0 {
+		var c bool
+		switch pieces := chinesePieces(opt.Query); {
+		case slices.Equal(pieces, distinctTerms(ts)):
+			// Nothing was split, so this search has already been made.
+		case len(pieces) == 1:
+			// Unlike the any-term path, Search finds a short term in old messages too.
+			opt.Query = `"` + pieces[0] + `"`
+			results, err = Search(ctx, database, opt)
+		case len(pieces) > 1:
+			results, c, err = fallbackSearch(ctx, database, opt, pieces)
+		}
+		capped = capped || c
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, false, false, err
