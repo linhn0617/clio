@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/linhn0617/clio/internal/db"
 )
 
 func seedFallback(t *testing.T) (context.Context, Options, func(q string) ([]string, bool)) {
@@ -19,6 +21,9 @@ func seedFallback(t *testing.T) (context.Context, Options, func(q string) ([]str
 	addMsg(t, d, "s1", 1, "user", "walrus walrus walrus", now)
 	addMsg(t, d, "s1", 2, "user", "資料 庫房 quokka", now)
 	addMsg(t, d, "s1", 3, "assistant", "narwhal alone", now)
+	addMsg(t, d, "s1", 4, "assistant", "後端的連線池耗盡了，調高上限", old)
+	addMsg(t, d, "s1", 5, "user", "連線池是什麼", now)
+	addMsg(t, d, "s1", 6, "user", "讀到第3章", now)
 	ctx := context.Background()
 	run := func(q string) ([]string, bool) {
 		t.Helper()
@@ -52,6 +57,16 @@ func TestSearchRelaxed(t *testing.T) {
 		{"mixed long and short", "narwhal 庫房 quokka", []string{"2", "3"}, true},
 		{"quoted phrase is one term", `"walrus meets" "pelican walrus"`, []string{"0"}, true},
 		{"quoted phrase is not split", `"pelican walrus" zebra`, []string{}, false},
+		{"Chinese sentence", "上次連線池耗盡怎麼處理", []string{"4", "5"}, true},
+		{"Chinese sentence that matches as typed", "連線池耗盡了", []string{"4"}, false},
+		{"Chinese sentence among other words", "zebra 連線池耗盡怎麼處理", []string{"4", "5"}, true},
+		{"Chinese joined to a Latin word", "為什麼narwhal不見了", []string{"3"}, true},
+		{"quoted Chinese is not split", `"上次連線池耗盡怎麼處理"`, []string{}, false},
+		{"word and a lone particle", "narwhal 嗎？", []string{"3"}, true},
+		{"punctuation after the only word", "連線池？", []string{"5", "4"}, true},
+		{"short mixed word", "zebra 第3章", []string{"6"}, true},
+		{"a matching word keeps the sentence whole", "narwhal 上次連線池耗盡怎麼處理", []string{"3"}, true},
+		{"three characters are not split", "連線庫", []string{}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -135,5 +150,41 @@ func TestSearchRelaxedLimitKeepsBestCoverage(t *testing.T) {
 	}
 	if !relaxed || len(res) != 1 || res[0].Seq != 30 {
 		t.Fatalf("relaxed=%v res=%+v", relaxed, res)
+	}
+}
+
+// A word typed with punctuation must be looked up in every message, not only the recent ones.
+func TestSearchRelaxedOldMessages(t *testing.T) {
+	d := testDB(t)
+	addSession(t, d, "s1", "/p")
+	now := time.Now().Unix()
+	addMsg(t, d, "s1", 0, "user", "部署完成，用戶ID已更新", now-1000)
+	for i := 1; i <= 5; i++ {
+		addMsg(t, d, "s1", i, "user", "unrelated", now)
+	}
+	lowerShortScan(t, 2)
+	for _, q := range []string{"部署？", "zebra 用戶ID", "zebra 部署？"} {
+		res, relaxed, _, err := SearchRelaxed(context.Background(), d, Options{Query: q})
+		if err != nil || !relaxed || len(res) != 1 || res[0].Seq != 0 {
+			t.Errorf("%q: res=%v relaxed=%v err=%v", q, res, relaxed, err)
+		}
+	}
+}
+
+// Words that are not split must not be searched a second time.
+func TestSearchRelaxedNoRepeat(t *testing.T) {
+	d := testDB(t)
+	calls := 0
+	orig := fallbackSearch
+	t.Cleanup(func() { fallbackSearch = orig })
+	fallbackSearch = func(context.Context, *db.DB, Options, []string) ([]Result, bool, error) {
+		calls++
+		return nil, false, nil
+	}
+	for q, want := range map[string]int{"資料 冰箱": 1, "資料 連線池耗盡": 2, "連線池": 0} {
+		calls = 0
+		if _, _, _, err := SearchRelaxed(context.Background(), d, Options{Query: q}); err != nil || calls != want {
+			t.Errorf("%q: %d any-term searches, want %d (err=%v)", q, calls, want, err)
+		}
 	}
 }

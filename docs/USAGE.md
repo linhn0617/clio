@@ -765,6 +765,10 @@ EN:
   a word that is common in tool output but rare in conversation can still take several
   seconds. With `OR`, and when no message has all the words, only the newest 5,000
   messages are checked for them.
+- A Chinese sentence typed without spaces is searched as typed first. If no word
+  of the search matches, `clio search` and the MCP `search` tool split it into three-character pieces and list
+  the messages with the most pieces first, marked as partial matches. Put it in double
+  quotes to keep it whole. The TUI does not split.
 - After upgrading from 0.30.0 or older, such searches give the same results but stay as
   slow as before until older messages have been prepared. Restart Claude Code: the new
   `clio mcp` then does it in the background. If no `clio mcp` is running, `clio index`
@@ -787,6 +791,8 @@ EN:
 - 1–2 個字的詞（多數中文詞都是）也用索引查。整個搜尋都是這種詞時，結果新的在前。
   索引很大時，搜尋工具輸出裡常見、對話裡少見的詞，仍可能要好幾秒。用 `OR`、或沒有
   訊息同時含所有詞時，這種詞只查最新的 5,000 則訊息。
+- 沒有空格的中文句子會先照原樣搜。整個搜尋沒有一個詞找得到時，`clio search` 與 MCP 的 `search` 會把它拆成
+  三個字一段，符合最多段的訊息排前面，並標明是部分符合。加上雙引號就不拆。TUI 不會拆。
 - 從 0.30.0 或更舊的版本升級後，舊訊息處理完之前，這種搜尋結果一樣，但和以前一樣慢。
   請重開 Claude Code，新的 `clio mcp` 會在背景處理；沒有 `clio mcp` 在跑時，
   `clio index` 會一次處理完，其他指令則每次處理一點。
